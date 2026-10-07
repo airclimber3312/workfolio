@@ -1,17 +1,5 @@
 # Workfolio
 
-
-## Workfolio 1.1 workspace expansion
-
-Workfolio adds a local SQLite workspace for Home, Meetings, Live, Recordings, Transcripts, Email, Calendar, Jobs, Profiles, Notes, and Accounts while preserving the original transcription/model/settings tools. The file queue is **Processing**. General is always available; profile assignment is optional. Jobs/companies/applications are a basic manual foundation.
-
-- [Accounts and configurable OAuth client IDs](docs/ACCOUNTS.md)
-- [Recording, Chrome extension, video/log locations](docs/RECORDING.md)
-
-Adapters perform real API/IMAP/SMTP/CalDAV operations; normal profiles contain no seeded sample account data. Account sign-in/sync requires your registrations and has not been verified with your accounts. Desktop checks use isolated test profiles.
-
-SQLite runs in a worker with WAL, foreign keys, parameterized operations, and FTS5. Existing settings, processing jobs, Hugging Face credentials, models and caches are preserved. Live inference uses one shared Python worker, finalization reuses WhisperX, and application capture uses an owned WASAPI helper without global fallback. Notifications are optional/configurable.
-
 Workfolio is a personal workspace for career profiles, communications, meetings and notes. This release implements local transcription, alignment, speaker detection and transcript review. Planned expansion covers profile-specific job applications, resumes, job links and results; calendar management; email management; audio/video call recording with real-time transcription; and note taking.
 
 An Electron desktop application for local audio/video transcription, word alignment and speaker diarization. The renderer is React + TypeScript + Vite; the Python backend calls WhisperX APIs directly. No transcription service or audio upload is used. Initial model downloads and the optional token-access test contact Hugging Face.
@@ -22,8 +10,8 @@ An Electron desktop application for local audio/video transcription, word alignm
 2. Select files or drop them into **Transcribe**. FFprobe checks their content rather than an extension whitelist.
 3. Choose an output folder, model, device and language. Enable speaker detection if needed; paste your existing Hugging Face token in **Settings**, save it and test model access.
 4. Choose one or more TXT, JSON, SRT, VTT, TSV or CSV formats, then click **Transcribe**.
-5. Follow progress in **Processing**. Open a completed transcript, rename speakers, edit text and **Save edits**.
-6. Choose formats in Transcribe/Settings and click **Export more formats** in the transcript, or **Export selected formats** in Processing. Re-export uses the saved final transcript, including edits.
+5. Follow progress in **Jobs**. Open a completed transcript, rename speakers, edit text and **Save edits**.
+6. Choose formats in Transcribe/Settings and click **Export more formats** in the transcript, or **Export selected formats** in Jobs. Re-export uses the saved final transcript, including edits.
 
 There is no account-registration or license-acceptance wizard. The token test reports existing model access. A GPU job is run at a time by default; increasing concurrency can exhaust VRAM. Auto selects CUDA when both PyTorch and CTranslate2 report support, otherwise CPU. Models are never silently changed.
 
@@ -101,8 +89,6 @@ Build on Windows x64 with the intended CPU/CUDA wheel set. The Python runtime is
 
 ```powershell
 .\scripts\build-backend.ps1
-npm run build:capture
-node scripts/collect-js-licenses.cjs
 # resources/ffmpeg must contain the compatible shared build and its licenses.
 npm run package:dir  # Portable release/workfolio/win-unpacked/Workfolio.exe
 npm run package:win  # Offline NSIS installer + adjacent .7z payload in release/workfolio/nsis-web/

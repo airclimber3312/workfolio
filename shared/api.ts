@@ -1,11 +1,5 @@
-import type {LiveAPI} from './live-api';
-import type {WorkspaceDataAPI} from './workspace-api';
-import type {AccountsAPI} from './accounts';
 import type { Job, LogEntry, MediaFile, ModelInfo, Settings, SystemInfo, Transcript } from './schema';
 export interface DesktopAPI {
-  accounts: AccountsAPI;
-  live:LiveAPI;
-  workspace: WorkspaceDataAPI;
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
   selectFiles(): Promise<MediaFile[]>;
   addFiles(paths: string[]): Promise<MediaFile[]>;
@@ -19,7 +13,7 @@ export interface DesktopAPI {
   models(): Promise<ModelInfo[]>;
   deleteModel(name: string): Promise<boolean>;
   clearCache(): Promise<boolean>;
-  enqueue(paths: string[], settings: Settings, profileId?:string): Promise<Job[]>;
+  enqueue(paths: string[], settings: Settings): Promise<Job[]>;
   jobAction(id: string, action: 'cancel' | 'retry' | 'retryDiarization' | 'export' | 'remove', settings?: Settings): Promise<void>;
   clearCompleted(): Promise<void>;
   transcript(id: string): Promise<Transcript>;

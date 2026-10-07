@@ -19,8 +19,8 @@ export class Queue {
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
   save() { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);} this.notify(this.jobs); }
-  enqueue(media: MediaFile[], settings: Settings, profileId='00000000-0000-4000-8000-000000000001') {
-    const jobs = media.map(file => ({id: randomUUID(), profileId, media: file, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const}));
+  enqueue(media: MediaFile[], settings: Settings) {
+    const jobs = media.map(file => ({id: randomUUID(), media: file, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const}));
     this.jobs.push(...jobs); this.save(); void this.pump(); return jobs;
   }
   async action(id: string, action: string, settings?: Settings) {

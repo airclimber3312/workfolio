@@ -10,7 +10,6 @@ const fs=require('node:fs');
   try{
     const page=await application.firstWindow();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    await page.getByRole('navigation').getByRole('button',{name:'Transcribe',exact:true}).click();
     await expect(page.getByRole('heading',{name:'A clearer record of every conversation.'})).toBeVisible();
     const bootstrap=await page.evaluate(()=>window.desktop.bootstrap());
     console.log('Packaged app storage:',bootstrap.storagePath);

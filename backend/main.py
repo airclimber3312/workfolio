@@ -131,10 +131,6 @@ def rpc(message, root):
 
 def main():
     root = configure()
-    if '--live' in sys.argv:
-        from backend.live import run
-        run(root)
-        return
     if '--worker' in sys.argv:
         from backend.worker import run
         try:

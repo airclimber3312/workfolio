@@ -1,12 +1,3 @@
-import {WorkspaceNotifications} from './workspace/notifications';
-import {randomUUID,createHash} from 'node:crypto';
-import {LiveService} from './live/service';
-import {RecordingFinalizer} from './live/finalize';
-import {mediaResponse} from './media-response';
-import {WorkspaceService} from './workspace/service';
-import {Repository} from './workspace/repository';
-import {Vault} from './workspace/vault';
-import {ProviderService} from './providers/service';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -16,11 +7,10 @@ import { z } from 'zod';
 import { Backend } from './backend';
 import { Queue } from './queue';
 import { Storage } from './storage';
-import { formats, settingsSchema, transcriptSchema, type BackendEvent, type LogEntry, type MediaFile, type Transcript, type Job } from '../shared/schema';
+import { formats, settingsSchema, transcriptSchema, type BackendEvent, type LogEntry, type MediaFile } from '../shared/schema';
 
-protocol.registerSchemesAsPrivileged(['media','recording'].map(scheme=>({scheme,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}})));
+protocol.registerSchemesAsPrivileged([{scheme: 'media', privileges: {standard: true, secure: true, supportFetchAPI: true, stream: true}}]);
 app.setName('Workfolio');
-if(process.platform==='win32')app.setAppUserModelId('local.meetingtranscriber.desktop');
 if (!app.isPackaged && process.env.TRANSCRIBER_PROFILE) { const profile=path.resolve(process.env.TRANSCRIBER_PROFILE);fs.mkdirSync(profile,{recursive:true});app.setPath('userData',profile); }
 else if (!process.argv.some(argument => argument === '--user-data-dir' || argument.startsWith('--user-data-dir='))) {
   // Preserve existing jobs, encrypted tokens and models across the Workfolio rename.
@@ -37,28 +27,18 @@ app.whenReady().then(() => {
   const store = new Storage(app.getPath('userData'));
   let settings = store.settings();
   const backend = new Backend(store.root, () => settings);
-  const repository = new Repository(store.root);
-  const vault = new Vault(store.root);
-  const notifications=new WorkspaceNotifications(repository,message=>log(message));
-  const providers = new ProviderService(repository, vault, () => {if(window&&!window.isDestroyed()){window.webContents.send('accounts:update');window.webContents.send('workspace:update');}void notifications.providerUpdate().catch(error=>log(error.message));}, message => log(message));
   const update = (value: unknown) => { if (window && !window.isDestroyed()) window.webContents.send('update', value); };
-  let finalizer:RecordingFinalizer;
-  const indexSeen=new Map<string,number>();
-  const indexCompleted=(jobs:any[],notify=true)=>{if(!finalizer)return;for(const job of jobs){if(job.state==='Completed'&&job.cacheKey&&indexSeen.get(job.id)!==job.endedAt){indexSeen.set(job.id,job.endedAt);if(window&&notify)notifications.transcript(job.id,job.media.name);void finalizer.index(job).catch(error=>log('Transcript indexing: '+error.message));}}};
-  const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});indexCompleted(jobs);}, message => log(message));
-  const workspace=new WorkspaceService(repository,providers,()=>window!,entity=>{if(window&&!window.isDestroyed())window.webContents.send('workspace:update',entity);});
+  const queue = new Queue(store, backend, () => settings, jobs => update({jobs}), message => log(message));
   const selected = new Map<string, MediaFile>(queue.jobs.map(j => [j.media.path, j.media]));
   const directories = new Set<string>(queue.jobs.map(j => path.resolve(j.settings.outputDirectory)));
   if (settings.outputDirectory) directories.add(path.resolve(settings.outputDirectory));
-  finalizer=new RecordingFinalizer(repository,backend,queue,()=>({...settings,device:live.gpuActive()?'cpu':settings.device}),()=>store.tokenConfigured(),(media,folder)=>{selected.set(media.path,media);directories.add(path.resolve(folder));},()=>{if(window&&!window.isDestroyed())window.webContents.send('workspace:update');});
-  const live=new LiveService(store.root,repository,()=>settings.pythonPath, row=>{notifications.recording(row);if(window&&!window.isDestroyed()){window.webContents.send('live:update',{...row,segments:row.segments?.slice(-100)||[]});window.webContents.send('workspace:update','live_sessions');if(row.status==='stopped')window.webContents.send('workspace:update','recordings');}},(recording,diarize)=>{finalizer.validate(recording,diarize);return finalizer.run(recording,diarize).catch(error=>{if(diarize)notifications.diarizationFailed(recording.id,recording.title);throw error;});},()=>queue.jobs.some(job=>['Preparing','Transcribing','Aligning','Diarizing','Exporting'].includes(job.state)&&job.settings.device!=='cpu'),message=>log(message));
   let entries: LogEntry[] = [];
   const logDir = path.join(store.root, 'logs');
   fs.mkdirSync(logDir, {recursive: true});
   const logFile = path.join(logDir, 'diagnostics.jsonl');
   try { entries = fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-1500).map(line => JSON.parse(line)); } catch { /* first launch */ }
   function log(message: string, level: LogEntry['level'] = 'normal', jobId?: string) {
-    const entry: LogEntry = {time: Date.now(), level, message: vault.redact(backend.redact(message)).slice(0, 30000), jobId};
+    const entry: LogEntry = {time: Date.now(), level, message: backend.redact(message).slice(0, 30000), jobId};
     entries.push(entry); entries = entries.slice(-1500);
     try {
       if (fs.existsSync(logFile) && fs.statSync(logFile).size > 5 * 1024 * 1024) fs.renameSync(logFile, logFile + '.previous');
@@ -79,7 +59,7 @@ app.whenReady().then(() => {
       try { return await callback(...args); } catch (error) {
         const message = error instanceof z.ZodError ? error.issues.map(issue => issue.message).join('; ') : (error as Error).message;
         log(`${channel}: ${message}`);
-        throw new Error(vault.redact(backend.redact(message)));
+        throw new Error(backend.redact(message));
       }
     });
   }
@@ -97,7 +77,7 @@ app.whenReady().then(() => {
   }
   function applySettings(value: unknown) {
     const next = settingsSchema.parse(value);
-    if (next.pythonPath !== settings.pythonPath && (queue.busy()||live.active())) throw new Error('Finish or cancel running jobs before changing the Python interpreter.');
+    if (next.pythonPath !== settings.pythonPath && queue.busy()) throw new Error('Finish or cancel running jobs before changing the Python interpreter.');
     if (next.outputDirectory && !directories.has(path.resolve(next.outputDirectory))) throw new Error('Choose the output folder using the folder picker.');
     for (const executable of [next.pythonPath, next.ffmpegPath]) if (executable) {
       if (!path.isAbsolute(executable)) throw new Error('Custom executable paths must be absolute.');
@@ -109,39 +89,6 @@ app.whenReady().then(() => {
     if (restart) backend.restart();
     void queue.pump(); return settings;
   }
-  handle('live:sources',()=>live.sources());
-  handle('live:sessions',()=>live.list());
-  handle('live:start',input=>live.start(input));
-  handle('live:action',(id,action,value)=>live.action(id,action,value));
-  handle('live:video',(id,bytes)=>live.video(id,bytes));
-  handle('live:display',source=>live.armDisplay(source));
-  handle('live:recording',(id,action)=>live.recordingAction(id,action));
-  handle('live:pairing',()=>live.pairing());
-  handle('workspace:overview',(profileId,start,end)=>repository.request('overview',{profileId:profileId==null?undefined:idSchema.parse(profileId),start:z.string().datetime({offset:true}).parse(start),end:z.string().datetime({offset:true}).parse(end)}));
-  handle('workspace:preferences',()=>workspace.preferences());
-  handle('workspace:preferences-save',async value=>{await workspace.savePreferences(value);await notifications.reload();});
-  handle('workspace:review-transcript',async value=>{const id=idSchema.parse(value),transcript=await repository.get('transcripts',id);if(!transcript)throw Error('Transcript not found.');if(transcript.jobId&&queue.jobs.some(job=>job.id===transcript.jobId))return transcript.jobId;const recording=transcript.recordingId?await repository.get('recordings',transcript.recordingId):null;let data:Transcript,cacheKey=transcript.cacheKey;
-    if(cacheKey)data=await backend.request('transcript',{cacheKey});else{if(!recording)throw Error('Transcript source is unavailable.');data={file:recording.videoPath&&fs.existsSync(recording.videoPath)?recording.videoPath:recording.path,duration:transcript.duration,model:transcript.model,language:transcript.language,speakers:transcript.speakers,segments:transcript.segments,settings:{}};cacheKey=createHash('sha256').update(id+':live-review:'+Date.now()).digest('hex');await backend.request('saveTranscript',{cacheKey,transcript:data});}
-    let media:MediaFile;try{media=await backend.request('probe',{path:data.file,settings});}catch{media={path:data.file,name:path.basename(data.file),size:0,duration:data.duration,mediaType:/\.(mp4|webm|mov|m4v)$/i.test(data.file)?'video':'audio',audioCodec:'unknown'};}const output=recording?path.dirname(recording.path):settings.outputDirectory||path.join(store.root,'exports');fs.mkdirSync(output,{recursive:true});selected.set(media.path,media);directories.add(path.resolve(output));const job:Job={id:transcript.jobId||randomUUID(),media,settings:{...settings,outputDirectory:output},state:'Completed',stage:'complete',progress:1,message:'Indexed transcript restored for review.',createdAt:Date.now(),endedAt:Date.now(),outputs:[],cacheKey};await repository.save('transcripts',{...transcript,jobId:job.id,cacheKey});queue.jobs.push(job);queue.save();return job.id;
-  });
-  handle('workspace:list', value => workspace.list(value));
-  handle('workspace:get', (entity,id) => workspace.get(entity,id));
-  handle('workspace:save', (entity,value) => workspace.save(entity,value));
-  handle('workspace:remove', (entity,id) => workspace.remove(entity,id));
-  handle('workspace:search', (query,profileId) => workspace.search(query,profileId));
-  handle('workspace:url', url => workspace.openUrl(url));
-  handle('workspace:mail-action', (id,action) => workspace.mailAction(id,action));
-  handle('workspace:mail-send', input => workspace.sendMail(input));
-  handle('workspace:attachments-select', () => workspace.selectAttachments());
-  handle('workspace:attachment-download', id => workspace.downloadAttachment(id));
-  handle('workspace:calendar-action', (action,event,response) => workspace.calendarAction(action,event,response));
-  handle('accounts:configuration', () => providers.configuration());
-  handle('accounts:configure', value => providers.saveConfiguration(value));
-  handle('accounts:list', () => providers.accounts());
-  handle('accounts:profiles', () => repository.list('profiles'));
-  handle('accounts:connect', value => providers.connect(value));
-  handle('accounts:settings', value => providers.settings(value));
-  handle('accounts:action', (id, action) => providers.action(idSchema.parse(id), z.enum(['sync','pause','resume','remove']).parse(action)));
   handle('bootstrap', () => ({settings, jobs: queue.jobs, logs: entries, tokenConfigured: store.tokenConfigured(), storagePath: store.root}));
   handle('clipboard:write', value => { clipboard.writeText(z.string().max(32 * 1024 * 1024).parse(value)); });
   handle('files:select', async () => {
@@ -184,7 +131,7 @@ app.whenReady().then(() => {
   handle('models', () => backend.request('models'));
   handle('models:delete', async name => {
     z.string().max(200).parse(name);
-    if (queue.busy()||live.active()) throw new Error('Stop live sessions and finish file processing before clearing model caches.');
+    if (queue.busy()) throw new Error('Finish or cancel running jobs before clearing model caches.');
     const result = await dialog.showMessageBox(window!, {type: 'warning', buttons: ['Cancel', 'Delete model'], defaultId: 0, cancelId: 0, message: `Delete cached ${name}?`, detail: 'The model will be downloaded again when next used.'});
     return result.response === 1 ? backend.request('deleteModel', {name}) : false;
   });
@@ -193,14 +140,13 @@ app.whenReady().then(() => {
     const result = await dialog.showMessageBox(window!, {type: 'warning', buttons: ['Cancel', 'Clear cache'], defaultId: 0, cancelId: 0, message: 'Delete cached transcripts and intermediate results?', detail: 'Exported files remain available. Re-export and resume will require retranscription.'});
     return result.response === 1 ? backend.request('clearCache') : false;
   });
-  handle('jobs:enqueue', (paths, config, profileId) => {
+  handle('jobs:enqueue', (paths, config) => {
     const parsed = settingsSchema.parse(config);
-    if(parsed.device!=='cpu'&&live.gpuActive())throw Error('Stop live GPU transcription or choose CPU for file processing.');
     if (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory))) throw new Error('Select an output directory.');
     const input = z.array(z.string()).min(1).max(200).parse(paths);
     const media = input.map(file => { const entry = selected.get(file); if (!entry) throw new Error('Add this media file before queueing.'); return entry; });
     if (parsed.diarize && !store.tokenConfigured()) throw new Error('Save your Hugging Face token in Settings before enabling speaker detection.');
-    return queue.enqueue(media, parsed, profileId==null?undefined:idSchema.parse(profileId));
+    return queue.enqueue(media, parsed);
   });
   handle('jobs:action', (id, value, config) => {
     idSchema.parse(id); const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
@@ -214,7 +160,7 @@ app.whenReady().then(() => {
     const job = queue.get(idSchema.parse(id)); const transcript = transcriptSchema.parse(value);
     if (queue.busy() && ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'].includes(job.state)) throw new Error('Wait for this job to finish before saving edits.');
     if (!job.cacheKey || transcript.file !== job.media.path) throw new Error('Transcript does not match the job.');
-    await backend.request('saveTranscript', {cacheKey: job.cacheKey, transcript}); await finalizer.index(job,transcript); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
+    await backend.request('saveTranscript', {cacheKey: job.cacheKey, transcript}); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
   });
   handle('path:open', async (file, value) => {
     z.string().parse(file); const action = z.enum(['file', 'folder', 'copy']).parse(value);
@@ -236,30 +182,52 @@ app.whenReady().then(() => {
     if (action === 'copy') clipboard.writeText(text);
     if (action === 'save') { const result = await dialog.showSaveDialog(window!, {defaultPath: 'transcriber-diagnostics.txt'}); if (result.filePath) fs.writeFileSync(result.filePath, text); }
   });
-  protocol.handle('media',request=>{const job=queue.jobs.find(j=>j.id===new URL(request.url).hostname);return job?mediaResponse(request,job.media.path):new Response('Not found',{status:404});});
-  protocol.handle('recording',async request=>{const id=new URL(request.url).hostname;if(!idSchema.safeParse(id).success)return new Response('Not found',{status:404});const recording=await repository.get('recordings',id);if(!recording)return new Response('Not found',{status:404});const file=recording.videoPath&&fs.existsSync(recording.videoPath)?recording.videoPath:recording.path;return mediaResponse(request,file);});
+  protocol.handle('media', request => {
+    const id = new URL(request.url).hostname;
+    const job = queue.jobs.find(j => j.id === id);
+    if (!job) return new Response('Not found', {status: 404});
+    if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405});
+    let size: number;
+    try {size=fs.statSync(job.media.path).size;} catch {return new Response('Source media is unavailable.',{status:404});}
+    const types: Record<string,string>={'.webm':'video/webm','.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.ogv':'video/ogg','.wav':'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac'};
+    const headers: Record<string,string>={'Content-Type':types[path.extname(job.media.path).toLowerCase()] || 'application/octet-stream','Accept-Ranges':'bytes','Cache-Control':'no-store'};
+    let start=0,end=size-1,status=200;
+    const range=request.headers.get('range');
+    if (range) {
+      const match=/^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!match || (!match[1] && !match[2])) return new Response(null,{status:416,headers:{'Content-Range':`bytes */${size}`}});
+      start=match[1] ? Number(match[1]) : Math.max(0,size-Number(match[2]));
+      end=match[1] && match[2] ? Math.min(size-1,Number(match[2])) : size-1;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start>=size || end<start) return new Response(null,{status:416,headers:{'Content-Range':`bytes */${size}`}});
+      status=206;headers['Content-Range']=`bytes ${start}-${end}/${size}`;
+    }
+    headers['Content-Length']=String(Math.max(0,end-start+1));
+    const body=request.method==='HEAD' || !size ? null : Readable.toWeb(fs.createReadStream(job.media.path,{start,end})) as ReadableStream<Uint8Array>;
+    return new Response(body,{status,headers});
+  });
   nativeTheme.themeSource = settings.theme;
   const createWindow = () => {
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.webContents.on('will-navigate', event => event.preventDefault());
-    window.webContents.session.setPermissionRequestHandler((webContents,permission,callback)=>callback(webContents===window?.webContents&&(permission==='display-capture'||permission==='media')&&live.displayAuthorized()));
-    window.webContents.session.setPermissionCheckHandler((webContents,permission)=>webContents===window?.webContents&&(permission==='media'||permission==='display-capture')&&live.displayAuthorized());
-    live.installDisplay(window);
+    window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
     if (!app.isPackaged && process.env.TRANSCRIBER_DEV === '1') void window.loadURL('http://127.0.0.1:5173');
     else void window.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));
     window.on('closed', () => { window = undefined; });
   };
   createWindow();
-  indexCompleted(queue.jobs,false);
   app.on('activate', () => { if (!window) createWindow(); });
-  app.on('before-quit',event=>{
-    if(shuttingDown)return;event.preventDefault();shuttingDown=true;queue.shutdown();notifications.close();
-    void(async()=>{try{
-      await live.close();
-      const child=backend.stop();if(child)await new Promise<void>(resolve=>{const timer=setTimeout(()=>{if(process.platform==='win32'&&child.pid)spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,shell:false});else child.kill();resolve();},5000);child.once('exit',()=>{clearTimeout(timer);resolve();});});
-      await Promise.race([providers.close(),new Promise(resolve=>setTimeout(resolve,5000))]);await repository.close();
-    }catch(error){log('Shutdown: '+(error as Error).message);}finally{app.quit();}})();
+  app.on('before-quit', event => {
+    if (shuttingDown) return;
+    event.preventDefault(); shuttingDown = true; queue.shutdown();
+    const child = backend.stop();
+    if (!child) { app.quit(); return; }
+    const timer = setTimeout(() => {
+      if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, shell: false});
+      else child.kill('SIGTERM');
+      app.quit();
+    }, 5000);
+    child.once('exit', () => { clearTimeout(timer); app.quit(); });
   });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

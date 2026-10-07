@@ -5,7 +5,7 @@ import type { DesktopState } from '../hooks/useDesktop';
 import { Card, bytes, duration } from '../components/Controls';
 import { DiarizationConfig, OutputConfig, TranscriptionConfig } from '../components/Configuration';
 
-export function Transcribe({state, openJobs,profileId}: {state: DesktopState; openJobs: () => void;profileId?:string}) {
+export function Transcribe({state, openJobs}: {state: DesktopState; openJobs: () => void}) {
   const [files, setFiles] = useState<MediaFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -23,7 +23,7 @@ export function Transcribe({state, openJobs,profileId}: {state: DesktopState; op
       <div className="folder-row"><FolderOpen size={18}/><div><small>OUTPUT FOLDER</small><span title={settings.outputDirectory}>{settings.outputDirectory || 'Choose where to save transcripts'}</span></div><button onClick={() => void run(async () => {const directory = await window.desktop.selectDirectory(); if(directory) setSettings(previous => ({...previous,outputDirectory:directory}));})}>Choose folder</button></div>
     </Card>
     <TranscriptionConfig {...props}/><DiarizationConfig {...props} tokenConfigured={state.tokenConfigured}/><OutputConfig {...props}/>
-    <div className="start-bar"><div><b>{files.length} {files.length === 1 ? 'file' : 'files'} ready</b><small>{duration(files.reduce((total,file) => total+file.duration,0))} total · {settings.outputFormats.map(f => f.toUpperCase()).join(', ') || 'Choose output formats'}</small></div><button className="primary big" disabled={!files.length || !settings.outputDirectory || !settingsSchema.safeParse(settings).success || adding} onClick={() => void run(async () => { await window.desktop.saveSettings(settings); await window.desktop.enqueue(files.map(f => f.path),settings,profileId); setFiles([]); openJobs(); })}><Play size={18}/>Transcribe</button></div>
+    <div className="start-bar"><div><b>{files.length} {files.length === 1 ? 'file' : 'files'} ready</b><small>{duration(files.reduce((total,file) => total+file.duration,0))} total · {settings.outputFormats.map(f => f.toUpperCase()).join(', ') || 'Choose output formats'}</small></div><button className="primary big" disabled={!files.length || !settings.outputDirectory || !settingsSchema.safeParse(settings).success || adding} onClick={() => void run(async () => { await window.desktop.saveSettings(settings); await window.desktop.enqueue(files.map(f => f.path),settings); setFiles([]); openJobs(); })}><Play size={18}/>Transcribe</button></div>
     {active && <div className="active-progress"><span>{active.media.name} · {active.message}</span><progress max={1} value={active.progress}/><button onClick={openJobs}>View jobs</button></div>}
   </>;
 }
