@@ -1,0 +1,7 @@
+# Release baseline. Lock the resolved wheel set on the Windows build machine (see README).
+whisperx==3.8.6
+torch==2.8.0
+torchaudio==2.8.0
+pyannote.audio==4.0.4
+torchcodec==0.7.0
+pyinstaller==6.16.0

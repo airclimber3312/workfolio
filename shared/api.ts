@@ -1,0 +1,25 @@
+import type { Job, LogEntry, MediaFile, ModelInfo, Settings, SystemInfo, Transcript } from './schema';
+export interface DesktopAPI {
+  bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
+  selectFiles(): Promise<MediaFile[]>;
+  addFiles(paths: string[]): Promise<MediaFile[]>;
+  droppedPath(file: File): string;
+  selectDirectory(): Promise<string | null>;
+  saveSettings(settings: Settings): Promise<Settings>;
+  copyText(text: string): Promise<void>;
+  settingsFile(action: 'import' | 'export'): Promise<Settings | null>;
+  token(action: 'save' | 'remove' | 'test', value?: string): Promise<{configured: boolean; message: string}>;
+  system(): Promise<SystemInfo>;
+  models(): Promise<ModelInfo[]>;
+  deleteModel(name: string): Promise<boolean>;
+  clearCache(): Promise<boolean>;
+  enqueue(paths: string[], settings: Settings): Promise<Job[]>;
+  jobAction(id: string, action: 'cancel' | 'retry' | 'retryDiarization' | 'export' | 'remove', settings?: Settings): Promise<void>;
+  clearCompleted(): Promise<void>;
+  transcript(id: string): Promise<Transcript>;
+  saveTranscript(id: string, transcript: Transcript): Promise<void>;
+  openPath(path: string, action: 'file' | 'folder' | 'copy'): Promise<void>;
+  logs(action: 'clear' | 'copy' | 'save' | 'folder'): Promise<void>;
+  onUpdate(callback: (event: {jobs?: Job[]; log?: LogEntry}) => void): () => void;
+}
+declare global { interface Window { desktop: DesktopAPI } }

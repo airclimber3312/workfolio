@@ -1,0 +1,50 @@
+import { z } from 'zod';
+export const formats = ['txt', 'json', 'srt', 'vtt', 'tsv', 'csv'] as const;
+export const columns = ['start', 'end', 'speaker', 'speakerName', 'text', 'confidence', 'language'] as const;
+const nullableCount = z.number().int().min(1).max(100).nullable();
+export const settingsSchema = z.object({
+  model: z.string().min(1).max(200).default('large-v3'),
+  device: z.enum(['auto', 'cuda', 'cpu']).default('auto'),
+  computeType: z.enum(['auto', 'float16', 'float32', 'int8', 'int8_float16', 'int8_float32', 'int8_bfloat16', 'int16', 'bfloat16']).default('auto'),
+  language: z.string().max(10).nullable().default(null),
+  batchSize: z.number().int().min(1).max(128).default(8),
+  beamSize: z.number().int().min(1).max(20).default(5),
+  temperature: z.number().min(0).max(1).default(0),
+  vadMethod: z.enum(['silero', 'pyannote']).default('silero'),
+  vadOnset: z.number().min(0).max(1).default(0.5),
+  vadOffset: z.number().min(0).max(1).default(0.363),
+  chunkSize: z.number().int().min(5).max(60).default(30),
+  initialPrompt: z.string().max(10000).default(''),
+  align: z.boolean().default(true), wordTimestamps: z.boolean().default(true),
+  diarize: z.boolean().default(false),
+  minSpeakers: nullableCount.default(null), maxSpeakers: nullableCount.default(null), exactSpeakers: nullableCount.default(null),
+  diarizationModel: z.string().regex(/^[\w.-]+\/[\w.-]+$/).default('pyannote/speaker-diarization-community-1'),
+  outputDirectory: z.string().max(32768).default(''),
+  outputFormats: z.array(z.enum(formats)).min(1).max(6).default(['txt', 'srt']),
+  overwrite: z.boolean().default(false), keepIntermediate: z.boolean().default(true),
+  namingTemplate: z.string().min(1).max(160).default('{filename}_transcript'),
+  txt: z.object({ timestamps: z.boolean().default(true), speakers: z.boolean().default(true), merge: z.boolean().default(false), style: z.enum(['timestamped', 'conversation']).default('timestamped'), precision: z.number().int().min(0).max(3).default(3) }).default({}),
+  subtitles: z.object({ speakers: z.boolean().default(true), maxChars: z.number().int().min(10).max(120).default(42), maxDuration: z.number().min(1).max(30).default(7), behavior: z.enum(['split', 'preserve', 'merge']).default('split'), precision: z.number().int().min(0).max(3).default(3) }).default({}),
+  json: z.object({ words: z.boolean().default(true), rawSpeakers: z.boolean().default(true), names: z.boolean().default(true), confidence: z.boolean().default(true), model: z.boolean().default(true), language: z.boolean().default(true), settings: z.boolean().default(true) }).default({}),
+  columns: z.array(z.enum(columns)).min(1).default(['start', 'end', 'speakerName', 'text']),
+  theme: z.enum(['dark', 'light', 'system']).default('dark'),
+  concurrency: z.number().int().min(1).max(4).default(1),
+  ffmpegPath: z.string().max(32768).default(''),
+  pythonPath: z.string().max(32768).default(''),
+  debug: z.boolean().default(false)
+}).superRefine((s, ctx) => {
+  if (s.minSpeakers && s.maxSpeakers && s.minSpeakers > s.maxSpeakers) ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Minimum speakers cannot exceed maximum speakers', path: ['minSpeakers']});
+  if (s.wordTimestamps && !s.align) ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Word timestamps require alignment', path: ['align']});
+});
+export type Settings = z.infer<typeof settingsSchema>;
+export const defaults: Settings = settingsSchema.parse({});
+export const segmentSchema = z.object({ start: z.number().finite().min(0), end: z.number().finite().min(0), text: z.string().max(100000), speaker: z.string().max(100).optional(), words: z.array(z.record(z.unknown())).optional(), confidence: z.number().optional(), avg_logprob: z.number().optional() }).passthrough().refine(s => s.end >= s.start, 'End precedes start');
+export const transcriptSchema = z.object({ file: z.string(), duration: z.number(), language: z.string().nullable(), model: z.string(), runtime: z.object({device:z.string(),computeType:z.string()}).optional(), segments: z.array(segmentSchema).max(500000), speakers: z.record(z.string().max(200)), settings: z.record(z.unknown()).optional() });
+export type Transcript = z.infer<typeof transcriptSchema>;
+export interface MediaFile { path: string; name: string; size: number; duration: number; mediaType: string; audioCodec: string; videoCodec?: string; resolution?: string }
+export type JobState = 'Queued' | 'Preparing' | 'Transcribing' | 'Aligning' | 'Diarizing' | 'Exporting' | 'Completed' | 'Failed' | 'Cancelled';
+export interface Job { id: string; media: MediaFile; settings: Settings; state: JobState; progress: number; stage: string; message: string; createdAt: number; startedAt?: number; endedAt?: number; outputs: string[]; cacheKey?: string; error?: string; action?: 'start' | 'retryDiarization' | 'export'; }
+export interface LogEntry { time: number; level: 'normal' | 'debug'; message: string; jobId?: string }
+export interface BackendEvent { type: string; jobId?: string; requestId?: string; stage?: string; progress?: number; message?: string; data?: unknown; outputs?: string[]; cacheKey?: string; error?: string; details?: string }
+export interface ModelInfo { name: string; cached: boolean; size: number; path: string; approximateSize: string; lastUsed?: number }
+export interface SystemInfo { python: string; ffmpeg: {path: string | null; version?: string}; packages: Record<string, {version: string | null; working: boolean; error?: string}>; cuda: boolean; cudaVersion?: string; gpu?: {name: string; total: number; free: number}; computeTypes: Record<string, string[]>; models: string[]; languages: Record<string, string>; fixes: string[] }

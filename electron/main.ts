@@ -1,0 +1,211 @@
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
+import { Backend } from './backend';
+import { Queue } from './queue';
+import { Storage } from './storage';
+import { formats, settingsSchema, transcriptSchema, type BackendEvent, type LogEntry, type MediaFile } from '../shared/schema';
+
+protocol.registerSchemesAsPrivileged([{scheme: 'media', privileges: {standard: true, secure: true, supportFetchAPI: true, stream: true}}]);
+if (!app.isPackaged && process.env.TRANSCRIBER_PROFILE) { const profile=path.resolve(process.env.TRANSCRIBER_PROFILE);fs.mkdirSync(profile,{recursive:true});app.setPath('userData',profile); }
+let window: BrowserWindow | undefined;
+let shuttingDown = false;
+const singleInstance = app.requestSingleInstanceLock();
+if (!singleInstance) app.quit();
+app.on('second-instance', () => { window?.show(); window?.focus(); });
+
+app.whenReady().then(() => {
+  if (!singleInstance) return;
+  const store = new Storage(app.getPath('userData'));
+  let settings = store.settings();
+  const backend = new Backend(store.root, () => settings);
+  const update = (value: unknown) => { if (window && !window.isDestroyed()) window.webContents.send('update', value); };
+  const queue = new Queue(store, backend, () => settings, jobs => update({jobs}), message => log(message));
+  const selected = new Map<string, MediaFile>(queue.jobs.map(j => [j.media.path, j.media]));
+  const directories = new Set<string>(queue.jobs.map(j => path.resolve(j.settings.outputDirectory)));
+  if (settings.outputDirectory) directories.add(path.resolve(settings.outputDirectory));
+  let entries: LogEntry[] = [];
+  const logDir = path.join(store.root, 'logs');
+  fs.mkdirSync(logDir, {recursive: true});
+  const logFile = path.join(logDir, 'diagnostics.jsonl');
+  try { entries = fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-1500).map(line => JSON.parse(line)); } catch { /* first launch */ }
+  function log(message: string, level: LogEntry['level'] = 'normal', jobId?: string) {
+    const entry: LogEntry = {time: Date.now(), level, message: backend.redact(message).slice(0, 30000), jobId};
+    entries.push(entry); entries = entries.slice(-1500);
+    try {
+      if (fs.existsSync(logFile) && fs.statSync(logFile).size > 5 * 1024 * 1024) fs.renameSync(logFile, logFile + '.previous');
+      fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
+    } catch {entry.message+=' (Diagnostics file could not be written.)';}
+    update({log: entry});
+  }
+  backend.on('event', (event: BackendEvent) => {
+    if (event.type === 'debug') log(event.message || event.details || '', 'debug', event.jobId);
+    else if (event.message) log(event.message, 'normal', event.jobId);
+    if (event.details) log(event.details, 'debug', event.jobId);
+  });
+  backend.on('exit', (error: Error) => { if (!shuttingDown) log(error.message); });
+  const idSchema = z.string().uuid();
+  function handle(channel: string, callback: (...args: any[]) => any) {
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender.');
+      try { return await callback(...args); } catch (error) {
+        const message = error instanceof z.ZodError ? error.issues.map(issue => issue.message).join('; ') : (error as Error).message;
+        log(`${channel}: ${message}`);
+        throw new Error(backend.redact(message));
+      }
+    });
+  }
+  async function addFiles(value: unknown) {
+    const paths = z.array(z.string().min(1).max(32768)).min(1).max(200).parse(value);
+    const results: MediaFile[] = [];
+    const errors: string[] = [];
+    for (const file of paths) {
+      if (!path.isAbsolute(file)) throw new Error('Media paths must be absolute.');
+      try { const media: MediaFile = await backend.request('probe', {path: file, settings}); selected.set(media.path, media); results.push(media); }
+      catch (error) { const message = `${path.basename(file)}: ${(error as Error).message}`; errors.push(message); log(message); }
+    }
+    if (errors.length) await dialog.showMessageBox(window!, {type: 'warning', title: 'Some files could not be added', message: errors.slice(0, 10).join('\n')});
+    return results;
+  }
+  function applySettings(value: unknown) {
+    const next = settingsSchema.parse(value);
+    if (next.pythonPath !== settings.pythonPath && queue.busy()) throw new Error('Finish or cancel running jobs before changing the Python interpreter.');
+    if (next.outputDirectory && !directories.has(path.resolve(next.outputDirectory))) throw new Error('Choose the output folder using the folder picker.');
+    for (const executable of [next.pythonPath, next.ffmpegPath]) if (executable) {
+      if (!path.isAbsolute(executable)) throw new Error('Custom executable paths must be absolute.');
+      if (!fs.existsSync(executable) || !fs.statSync(executable).isFile()) throw new Error('The configured executable was not found.');
+      if (process.platform === 'win32' && path.extname(executable).toLowerCase() !== '.exe') throw new Error('Choose an executable (.exe), not a command or script.');
+    }
+    const restart = next.pythonPath !== settings.pythonPath;
+    settings = store.saveSettings(next); nativeTheme.themeSource = settings.theme;
+    if (restart) backend.restart();
+    void queue.pump(); return settings;
+  }
+  handle('bootstrap', () => ({settings, jobs: queue.jobs, logs: entries, tokenConfigured: store.tokenConfigured(), storagePath: store.root}));
+  handle('clipboard:write', value => { clipboard.writeText(z.string().max(32 * 1024 * 1024).parse(value)); });
+  handle('files:select', async () => {
+    const selection = await dialog.showOpenDialog(window!, {title: 'Select audio or video files', properties: ['openFile', 'multiSelections'], filters: [{name: 'All files supported by FFmpeg', extensions: ['*']}]});
+    return selection.canceled ? [] : addFiles(selection.filePaths);
+  });
+  handle('files:add', addFiles);
+  handle('directory:select', async () => {
+    const selection = await dialog.showOpenDialog(window!, {title: 'Select output directory', properties: ['openDirectory', 'createDirectory']});
+    if (selection.canceled) return null;
+    directories.add(path.resolve(selection.filePaths[0])); return selection.filePaths[0];
+  });
+  handle('settings:save', applySettings);
+  handle('settings:file', async value => {
+    const action = z.enum(['import', 'export']).parse(value);
+    if (action === 'export') {
+      const result = await dialog.showSaveDialog(window!, {defaultPath: 'transcriber-settings.json', filters: [{name: 'Settings JSON', extensions: ['json']}]});
+      if (result.filePath) fs.writeFileSync(result.filePath, JSON.stringify(settings, null, 2));
+      return null;
+    }
+    const result = await dialog.showOpenDialog(window!, {properties: ['openFile'], filters: [{name: 'Settings JSON', extensions: ['json']}]});
+    if (result.canceled) return null;
+    const file = result.filePaths[0];
+    if (fs.statSync(file).size > 1024 * 1024) throw new Error('Settings file is too large.');
+    const imported = settingsSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
+    // Importing paths is explicit; use the native confirmation before trusting executable changes.
+    const confirmed = await dialog.showMessageBox(window!, {type: 'question', buttons: ['Import', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Import these settings?', detail: `Python: ${imported.pythonPath || 'Auto'}\nFFmpeg: ${imported.ffmpegPath || 'Auto'}\nOutput: ${imported.outputDirectory || 'None'}`});
+    if (confirmed.response !== 0) return null;
+    if (imported.outputDirectory) directories.add(path.resolve(imported.outputDirectory));
+    return applySettings(imported);
+  });
+  handle('token', async (value, token) => {
+    const action = z.enum(['save', 'remove', 'test']).parse(value);
+    if (action === 'save') store.saveToken(z.string().parse(token));
+    if (action === 'remove') store.removeToken();
+    if (action === 'test') return backend.request('testToken', {token: store.token(), model: settings.diarizationModel});
+    return {configured: store.tokenConfigured(), message: action === 'save' ? 'Token saved securely.' : 'Token removed.'};
+  });
+  handle('system', () => backend.request('system', {settings}));
+  handle('models', () => backend.request('models'));
+  handle('models:delete', async name => {
+    z.string().max(200).parse(name);
+    if (queue.busy()) throw new Error('Finish or cancel running jobs before clearing model caches.');
+    const result = await dialog.showMessageBox(window!, {type: 'warning', buttons: ['Cancel', 'Delete model'], defaultId: 0, cancelId: 0, message: `Delete cached ${name}?`, detail: 'The model will be downloaded again when next used.'});
+    return result.response === 1 ? backend.request('deleteModel', {name}) : false;
+  });
+  handle('cache:clear', async () => {
+    if (queue.busy() || queue.jobs.some(j => j.state === 'Queued')) throw new Error('Finish or cancel queued jobs before clearing transcript caches.');
+    const result = await dialog.showMessageBox(window!, {type: 'warning', buttons: ['Cancel', 'Clear cache'], defaultId: 0, cancelId: 0, message: 'Delete cached transcripts and intermediate results?', detail: 'Exported files remain available. Re-export and resume will require retranscription.'});
+    return result.response === 1 ? backend.request('clearCache') : false;
+  });
+  handle('jobs:enqueue', (paths, config) => {
+    const parsed = settingsSchema.parse(config);
+    if (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory))) throw new Error('Select an output directory.');
+    const input = z.array(z.string()).min(1).max(200).parse(paths);
+    const media = input.map(file => { const entry = selected.get(file); if (!entry) throw new Error('Add this media file before queueing.'); return entry; });
+    if (parsed.diarize && !store.tokenConfigured()) throw new Error('Save your Hugging Face token in Settings before enabling speaker detection.');
+    return queue.enqueue(media, parsed);
+  });
+  handle('jobs:action', (id, value, config) => {
+    idSchema.parse(id); const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
+    const parsed = config ? settingsSchema.parse(config) : undefined;
+    if (parsed && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
+    return queue.action(id, action, parsed);
+  });
+  handle('jobs:clear', () => queue.clearCompleted());
+  handle('transcript:get', id => { const job = queue.get(idSchema.parse(id)); if (!job.cacheKey) throw new Error('Transcript is not available yet.'); return backend.request('transcript', {cacheKey: job.cacheKey}); });
+  handle('transcript:save', async (id, value) => {
+    const job = queue.get(idSchema.parse(id)); const transcript = transcriptSchema.parse(value);
+    if (queue.busy() && ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'].includes(job.state)) throw new Error('Wait for this job to finish before saving edits.');
+    if (!job.cacheKey || transcript.file !== job.media.path) throw new Error('Transcript does not match the job.');
+    await backend.request('saveTranscript', {cacheKey: job.cacheKey, transcript}); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
+  });
+  handle('path:open', async (file, value) => {
+    z.string().parse(file); const action = z.enum(['file', 'folder', 'copy']).parse(value);
+    const outputFiles = queue.jobs.flatMap(j => j.outputs);
+    const folders = queue.jobs.map(j => j.settings.outputDirectory);
+    if (!outputFiles.includes(file) && !(action !== 'file' && folders.includes(file))) throw new Error('This path is not a generated output.');
+    if (action === 'copy') clipboard.writeText(file);
+    else if (action === 'folder') { if (folders.includes(file)) await shell.openPath(file); else shell.showItemInFolder(file); }
+    else {
+      if (!formats.includes(path.extname(file).slice(1) as typeof formats[number])) throw new Error('Unsupported output type.');
+      const error = await shell.openPath(file); if (error) throw new Error(error);
+    }
+  });
+  handle('logs', async value => {
+    const action = z.enum(['clear', 'copy', 'save', 'folder']).parse(value);
+    if (action === 'clear') { entries = []; fs.writeFileSync(logFile, ''); update({logs: []}); }
+    if (action === 'folder') await shell.openPath(logDir);
+    const text = entries.filter(e => settings.debug || e.level === 'normal').map(e => `${new Date(e.time).toISOString()} [${e.level}] ${e.message}`).join('\n');
+    if (action === 'copy') clipboard.writeText(text);
+    if (action === 'save') { const result = await dialog.showSaveDialog(window!, {defaultPath: 'transcriber-diagnostics.txt'}); if (result.filePath) fs.writeFileSync(result.filePath, text); }
+  });
+  protocol.handle('media', request => {
+    const id = new URL(request.url).hostname;
+    const job = queue.jobs.find(j => j.id === id);
+    if (!job) return new Response('Not found', {status: 404});
+    return net.fetch(pathToFileURL(job.media.path).toString(), {headers: request.headers});
+  });
+  nativeTheme.themeSource = settings.theme;
+  const createWindow = () => {
+    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Meeting Transcriber', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
+    window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+    window.webContents.on('will-navigate', event => event.preventDefault());
+    window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    if (!app.isPackaged && process.env.TRANSCRIBER_DEV === '1') void window.loadURL('http://127.0.0.1:5173');
+    else void window.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));
+    window.on('closed', () => { window = undefined; });
+  };
+  createWindow();
+  app.on('activate', () => { if (!window) createWindow(); });
+  app.on('before-quit', event => {
+    if (shuttingDown) return;
+    event.preventDefault(); shuttingDown = true; queue.shutdown();
+    const child = backend.stop();
+    if (!child) { app.quit(); return; }
+    const timer = setTimeout(() => {
+      if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, shell: false});
+      else child.kill('SIGTERM');
+      app.quit();
+    }, 5000);
+    child.once('exit', () => { clearTimeout(timer); app.quit(); });
+  });
+});
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -1,0 +1,85 @@
+import { randomUUID } from 'node:crypto';
+import type { BackendEvent, Job, MediaFile, Settings } from '../shared/schema';
+import type { Storage } from './storage';
+import type { Backend } from './backend';
+
+const active = ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'];
+export class Queue {
+  jobs: Job[];
+  private pumping = false;
+  private shuttingDown = false;
+  constructor(private store: Storage, private backend: Backend, private settings: () => Settings, private notify: (jobs: Job[]) => void, private persistenceError: (message: string) => void = () => {}) {
+    this.jobs = store.jobs();
+    backend.on('event', (event: BackendEvent) => this.event(event));
+    backend.on('exit', (error: Error) => {
+      for (const job of this.jobs.filter(j => active.includes(j.state))) { job.state = 'Failed'; job.error = error.message; job.message = error.message; job.endedAt = Date.now(); }
+      this.save();
+    });
+  }
+  busy() { return this.jobs.some(j => active.includes(j.state)); }
+  get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
+  save() { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);} this.notify(this.jobs); }
+  enqueue(media: MediaFile[], settings: Settings) {
+    const jobs = media.map(file => ({id: randomUUID(), media: file, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const}));
+    this.jobs.push(...jobs); this.save(); void this.pump(); return jobs;
+  }
+  async action(id: string, action: string, settings?: Settings) {
+    const job = this.get(id);
+    if (action === 'cancel') {
+      if (job.state === 'Queued') { job.state = 'Cancelled'; job.message = 'Cancelled'; job.endedAt = Date.now(); }
+      else if (active.includes(job.state)) { job.message = 'Cancelling…'; await this.backend.send({type: 'cancel', jobId: id}); }
+    } else if (action === 'remove') {
+      if (active.includes(job.state)) throw new Error('Cancel this job before removing it.');
+      this.jobs = this.jobs.filter(j => j.id !== id);
+    } else {
+      if (active.includes(job.state) || job.state === 'Queued') throw new Error('Job is already queued or processing.');
+      if (action !== 'retry' && !job.cacheKey) throw new Error('No cached result is available yet. Retry the job first.');
+      if (action === 'export' && !settings) throw new Error('Export settings are required.');
+      if (settings) {
+        if (action === 'retryDiarization' || action === 'export') {
+          const keys = ['outputDirectory', 'outputFormats', 'namingTemplate', 'overwrite', 'txt', 'subtitles', 'json', 'columns', ...(action === 'retryDiarization' ? ['diarizationModel', 'minSpeakers', 'maxSpeakers', 'exactSpeakers'] : [])];
+          const merged = {...job.settings};
+          for (const key of keys) (merged as any)[key] = structuredClone((settings as any)[key]);
+          job.settings = merged;
+        } else job.settings = structuredClone(settings);
+      }
+      if (action === 'retryDiarization') job.settings.diarize = true;
+      // A full retry recalculates the cache identity; diarization/export preserve earlier stages.
+      if (action === 'retry') job.cacheKey = undefined;
+      job.action = action === 'retryDiarization' ? 'retryDiarization' : action === 'export' ? 'export' : 'start';
+      job.state = 'Queued'; job.progress = 0; job.error = undefined; job.startedAt = undefined; job.endedAt = undefined; job.message = 'Waiting in queue';
+    }
+    this.save(); void this.pump();
+  }
+  clearCompleted() { this.jobs = this.jobs.filter(j => j.state !== 'Completed'); this.save(); }
+  shutdown() { this.shuttingDown = true; }
+  async pump() {
+    if (this.pumping || this.shuttingDown) return;
+    this.pumping = true;
+    try {
+      while (this.jobs.filter(j => active.includes(j.state)).length < this.settings().concurrency) {
+        const job = this.jobs.find(j => j.state === 'Queued');
+        if (!job) break;
+        job.state = 'Preparing'; job.startedAt = Date.now(); job.endedAt = undefined; this.save();
+        try {
+          await this.backend.send({type: job.action || 'start', jobId: job.id, inputFile: job.media.path, settings: job.settings, cacheKey: job.cacheKey, token: job.settings.diarize ? this.store.token() : undefined});
+        } catch (error) { job.state = 'Failed'; job.error = (error as Error).message; job.message = job.error; job.endedAt = Date.now(); this.save(); }
+      }
+    } finally { this.pumping = false; }
+  }
+  private event(event: BackendEvent) {
+    const job = this.jobs.find(j => j.id === event.jobId);
+    if (!job || !active.includes(job.state)) return;
+    if (event.cacheKey) job.cacheKey = event.cacheKey;
+    if (event.type === 'progress') {
+      job.stage = event.stage || job.stage; job.progress = event.progress ?? job.progress; job.message = event.message || job.message;
+      job.state = ({transcription: 'Transcribing', alignment: 'Aligning', diarization: 'Diarizing', 'assigning speakers': 'Diarizing', exporting: 'Exporting'} as Record<string, Job['state']>)[job.stage] || 'Preparing';
+    } else if (['complete', 'error', 'cancelled'].includes(event.type)) {
+      job.state = event.type === 'complete' ? 'Completed' : event.type === 'error' ? 'Failed' : 'Cancelled';
+      job.endedAt = Date.now(); job.message = event.message || job.state;
+      if (event.type === 'complete') { job.progress = 1; job.outputs = [...new Set([...job.outputs, ...(event.outputs || [])])]; }
+      if (event.type === 'error') job.error = job.message;
+    } else return;
+    this.save(); void this.pump();
+  }
+}

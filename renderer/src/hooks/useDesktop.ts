@@ -1,0 +1,54 @@
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
+import { defaults, settingsSchema, type Job, type LogEntry, type Settings, type SystemInfo } from '../../../shared/schema';
+
+export function useDesktop() {
+  const [settings, updateSettings] = useState<Settings>(structuredClone(defaults));
+  const currentSettings = useRef(settings);
+  const ready = useRef(false);
+  const [settingsStatus, setSettingsStatus] = useState('Loading settings…');
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [system, setSystem] = useState<SystemInfo>();
+  const [tokenConfigured, setTokenConfigured] = useState(false);
+  const [storagePath, setStoragePath] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const saveVersion = useRef(0);
+  const setSettings = useCallback((action: SetStateAction<Settings>) => {
+    const next = typeof action === 'function' ? action(currentSettings.current) : action;
+    currentSettings.current = next;
+    updateSettings(next);
+    if (!ready.current) return;
+    const version = ++saveVersion.current;
+    const valid = settingsSchema.safeParse(next);
+    if (!valid.success) {
+      setSettingsStatus('Not saved: ' + valid.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; '));
+      return;
+    }
+    setSettingsStatus('Saving settings…');
+    void window.desktop.saveSettings(next).then(() => {
+      if (version === saveVersion.current) setSettingsStatus('Settings saved.');
+    }).catch(error => {
+      if (version === saveVersion.current) {
+        setSettingsStatus('Settings could not be saved.');
+        setError((error as Error).message);
+      }
+    });
+  }, []);
+  const run = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+    try { setError(''); return await action(); } catch (e) { setError((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')); return undefined; }
+  }, []);
+  useEffect(() => {
+    if (!window.desktop) { setError('Open this application in Electron to access files and the local Python backend. Run npm start after building.'); return; }
+    let alive = true;
+    void run(async () => { const data = await window.desktop.bootstrap(); if (!alive) return; currentSettings.current=data.settings; updateSettings(data.settings); ready.current=true; setSettingsStatus('Settings saved.'); setJobs(data.jobs); setLogs(data.logs); setTokenConfigured(data.tokenConfigured); setStoragePath(data.storagePath); setLoaded(true); });
+    const unsubscribe = window.desktop.onUpdate(event => { if (event.jobs) setJobs(event.jobs); if (event.log) setLogs(previous => [...previous, event.log!].slice(-1500)); });
+    return () => { alive = false; unsubscribe(); };
+  }, [run]);
+  useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
+  const refreshSystem = useCallback(() => run(async () => { const result = await window.desktop.system(); setSystem(result); return result; }),[run]);
+  useEffect(() => {if(loaded) void refreshSystem();},[loaded,refreshSystem]);
+  return {settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, error, setError, notice, setNotice, run, loaded};
+}
+export type DesktopState = ReturnType<typeof useDesktop>;
