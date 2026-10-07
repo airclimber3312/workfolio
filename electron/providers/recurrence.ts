@@ -1,0 +1,9 @@
+import type {Row} from '../../shared/domain';
+export function graphRecurrence(event:Row){
+ const value=event.recurrence?.[0];if(!value)return undefined;if(value.startsWith('{'))return JSON.parse(value);
+ const parts=Object.fromEntries(value.replace(/^RRULE:/,'').split(';').map((piece:string)=>piece.split('='))),date=new Date(event.startTime),startDate=event.startTime.slice(0,10),interval=Math.max(1,Number(parts.INTERVAL)||1);
+ const days=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'],dayCodes:Record<string,string>={SU:'sunday',MO:'monday',TU:'tuesday',WE:'wednesday',TH:'thursday',FR:'friday',SA:'saturday'};
+ let pattern:any;if(parts.FREQ==='DAILY')pattern={type:'daily',interval};else if(parts.FREQ==='WEEKLY')pattern={type:'weekly',interval,daysOfWeek:parts.BYDAY?parts.BYDAY.split(',').map((v:string)=>dayCodes[v]).filter(Boolean):[days[date.getUTCDay()]],firstDayOfWeek:'sunday'};else if(parts.FREQ==='MONTHLY')pattern={type:'absoluteMonthly',interval,dayOfMonth:date.getUTCDate()};else if(parts.FREQ==='YEARLY')pattern={type:'absoluteYearly',interval,month:date.getUTCMonth()+1,dayOfMonth:date.getUTCDate()};else throw Error('This recurrence frequency is not supported by Microsoft Calendar.');
+ const range:any={type:'noEnd',startDate,recurrenceTimeZone:'UTC'};if(parts.COUNT){range.type='numbered';range.numberOfOccurrences=Number(parts.COUNT);}else if(parts.UNTIL){range.type='endDate';range.endDate=parts.UNTIL.slice(0,4)+'-'+parts.UNTIL.slice(4,6)+'-'+parts.UNTIL.slice(6,8);}return{pattern,range};
+}
+export function dateInZone(value:string,timezone:string){const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value)).map(part=>[part.type,part.value]));return p.year+'-'+p.month+'-'+p.day;}

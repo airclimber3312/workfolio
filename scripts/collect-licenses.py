@@ -21,5 +21,5 @@ for distribution in importlib.metadata.distributions():
                 shutil.copyfile(source,destination)
                 included.append(str(destination.relative_to(root)))
     catalog.append({'name':name,'version':distribution.version,'license':distribution.metadata.get('License-Expression') or distribution.metadata.get('License'),'home':distribution.metadata.get('Home-page'),'notices':included})
-(root/'catalog.json').write_text(json.dumps(catalog,indent=2,ensure_ascii=False),encoding='utf-8')
+(root/'catalog.json').write_bytes(json.dumps(catalog,indent=2,ensure_ascii=False).encode('utf-8'))
 print(f'Collected notices for {len(catalog)} installed Python distributions.')

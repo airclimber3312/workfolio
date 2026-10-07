@@ -29,3 +29,8 @@ build/
 /logs/
 test-results/
 *.lnk
+
+resources/capture/*.exe
+/workfolio.sqlite*
+/credentials/
+/recordings/

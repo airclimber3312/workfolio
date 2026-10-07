@@ -1,0 +1,8 @@
+const fs=require('node:fs'),path=require('node:path'),{createRequire}=require('node:module');
+const root=path.resolve('resources/licenses/javascript');fs.mkdirSync(root,{recursive:true});const seen=new Set(),catalog=[];
+function locate(name,base){const requireFrom=createRequire(base);try{return requireFrom.resolve(name+'/package.json');}catch{try{let directory=path.dirname(requireFrom.resolve(name));while(true){const file=path.join(directory,'package.json');if(fs.existsSync(file)&&JSON.parse(fs.readFileSync(file,'utf8')).name===name)return file;const parent=path.dirname(directory);if(parent===directory)break;directory=parent;}}catch{}}}
+function visit(name,base){const file=locate(name,base);if(!file)return;const info=JSON.parse(fs.readFileSync(file,'utf8')),key=info.name+'@'+info.version;if(seen.has(key))return;seen.add(key);const folder=path.dirname(file),target=path.join(root,key.replace(/[^a-zA-Z0-9._-]/g,'_'));fs.mkdirSync(target,{recursive:true});const notices=[];
+for(const item of fs.readdirSync(folder)){if(/^(licen[sc]e|copying|notice)/i.test(item)&&fs.statSync(path.join(folder,item)).isFile()){fs.copyFileSync(path.join(folder,item),path.join(target,item));notices.push(path.relative(root,path.join(target,item)));}}
+catalog.push({name:info.name,version:info.version,license:info.license,repository:info.repository,notices});for(const dependency of Object.keys(info.dependencies||{}))visit(dependency,file);}
+const manifest=path.resolve('package.json');for(const name of Object.keys(JSON.parse(fs.readFileSync(manifest,'utf8')).dependencies))visit(name,manifest);
+fs.writeFileSync(path.join(root,'catalog.json'),JSON.stringify(catalog,null,2)+'\n');console.log('Collected notices for '+catalog.length+' JavaScript runtime packages.');

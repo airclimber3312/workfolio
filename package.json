@@ -1,6 +1,6 @@
 {
   "name": "workfolio",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "A local desktop workspace for career profiles, communications, meetings, and notes",
   "author": "Workfolio contributors",
   "private": true,
@@ -15,19 +15,33 @@
     "test:backend": "python -m unittest discover -s tests -p test_*.py -v",
     "package:win": "npm run build && node scripts/check-resources.cjs && electron-builder --win nsis-web",
     "package:win:embedded": "npm run build && node scripts/check-resources.cjs && electron-builder --win nsis",
-    "package:dir": "npm run build && node scripts/check-resources.cjs && electron-builder --win --dir"
+    "package:dir": "npm run build && node scripts/check-resources.cjs && electron-builder --win --dir",
+    "build:capture": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-capture.ps1",
+    "test:accounts": "npm run build && node scripts/accounts-smoke.cjs",
+    "test:workspace": "npm run build:electron && node scripts/workspace-smoke.cjs",
+    "test:capture": "npm run build:capture && node scripts/capture-smoke.cjs"
   },
   "dependencies": {
+    "dompurify": "^3.4.16",
+    "fast-xml-parser": "^5.11.2",
+    "ical.js": "^2.2.1",
+    "imapflow": "^2.2.8",
     "lucide-react": "^0.468.0",
+    "mailparser": "^3.9.36",
+    "nodemailer": "^10.0.16",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "ws": "^8.22.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^22.10.5",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.2",
     "concurrently": "^9.2.1",
     "electron": "^44.6.0",
@@ -64,6 +78,14 @@
       {
         "from": "resources/licenses",
         "to": "licenses"
+      },
+      {
+        "from": "resources/capture",
+        "to": "capture"
+      },
+      {
+        "from": "extension",
+        "to": "extension"
       }
     ],
     "win": {
