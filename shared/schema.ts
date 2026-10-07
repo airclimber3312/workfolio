@@ -28,6 +28,7 @@ export const settingsSchema = z.object({
   json: z.object({ words: z.boolean().default(true), rawSpeakers: z.boolean().default(true), names: z.boolean().default(true), confidence: z.boolean().default(true), model: z.boolean().default(true), language: z.boolean().default(true), settings: z.boolean().default(true) }).default({}),
   columns: z.array(z.enum(columns)).min(1).default(['start', 'end', 'speakerName', 'text']),
   theme: z.enum(['dark', 'light', 'system']).default('dark'),
+  transcriptView: z.enum(['cards', 'conversation']).default('cards'),
   concurrency: z.number().int().min(1).max(4).default(1),
   ffmpegPath: z.string().max(32768).default(''),
   pythonPath: z.string().max(32768).default(''),

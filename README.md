@@ -1,10 +1,12 @@
-# Meeting Transcriber
+# Workfolio
+
+Workfolio is a personal workspace for career profiles, communications, meetings and notes. This release implements local transcription, alignment, speaker detection and transcript review. Planned expansion covers profile-specific job applications, resumes, job links and results; calendar management; email management; audio/video call recording with real-time transcription; and note taking.
 
 An Electron desktop application for local audio/video transcription, word alignment and speaker diarization. The renderer is React + TypeScript + Vite; the Python backend calls WhisperX APIs directly. No transcription service or audio upload is used. Initial model downloads and the optional token-access test contact Hugging Face.
 
 ## Use the desktop app
 
-1. Open **Meeting Transcriber** from the Windows shortcut or portable executable.
+1. Open **Workfolio** from the Windows shortcut or portable executable.
 2. Select files or drop them into **Transcribe**. FFprobe checks their content rather than an extension whitelist.
 3. Choose an output folder, model, device and language. Enable speaker detection if needed; paste your existing Hugging Face token in **Settings**, save it and test model access.
 4. Choose one or more TXT, JSON, SRT, VTT, TSV or CSV formats, then click **Transcribe**.
@@ -14,6 +16,10 @@ An Electron desktop application for local audio/video transcription, word alignm
 There is no account-registration or license-acceptance wizard. The token test reports existing model access. A GPU job is run at a time by default; increasing concurrency can exhaust VRAM. Auto selects CUDA when both PyTorch and CTranslate2 report support, otherwise CPU. Models are never silently changed.
 
 Source audio/video stays at its original selected path; the app does not copy or export a second video. Transcript files go to your chosen output directory. Reusable transcript results and model weights are stored in the application profile. Valid settings are saved immediately; the footer and Settings page show save confirmation or validation errors. Language, Whisper model and diarization model use selection-only dropdowns; Auto detect is available for language.
+
+Transcript review offers **Cards** and **Conversation** views. Conversation displays `[time] Speaker: text`, omitting the speaker when unavailable. Only transcript text is editable within either view; timestamps and speaker labels are fixed. Use the separate Speaker Manager to rename detected speakers. View selection is saved, and switching views retains unsaved text edits. Video playback is larger by default and has an **Expand video** control. The original source path appears above the player and can be copied.
+
+The application retains its previous storage folder, `%APPDATA%\meeting-transcriber`, and installer ID so upgrading to Workfolio preserves settings, jobs, model caches and the encrypted Hugging Face token. The GitHub repository is `airclimber3312/workfolio`; the existing local workspace folder can keep its original name.
 
 ## Development setup (Windows x64)
 
@@ -73,7 +79,7 @@ Cache keys include file path, size, nanosecond mtime, sampled content and transc
 
 Disabling Keep intermediate results removes intermediate files only after successful export. The final transcript remains. After clearing intermediate results, retrying diarization requires another transcription; the GUI explains this. Clearing the entire transcript cache requires confirmation, is blocked during queued/running work and leaves exported files intact. Deleting a model requires confirmation and forces download next use.
 
-Edits stay in memory until Save edits; export saves pending edits first. Speaker names apply globally; per-segment speaker reassignment also updates aligned words. Editing segment text clears its old word timing/confidence to prevent stale timing in exports. Long transcripts are paginated in groups of 100 to keep editing responsive. Search applies to the entire transcript. The optional Chromium player cannot decode every format FFmpeg can transcribe; unsupported playback is reported without blocking editing or export.
+Edits stay in memory until Save edits; export saves pending edits first. Speaker names apply globally through the Speaker Manager. Segment timestamps and speaker assignments are read-only in the transcript views. Editing segment text clears its old word timing/confidence to prevent stale timing in exports. Long transcripts are paginated in groups of 100 to keep editing responsive. Search applies to the entire transcript. The optional Chromium player cannot decode every format FFmpeg can transcribe; unsupported playback is reported without blocking editing or export.
 
 TXT supports conversation/timestamped layouts and same-speaker merging. SRT uses standard millisecond/comma timestamps. VTT precision controls rounding while preserving the required three fractional digits. Subtitle splitting uses aligned word times, or proportional timing for unaligned/edited text; preserve mode intentionally ignores the maximum cue duration. JSON exports a speaker array with IDs/names; flags control words, speaker IDs/names, confidence and provenance. CSV/TSV columns are selectable, quoting is handled by Python's csv module and formula-like text is prefixed to prevent spreadsheet formula execution. Missing confidence stays blank. Filename templates are sanitized for Windows reserved names/characters. Existing outputs get a numeric suffix unless overwrite is enabled; writes are committed from temporary files.
 
@@ -84,8 +90,8 @@ Build on Windows x64 with the intended CPU/CUDA wheel set. The Python runtime is
 ```powershell
 .\scripts\build-backend.ps1
 # resources/ffmpeg must contain the compatible shared build and its licenses.
-npm run package:dir  # Portable release/win-unpacked/Meeting Transcriber.exe
-npm run package:win  # Offline NSIS installer + adjacent .7z payload in release/nsis-web/
+npm run package:dir  # Portable release/workfolio/win-unpacked/Workfolio.exe
+npm run package:win  # Offline NSIS installer + adjacent .7z payload in release/workfolio/nsis-web/
 npm run package:win:embedded # Optional single-file NSIS for smaller CPU builds
 ```
 

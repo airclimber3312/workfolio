@@ -1,8 +1,8 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { Backend } from './backend';
 import { Queue } from './queue';
@@ -10,7 +10,12 @@ import { Storage } from './storage';
 import { formats, settingsSchema, transcriptSchema, type BackendEvent, type LogEntry, type MediaFile } from '../shared/schema';
 
 protocol.registerSchemesAsPrivileged([{scheme: 'media', privileges: {standard: true, secure: true, supportFetchAPI: true, stream: true}}]);
+app.setName('Workfolio');
 if (!app.isPackaged && process.env.TRANSCRIBER_PROFILE) { const profile=path.resolve(process.env.TRANSCRIBER_PROFILE);fs.mkdirSync(profile,{recursive:true});app.setPath('userData',profile); }
+else if (!process.argv.some(argument => argument === '--user-data-dir' || argument.startsWith('--user-data-dir='))) {
+  // Preserve existing jobs, encrypted tokens and models across the Workfolio rename.
+  app.setPath('userData', path.join(app.getPath('appData'), 'meeting-transcriber'));
+}
 let window: BrowserWindow | undefined;
 let shuttingDown = false;
 const singleInstance = app.requestSingleInstanceLock();
@@ -181,11 +186,28 @@ app.whenReady().then(() => {
     const id = new URL(request.url).hostname;
     const job = queue.jobs.find(j => j.id === id);
     if (!job) return new Response('Not found', {status: 404});
-    return net.fetch(pathToFileURL(job.media.path).toString(), {headers: request.headers});
+    if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405});
+    let size: number;
+    try {size=fs.statSync(job.media.path).size;} catch {return new Response('Source media is unavailable.',{status:404});}
+    const types: Record<string,string>={'.webm':'video/webm','.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.ogv':'video/ogg','.wav':'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac'};
+    const headers: Record<string,string>={'Content-Type':types[path.extname(job.media.path).toLowerCase()] || 'application/octet-stream','Accept-Ranges':'bytes','Cache-Control':'no-store'};
+    let start=0,end=size-1,status=200;
+    const range=request.headers.get('range');
+    if (range) {
+      const match=/^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!match || (!match[1] && !match[2])) return new Response(null,{status:416,headers:{'Content-Range':`bytes */${size}`}});
+      start=match[1] ? Number(match[1]) : Math.max(0,size-Number(match[2]));
+      end=match[1] && match[2] ? Math.min(size-1,Number(match[2])) : size-1;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start>=size || end<start) return new Response(null,{status:416,headers:{'Content-Range':`bytes */${size}`}});
+      status=206;headers['Content-Range']=`bytes ${start}-${end}/${size}`;
+    }
+    headers['Content-Length']=String(Math.max(0,end-start+1));
+    const body=request.method==='HEAD' || !size ? null : Readable.toWeb(fs.createReadStream(job.media.path,{start,end})) as ReadableStream<Uint8Array>;
+    return new Response(body,{status,headers});
   });
   nativeTheme.themeSource = settings.theme;
   const createWindow = () => {
-    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Meeting Transcriber', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
+    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));

@@ -1,8 +1,8 @@
 {
-  "name": "meeting-transcriber",
-  "version": "1.0.1",
-  "description": "Local transcription, alignment and speaker diarization for Windows",
-  "author": "Meeting Transcriber contributors",
+  "name": "workfolio",
+  "version": "1.0.2",
+  "description": "A local desktop workspace for career profiles, communications, meetings, and notes",
+  "author": "Workfolio contributors",
   "private": true,
   "license": "MIT",
   "main": "dist-electron/electron/main.js",
@@ -39,9 +39,9 @@
   },
   "build": {
     "appId": "local.meetingtranscriber.desktop",
-    "productName": "Meeting Transcriber",
+    "productName": "Workfolio",
     "directories": {
-      "output": "release"
+      "output": "release/workfolio"
     },
     "files": [
       "dist/**/*",
@@ -87,7 +87,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "appPackageUrl": "file:///",
-      "artifactName": "Meeting-Transcriber-${version}-Setup.exe",
+      "artifactName": "Workfolio-${version}-Setup.exe",
       "include": "resources/installer/offline.nsh"
     }
   },
