@@ -1,20 +1,32 @@
-// Disposable project outputs only. Never resolves a path outside this workspace.
-const fs=require('node:fs'),path=require('node:path');
+// Remove generated workspace outputs only after verifying a complete current release.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const root=fs.realpathSync(path.resolve(__dirname,'..')),{version}=require('../package.json');
-function remove(relative){
- const target=path.resolve(root,relative);
- if(!target.startsWith(root+path.sep)||target===root)throw new Error('Cleanup target outside workspace.');
- if(!fs.existsSync(target))return;
- if(fs.lstatSync(target).isSymbolicLink()||!fs.realpathSync(target).startsWith(root+path.sep))throw new Error('Cleanup refuses links/outside targets: '+target);
- fs.rmSync(target,{recursive:true,force:true});console.log('Removed '+relative);
+const dryRun=process.argv.includes('--dry-run');
+function target(relative){
+ const resolved=path.resolve(root,relative);
+ if(!resolved.startsWith(root+path.sep)||resolved===root)throw new Error('Cleanup target outside workspace.');
+ if(fs.existsSync(resolved)&&(fs.lstatSync(resolved).isSymbolicLink()||!fs.realpathSync(resolved).startsWith(root+path.sep)))throw new Error('Cleanup refuses links/outside targets: '+resolved);
+ return resolved;
 }
-const release=path.join(root,'release/workfolio'),current='v'+version;
-let extractedVersion;try{extractedVersion=JSON.parse(require('@electron/asar').extractFile(path.join(release,'win-unpacked/resources/app.asar'),'package.json')).version;}catch{}
-if(fs.existsSync(path.join(release,current,'Workfolio-'+version+'-Setup.exe'))&&extractedVersion===version){
- for(const item of fs.readdirSync(release))if(/^(?:v\d+\.\d+\.\d+|workfolio-\d+\.\d+\.\d+)$/.test(item)&&item!==current)remove('release/workfolio/'+item);
+async function sha256(file){const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(file))hash.update(bytes);return hash.digest('hex');}
+(async()=>{
+ const release=path.join(root,'release/workfolio'),current='v'+version,payload='workfolio-'+version+'-x64.nsis.7z';
+ const currentFolder=path.join(release,current),installer=path.join(currentFolder,'Workfolio-'+version+'-Setup.exe');
+ const extracted=path.join(release,'win-unpacked');
+ let manifest,extractedVersion;
+ try{
+  manifest=JSON.parse(fs.readFileSync(path.join(currentFolder,'payload-manifest.json'),'utf8'));
+  extractedVersion=JSON.parse(require('@electron/asar').extractFile(path.join(extracted,'resources/app.asar'),'package.json')).version;
+ }catch{console.log('Nothing removed: build and prepare a complete current release first.');return;}
+ const archive=path.join(release,'nsis-web',payload),expectedSize=manifest.parts.reduce((sum,part)=>sum+part.size,0);
+ if(extractedVersion!==version||manifest.version!==version||manifest.payload!==payload||expectedSize<1000000||!fs.existsSync(archive)||fs.statSync(archive).size!==expectedSize||!fs.existsSync(installer)||!fs.existsSync(path.join(extracted,'Workfolio.exe'))||!fs.existsSync(path.join(extracted,'resources/backend/transcriber-backend.exe')))throw new Error('Current installer, payload and extracted app must be complete before cleanup.');
+ if(await sha256(archive)!==manifest.sha256||await sha256(installer)!==manifest.installerSha256)throw new Error('Current release checksum failed; nothing removed.');
+ console.log('Verified Workfolio '+version+' installer, payload SHA256 and extracted app.');
+ const disposable=['test-results','build/backend-dist','build/backend-work'];
+ for(const item of fs.readdirSync(release))if(/^(?:v\d+\.\d+\.\d+|workfolio-\d+\.\d+\.\d+)$/.test(item)&&item!==current)disposable.push('release/workfolio/'+item);
  const installers=path.join(release,'nsis-web');
- if(fs.existsSync(installers))for(const item of fs.readdirSync(installers))if(/(?:workfolio-|Workfolio-)\d+\.\d+\.\d+-/.test(item)&&!item.includes('-'+version+'-'))remove('release/workfolio/nsis-web/'+item);
-}else console.log('Keeping prior releases until the current installer and extracted app exist.');
-remove('test-results');
-// Packaging intermediates duplicate the full backend; resources/backend is the reusable runtime.
-remove('build/backend-dist');remove('build/backend-work');
+ for(const item of fs.readdirSync(installers))if(/(?:workfolio-|Workfolio-)\d+\.\d+\.\d+-/.test(item)&&!item.includes('-'+version+'-'))disposable.push('release/workfolio/nsis-web/'+item);
+ // Preflight every resolved target before deleting any of them.
+ const selected=disposable.map(relative=>({relative,file:target(relative)})).filter(item=>fs.existsSync(item.file));
+ for(const item of selected){if(!dryRun)fs.rmSync(item.file,{recursive:true,force:true});console.log((dryRun?'Would remove ':'Removed ')+item.relative);}
+})().catch(error=>{console.error(error.message);process.exitCode=1;});

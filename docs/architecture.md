@@ -50,4 +50,4 @@ History-only deletion retains recordings/transcript sidecars and detaches linked
 
 Run `npm run build`, `npm test`, and `npm run test:backend` using the project's Python environment. Electron smoke scripts exercise the actual preload/main/backend boundary. Streaming smoke tests use real audio and interleaved speech/silence sessions. Run packaged smoke tests against `release/workfolio/win-unpacked/Workfolio.exe` before releasing.
 
-Test output is disposable. `npm run clean:artifacts` removes test results and obsolete local release artifacts after verification, retains the current version and extracted app, and never touches installed-app data. Tests regenerate their fixtures/downloads as needed.
+Test output is disposable. Cleanup verifies the current installer and payload checksums and the extracted app version before deleting anything. `npm run clean:artifacts` removes test results and obsolete local release artifacts after verification, retains the current version and extracted app, and never touches installed-app data. Tests regenerate their fixtures/downloads as needed.

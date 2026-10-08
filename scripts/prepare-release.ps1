@@ -9,6 +9,7 @@ $taskPayload = Join-Path $taskReleaseFolder $taskManifest.payload
 $taskTemporary = $taskPayload + '.joining'
 $taskInstaller = Join-Path $taskReleaseFolder "Workfolio-$($taskManifest.version)-Setup.exe"
 if (!(Test-Path -LiteralPath $taskInstaller -PathType Leaf)) { throw 'Download the matching Setup.exe into this folder.' }
+if ($taskManifest.installerSha256 -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $taskInstaller -Algorithm SHA256).Hash.ToLowerInvariant() -ne $taskManifest.installerSha256) {throw 'The installer checksum failed. Download the matching installer.'}
 $taskExpectedIndex = 1
 foreach ($taskPart in $taskManifest.parts) {
     $taskExpectedName = $taskManifest.payload + '.' + $taskExpectedIndex.ToString('000')
