@@ -36,7 +36,7 @@ app.whenReady().then(() => {
   // with sherpa's bundled runtime. Keep streaming recognition isolated.
   const streamingBackend = new Backend(store.root, () => settings, true);
   const noteRuntime=new LocalNoteRuntime(store.root,download=>update({download}),message=>log(message));
-  const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
+  const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(type==='makeNotes'&&modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
   const update = (value: unknown) => { if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const queue = new Queue(store, backend, () => settings, jobs => update({jobs}), message => log(message));
   const selected = new Map<string, MediaFile>(queue.jobs.map(j => [j.media.path, j.media]));
@@ -156,7 +156,11 @@ app.whenReady().then(() => {
     return {configured: store.tokenConfigured(), message: action === 'save' ? 'Token saved securely.' : 'Token removed.'};
   });
   handle('system', () => backend.request('system', {settings}));
-  registerModelLibrary(handle,backend,notesBackend,noteRuntime,()=>store.token());
+  const modelLibrary=registerModelLibrary(handle,backend,notesBackend,noteRuntime,()=>store.token(),{
+    beforeRemove:()=>{if(queue.busy()||queue.jobs.some(job=>job.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending())throw new Error('Finish or cancel recordings, jobs and AI operations before deleting models.');},
+    confirmRemove:async model=>(await dialog.showMessageBox(window!,{type:'warning',buttons:['Cancel','Delete model'],defaultId:0,cancelId:0,message:`Delete ${model.name}?`,detail:'This removes downloaded model files. You can download them again from Models. Transcript and note content is kept. Shared speech components are kept when another downloaded model needs them.'+(model.name.startsWith('ollama:')?' This also removes the model from the local Ollama engine, which may be shared with other apps.':'')})).response===1,
+    afterRemove:async()=>{await Promise.all([notesBackend.restartAndWait(),streamingBackend.restartAndWait()]);}
+  });
   handle('models', () => backend.request('models'));
   handle('models:delete', async name => {
     z.string().max(200).parse(name);
@@ -170,6 +174,7 @@ app.whenReady().then(() => {
     return result.response === 1 ? backend.request('clearCache') : false;
   });
   handle('jobs:enqueue', (paths, config) => {
+    if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
     const parsed = settingsSchema.parse(config);
     if (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory))) throw new Error('Select an output directory.');
     const input = z.array(z.string()).min(1).max(200).parse(paths);
@@ -178,6 +183,7 @@ app.whenReady().then(() => {
     return queue.enqueue(media, parsed);
   });
   handle('jobs:action', (id, value, config) => {
+    if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
     idSchema.parse(id); const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
     const parsed = config ? settingsSchema.parse(config) : undefined;
     if (parsed && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
@@ -238,7 +244,7 @@ app.whenReady().then(() => {
   const workspace=registerWorkspace(handle,store.root,backend,()=>settings,()=>window,async file=>{
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory});
-  },streamingBackend,notesBackend,{beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
+  },streamingBackend,notesBackend,{beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const createWindow = () => {
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));

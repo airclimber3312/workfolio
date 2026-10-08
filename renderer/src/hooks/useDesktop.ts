@@ -21,6 +21,7 @@ export function useDesktop() {
   const [modelDownloads,setModelDownloads]=useState<string[]>([]);
   const refreshModelLibrary=useCallback(async()=>{const models=await window.desktop.modelLibrary();setModelLibrary(models);setModelsReady(true);return models;},[]);
   const downloadLibraryModel=useCallback(async(id:string)=>{setModelDownloads(previous=>[...new Set([...previous,id])]);try{const models=await window.desktop.downloadModel(id);setModelLibrary(models);setModelsReady(true);}finally{setModelDownloads(previous=>previous.filter(model=>model!==id));void refreshModelLibrary().catch(()=>{});}},[refreshModelLibrary]);
+  const removeLibraryModel=useCallback(async(id:string)=>{const models=await window.desktop.removeLibraryModel(id);if(models){setModelLibrary(models);setModelsReady(true);}return !!models;},[]);
   const saveVersion = useRef(0);
   const setSettings = useCallback((action: SetStateAction<Settings>) => {
     const next = typeof action === 'function' ? action(currentSettings.current) : action;
@@ -57,6 +58,6 @@ export function useDesktop() {
   const refreshSystem = useCallback(() => run(async () => { const result = await window.desktop.system(); setSystem(result); return result; }),[run]);
   useEffect(()=>{if(loaded)void refreshModelLibrary().catch(error=>setError((error as Error).message));},[loaded,refreshModelLibrary]);
   useEffect(() => {if(loaded) void refreshSystem();},[loaded,refreshSystem]);
-  return {settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel};
+  return {settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel,removeLibraryModel};
 }
 export type DesktopState = ReturnType<typeof useDesktop>;

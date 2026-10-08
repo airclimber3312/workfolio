@@ -50,8 +50,9 @@ export function useRecorder(state:DesktopState){
    const mix=context.createMediaStreamDestination();let hasAudio=false;
    for(const stream of [options.sourceAudio?display:undefined,system,microphone])if(stream?.getAudioTracks().length){context.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(mix);hasAudio=true;}
    const output=new MediaStream([...(options.screen&&display?display.getVideoTracks():[]),...(hasAudio?mix.stream.getAudioTracks():[])]);
-   const preferred=options.screen?'video/webm;codecs=vp9,opus':'audio/webm;codecs=opus';const mimeType=MediaRecorder.isTypeSupported(preferred)?preferred:'video/webm';
-   const recorder=new MediaRecorder(output,{mimeType,videoBitsPerSecond:4000000});
+   const preferred=options.screen?'video/webm;codecs=vp9,opus':'audio/webm;codecs=opus';const mimeType=[preferred,options.screen?'video/webm;codecs=vp8,opus':'audio/webm',options.screen?'video/webm':'audio/webm;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type));if(!mimeType)throw new Error('This runtime does not support the selected recording format.');
+   if(!options.screen&&output.getVideoTracks().length)throw new Error('Audio-only capture must not contain video tracks.');
+   const recorder=new MediaRecorder(output,{mimeType,...(options.screen?{videoBitsPerSecond:4000000}:{audioBitsPerSecond:128000})});
    const session:Running={recorder,streams,context,release,disk:Promise.resolve(),live:Promise.resolve(),pending:0,liveStopped:false,stopping:false};running.current.set(id,session);
    recorder.ondataavailable=e=>{if(e.data.size)session.disk=session.disk.then(async()=>{await window.desktop.appendRecording(id,new Uint8Array(await e.data.arrayBuffer()));}).catch(error=>{state.setError('Recording could not be saved: '+error.message);void state.run(()=>stop(id));});};
    recorder.onerror=()=>{state.setError('Media recording failed. Captured data will be retained.');void state.run(()=>stop(id));};
@@ -67,7 +68,7 @@ export function useRecorder(state:DesktopState){
     };
    }
    microphone?.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{if(!session.stopping){void state.run(()=>stop(id)).then(()=>state.setError('The selected audio input disconnected. Captured media was retained.'));}},{once:true}));
-   recorder.start(1000);display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
+   recorder.start(1000);if(options.screen)display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});else if(options.sourceAudio)display?.getAudioTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
   }catch(error){release?.();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));if(context&&context.state!=='closed')await context.close();if(recording){running.current.delete(recording.id);await window.desktop.finishRecording(recording.id);await refresh();}throw error;}finally{setStarting(false);}
  };
  return {recordings,partials,starting,finishing,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};

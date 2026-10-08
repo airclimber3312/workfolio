@@ -121,10 +121,10 @@ def rpc(message, root):
             from backend.runtime.system_check import test_token
             add_secret(message.get('token'))
             data = test_token(message.get('token'), message['model'])
-        elif action in ('modelLibrary','modelDownload'):
-            from backend.storage.library import inventory, prepare
+        elif action in ('modelLibrary','modelDownload','modelRemove'):
+            from backend.storage.library import inventory, prepare, remove
             add_secret(message.get('token'))
-            data = inventory(root) if action == 'modelLibrary' else prepare(root,message['id'],message.get('token'),settings)
+            data = inventory(root) if action == 'modelLibrary' else remove(root,message['id']) if action == 'modelRemove' else prepare(root,message['id'],message.get('token'),settings)
         elif action == 'models':
             from backend.storage.models import model_info
             data = model_info(root / 'models')

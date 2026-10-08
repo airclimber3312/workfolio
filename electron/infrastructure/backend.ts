@@ -13,7 +13,9 @@ export class Backend extends EventEmitter {
   private pending = new Map<string, {resolve: (data: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout}>();
   private secrets = new Set<string>();
   private closed = false;
+  private preparingRequests=0;
   constructor(private root: string, private settings: () => Settings, private streaming = false, private notes = false, private beforeRequest?:(type:string,data:Record<string,unknown>)=>Promise<void>) { super(); }
+  hasPending(){return this.pending.size>0||this.preparingRequests>0;}
   protectSecret(value?:string){if(value)this.secrets.add(value);}
   redact(value: string) { for (const secret of this.secrets) value = value.split(secret).join('[REDACTED]'); return value.replace(/hf_[A-Za-z0-9]+/g, '[REDACTED]'); }
   async ready() {
@@ -79,15 +81,19 @@ export class Backend extends EventEmitter {
     this.child!.stdin.write(JSON.stringify(message) + '\n');
   }
   async request(type: string, data: Record<string, unknown> = {}): Promise<any> {
+    this.preparingRequests++;
+    try {
     await this.beforeRequest?.(type,data);
     await this.ready();
     const requestId = randomUUID();
-    return new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('The backend request timed out. Check Diagnostics.')); }, ['makeNotes','noteModelPrepare','modelDownload'].includes(type)?3600000:type==='liveStart'?900000:180000);
       this.pending.set(requestId, {resolve, reject, timer});
       this.send({type, requestId, ...data}).catch(error => { clearTimeout(timer); this.pending.delete(requestId); reject(error); });
     });
+    } finally {this.preparingRequests--;}
   }
+  async restartAndWait(){const child=this.child;if(!child)return;await new Promise<void>(resolve=>{const timer=setTimeout(()=>child.kill(),10000);child.once('exit',()=>{clearTimeout(timer);resolve();});child.stdin.write('{"type":"shutdown"}\n');});}
   restart() { this.child?.stdin.write('{"type":"shutdown"}\n'); }
   stop() { this.closed = true; this.child?.stdin.write('{"type":"shutdown"}\n'); return this.child; }
 }

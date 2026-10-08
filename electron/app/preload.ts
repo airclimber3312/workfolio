@@ -45,6 +45,7 @@ const api: DesktopAPI = {
   token: (action, value) => ipcRenderer.invoke('token', action, value),
   system: () => ipcRenderer.invoke('system'),
   modelLibrary:()=>ipcRenderer.invoke('models:library'),
+  removeLibraryModel:id=>ipcRenderer.invoke('models:remove',id),
   downloadModel:id=>ipcRenderer.invoke('models:download',id),
   models: () => ipcRenderer.invoke('models'),
   deleteModel: name => ipcRenderer.invoke('models:delete', name),

@@ -2,7 +2,7 @@ const {_electron:electron,expect}=require('@playwright/test');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {defaults}=require('../dist-electron/shared/schema.js');
 (async()=>{
- const root=path.resolve('test-results','model-library-'+Date.now());fs.mkdirSync(root,{recursive:true});
+ const root=process.env.TEST_MODEL_PROFILE?path.resolve(process.env.TEST_MODEL_PROFILE):path.resolve('test-results','model-library-'+Date.now());fs.mkdirSync(root,{recursive:true});
  const ids=Array.from({length:65},()=>crypto.randomUUID());
  const jobs=ids.map((id,i)=>({id,media:{name:`Meeting ${i}.webm`,path:path.join(root,`Meeting ${i}.webm`),size:0,duration:10,mediaType:'video',audioCodec:'opus'},settings:defaults,state:'Completed',progress:1,stage:'Done',message:'Done',createdAt:Date.now()+i,outputs:[],cacheKey:String(i+1).repeat(64)}));
  fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify(jobs));fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,outputDirectory:root}));
@@ -24,8 +24,11 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   await page.locator('.transcript-ai > summary').click();await page.locator('.assistant-advanced > summary').click();await expect(page.getByLabel('AI notes model').locator('option[value="qwen-0.5b"]')).toHaveJSProperty('disabled',true);await expect(page.getByRole('button',{name:'Generate draft',exact:true})).toBeDisabled();
   await page.screenshot({path:path.join(root,'transcript-list.png')});
   if(process.env.TEST_MODEL_DOWNLOAD==='1'){
-   await page.getByRole('navigation').getByRole('button',{name:'Models',exact:true}).click();await page.getByLabel('Model category').selectOption('live');await page.getByLabel('Search models').fill('lightweight 20M');await page.getByRole('button',{name:'Download model',exact:true}).click();await expect(page.getByRole('button',{name:'Downloading...',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'Downloaded',exact:true})).toBeDisabled({timeout:900000});
+   await page.getByRole('navigation').getByRole('button',{name:'Models',exact:true}).click();await page.getByLabel('Model category').selectOption('live');await page.getByLabel('Search models').fill('lightweight 20M');if(!await page.getByRole('button',{name:'Downloaded',exact:true}).count()){await page.getByRole('button',{name:'Download model',exact:true}).click();await expect(page.getByRole('button',{name:'Downloading...',exact:true})).toBeDisabled();}await expect(page.getByRole('button',{name:'Downloaded',exact:true})).toBeDisabled({timeout:900000});
    await page.getByRole('navigation').getByRole('button',{name:'Settings',exact:true}).click();await expect(page.getByLabel('Live caption model').locator('option[value="zipformer-en-small"]')).toHaveJSProperty('disabled',false);await page.getByLabel('Live caption model').selectOption('zipformer-en-small');
+   if(process.env.TEST_DELETE_REDOWNLOAD==='1'){
+    await page.getByRole('navigation').getByRole('button',{name:'Models',exact:true}).click();await page.getByLabel('Model category').selectOption('live');await page.getByLabel('Search models').fill('lightweight 20M');await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});await page.getByRole('button',{name:'Delete model',exact:true}).click();await expect(page.getByRole('button',{name:'Download model',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Download model',exact:true}).click();await expect(page.getByRole('button',{name:'Downloaded',exact:true})).toBeDisabled({timeout:900000});console.log('PASS: genuine downloaded Zipformer model deleted and downloaded again through Models.');
+   }
    console.log('PASS: genuine Zipformer 20M download through Models, progress/busy state and selection enabled after complete inventory verification.');
   }
   expect(errors).toEqual([]);console.log('PASS: model library search/category filters, validated IPC, disabled missing models, single download location and searchable transcript job list.');

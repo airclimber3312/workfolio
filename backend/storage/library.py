@@ -1,6 +1,8 @@
 """Local model inventory and explicit downloads. Inventory never accesses the network."""
 from pathlib import Path
 import json
+import shutil
+from backend.storage.speaker_models import pipeline_files,pipeline_repositories,repo_path
 from backend.storage.models import repositories, model_info
 from backend.streaming.service import MODELS as ZIPFORMER, model_path
 from backend.streaming.models import ARTIFACTS, PARAKEET, folder
@@ -58,11 +60,7 @@ def inventory(root):
         installed=complete_files(target,['model.safetensors','config.json','tokenizer.json','tokenizer_config.json']) or any(complete_files(p,['model.safetensors','config.json','tokenizer.json','tokenizer_config.json']) for p in snapshots(root/'notes-model',repo))
         add('notes',name,installed)
     for name in DIARIZATION:
-        marker=root/'model-library'/(name.replace('/','--')+'.json')
-        installed=False
-        try:
-            data=json.loads(marker.read_text());installed=all(Path(p).is_file() and Path(p).stat().st_size==size for p,size in data['files']) and bool(data['files'])
-        except (OSError,ValueError,KeyError):pass
+        installed=bool(pipeline_files(root/'models',name))
         add('diarization',name,installed,'Hugging Face access approval and token required')
     return result
 
@@ -99,8 +97,45 @@ def prepare(root,key,token=None,settings=None):
         if 'cache_dir' in params:args['cache_dir']=str(root/'models')
         engine=DiarizationPipeline(model_name=name,device='cpu',**args)
         del engine
-        files=[(str(p.resolve()),p.stat().st_size) for p in (root/'models').rglob('*') if p.is_file() and ('models--pyannote--' in str(p) or 'models--speechbrain--' in str(p)) and p.suffix in ('.bin','.safetensors','.yaml','.json','.ckpt')]
-        marker=root/'model-library'/(name.replace('/','--')+'.json');marker.parent.mkdir(exist_ok=True);marker.write_text(json.dumps({'files':files}))
+
     result=next(m for m in inventory(root) if m['id']==key)
     if not result['installed']:raise ValueError('Model files are incomplete. Retry the download from Models.')
     return result
+
+
+def remove(root,key):
+    root=Path(root).resolve()
+    known={m['id']:m for m in inventory(root)}
+    if key not in known:raise ValueError('Unknown model.')
+    category,name=key.split(':',1)
+    targets=[]
+    if category=='transcription':
+        targets=[repo_path(root/'models'/'canary'/'hub',CANARY)] if name=='canary-qwen-2.5b' else [repo_path(root/'models',repositories()[name])]
+    elif category=='notes':
+        repo=NOTES[name];targets=[root/'notes-model'/'local'/repo.split('/')[-1],repo_path(root/'notes-model',repo)]
+    elif category=='live':
+        if name=='whisper-turbo':return remove(root,'transcription:large-v3-turbo')
+        if name in MOONSHINE:
+            from moonshine_voice import ModelArch
+            from moonshine_voice.download import find_model_info
+            from backend.streaming.moonshine import MODELS
+            info=find_model_info('en',ModelArch[MODELS[name]])
+            targets=[root/'streaming-models'/'moonshine'/info['download_url'].removeprefix('https://')]
+        else:
+            artifact=ZIPFORMER.get(name) or ARTIFACTS.get(name) or PARAKEET
+            targets=[root/'streaming-models'/artifact,root/'streaming-models'/(artifact+'.tar.bz2'),root/'streaming-models'/(artifact+'.tar.bz2.part')]
+    elif category=='diarization':
+        repositories_to_remove=pipeline_repositories(root/'models',name)
+        shared=set().union(*(pipeline_repositories(root/'models',other) for other in DIARIZATION if other!=name and pipeline_files(root/'models',other)))
+        targets=[repo_path(root/'models',repo) for repo in repositories_to_remove-shared]+[root/'model-library'/(name.replace('/','--')+'.json')]
+    # Preflight every target before deleting any. HF leaf symlinks are allowed only
+    # when their resolved destination remains inside this app-owned cache subtree.
+    for target in targets:
+        if target.is_symlink() or root not in target.resolve().parents:raise ValueError('Invalid model cache path.')
+        if target.is_dir():
+            for file in target.rglob('*'):
+                if file.is_symlink() and target.resolve() not in file.resolve().parents:raise ValueError('Model cache contains an external link.')
+    for target in targets:
+        if target.is_dir():shutil.rmtree(target)
+        else:target.unlink(missing_ok=True)
+    return inventory(root)

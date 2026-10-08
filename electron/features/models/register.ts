@@ -4,7 +4,8 @@ import type {Backend} from '../../infrastructure/backend';
 import type {LocalNoteRuntime} from '../notes/localRuntime';
 import {z} from 'zod';
 
-export function registerModelLibrary(handle:(channel:string,callback:(...args:any[])=>any)=>void,backend:Backend,notes:Backend,runtime:LocalNoteRuntime,token:()=>string) {
+export function registerModelLibrary(handle:(channel:string,callback:(...args:any[])=>any)=>void,backend:Backend,notes:Backend,runtime:LocalNoteRuntime,token:()=>string,options:{beforeRemove?:()=>void;confirmRemove?:(model:LibraryModel)=>Promise<boolean>;afterRemove?:()=>void|Promise<void>}={}) {
+  let removing=false;
   const downloads=new Map<string,Promise<unknown>>();
   const inventory=async():Promise<LibraryModel[]>=>{
     const models:LibraryModel[]=await backend.request('modelLibrary');
@@ -21,6 +22,7 @@ export function registerModelLibrary(handle:(channel:string,callback:(...args:an
   handle('models:library',inventory);
   handle('models:download',async value=>{
     const id=z.string().max(200).parse(value);
+    if(removing)throw new Error('Wait for model deletion to finish.');
     if(downloads.has(id))return downloads.get(id);
     const action=(async()=>{
       if((await inventory()).some(model=>model.id===id&&model.installed))return inventory();
@@ -33,4 +35,26 @@ export function registerModelLibrary(handle:(channel:string,callback:(...args:an
     })();
     downloads.set(id,action);try{return await action;}finally{downloads.delete(id);}
   });
+  handle('models:remove',async value=>{
+    const id=z.string().max(200).parse(value);
+    if(removing||downloads.size)throw new Error('Wait for model operations to finish before deleting models.');
+    options.beforeRemove?.();
+    const model=(await inventory()).find(model=>model.id===id);
+    if(!model)throw new Error('Unknown model.');
+    if(!await options.confirmRemove?.(model))return null;
+    if(removing||downloads.size)throw new Error('Wait for model operations to finish before deleting models.');
+    options.beforeRemove?.();
+    removing=true;try{
+    if(id.startsWith('notes:ollama:')){
+      const name=noteModelSchema.parse(id.slice(6)).slice(7);
+      await runtime.ensure(false);
+      const response=await fetch('http://127.0.0.1:11434/api/delete',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:name}),signal:AbortSignal.timeout(120000)});
+      if(!response.ok&&response.status!==404)throw new Error('Local model deletion failed. Check the local engine and retry.');
+    }else await backend.request('modelRemove',{id});
+    await options.afterRemove?.();
+    return await inventory();
+    }finally{removing=false;}
+  });
+
+  return {isRemoving:()=>removing};
 }
