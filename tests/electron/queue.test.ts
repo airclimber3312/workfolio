@@ -38,3 +38,9 @@ describe('job orchestration', () => {
     backend.emit('event',{type:'cancelled',jobId:one.id});await tick();expect(sent[2].jobId).toBe(two.id);
   });
 });
+
+it('guards in-use media and preserves cached jobs when a recording moves',async()=>{
+ const {queue,backend,settings,media,sent}=setup();const [job]=queue.enqueue([media],settings);await tick();expect(()=>queue.assertMediaMovable(media.path)).toThrow('finish');
+ backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'c'.repeat(64),outputs:[]});await tick();expect(()=>queue.assertMediaMovable(media.path)).not.toThrow();
+ const renamed='F:\\renamed.wav';queue.relocateMedia(media.path,renamed);expect(job.media.path).toBe(renamed);expect(queue.get(job.id).cacheKey).toBe('c'.repeat(64));await queue.action(job.id,'retry');await tick();expect(sent.at(-1).inputFile).toBe(renamed);
+});

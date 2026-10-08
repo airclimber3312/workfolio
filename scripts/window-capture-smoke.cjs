@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('no
 const {defaults}=require('../dist-electron/shared/schema.js');
 (async()=>{
  const root=path.resolve('test-results','window-capture-'+Date.now());fs.mkdirSync(root,{recursive:true});
- fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,recordingDirectory:root,recordMicrophone:false,recordSystemAudio:true,autoNotes:false}));
+ fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,recordingDirectory:root,recordMicrophone:false,recordSystemAudio:false,recordSourceAudio:true,autoNotes:false}));
  const env={...process.env,TRANSCRIBER_PROFILE:root,TRANSCRIBER_CAPTURE_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE;
  const executable=process.env.TRANSCRIBER_TEST_EXECUTABLE;
  const app=await electron.launch({...executable?{executablePath:path.resolve(executable),args:['--user-data-dir='+root]}:{args:['.']},env});let browser;
@@ -12,6 +12,12 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   expect((await page.evaluate(()=>window.desktop.captureSources())).filter(s=>s.kind==='window'&&!s.id.startsWith('browser:'))).toEqual([]);
   browser=await chromium.launch({channel:'chrome',headless:false,args:['--autoplay-policy=no-user-gesture-required']});
   await page.getByRole('navigation').getByRole('button',{name:'Recording studio',exact:true}).click();
+  await page.getByRole('button',{name:'New recording',exact:true}).first().click();
+  for(const [tab,label] of [['Window','Window audio'],['Chrome tab','Tab audio']]){
+   await page.getByRole('button',{name:tab,exact:true}).click();await expect(page.getByLabel('System audio',{exact:true})).not.toBeChecked();await expect(page.getByLabel(label,{exact:true})).toBeChecked();
+   await page.getByLabel('System audio',{exact:true}).check();await expect(page.getByLabel(label,{exact:true})).not.toBeChecked();await page.getByLabel(label,{exact:true}).check();await expect(page.getByLabel('System audio',{exact:true})).not.toBeChecked();
+  }
+  await page.getByLabel('Close recording setup').click();
   for(const scenario of [{sharedAudio:false,recordAudio:false},{sharedAudio:true,recordAudio:true},{sharedAudio:true,recordAudio:false}]){
    await page.getByRole('button',{name:'New recording',exact:true}).first().click();await page.getByRole('button',{name:'Window',exact:true}).click();
    await expect(page.locator('.capture-source-grid button')).toHaveCount(0);
@@ -40,7 +46,7 @@ const {defaults}=require('../dist-electron/shared/schema.js');
    await expect(page.getByRole('button',{name:'Start recording',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Start recording',exact:true}).click();await expect(page.getByRole('dialog',{name:'New recording'})).toHaveCount(0,{timeout:45000});
    await expect.poll(()=>fs.statSync(JSON.parse(fs.readFileSync(path.join(root,'recordings.json')))[0].path).size).toBeGreaterThan(1000);await page.waitForTimeout(1000);
    await page.getByRole('button',{name:'Stop recording',exact:true}).click();await expect(page.locator('.studio-strip')).toContainText('0 active sessions');
-   const recording=JSON.parse(fs.readFileSync(path.join(root,'recordings.json')))[0];expect(recording.options.sourceId).toMatch(/^browser:/);expect(recording.options.systemAudio).toBe(scenario.recordAudio);expect(recording.error).toBeUndefined();
+   const recording=JSON.parse(fs.readFileSync(path.join(root,'recordings.json')))[0];expect(recording.options.sourceId).toMatch(/^browser:/);expect(recording.options.sourceAudio).toBe(scenario.recordAudio);expect(recording.error).toBeUndefined();
    const media=JSON.parse(execFileSync(path.resolve('resources/ffmpeg/ffprobe.exe'),['-v','error','-show_streams','-of','json',recording.path],{encoding:'utf8'}));expect(media.streams.some(s=>s.codec_type==='video')).toBe(true);expect(media.streams.some(s=>s.codec_type==='audio')).toBe(scenario.recordAudio);
    if(scenario.recordAudio){const pcm=execFileSync(path.resolve('resources/ffmpeg/ffmpeg.exe'),['-v','error','-i',recording.path,'-vn','-ar','16000','-ac','1','-f','s16le','pipe:1']);let sum=0;for(let i=0;i+1<pcm.length;i+=2)sum+=pcm.readInt16LE(i)**2;expect(Math.sqrt(sum/(pcm.length/2))).toBeGreaterThan(100);}
    await helper.close();

@@ -105,6 +105,9 @@ def rpc(message, root):
                 data = True
             else:
                 data = live.feed(message, final=action == 'liveFinish')
+        elif action in ('noteModelStatus','noteModelPrepare'):
+            from backend.notes.ollama import status, prepare
+            data = (status if action == 'noteModelStatus' else prepare)(message['model'])
         elif action == 'makeNotes':
             from backend.notes.assistant import assistant
             data = assistant(message, root)
@@ -187,7 +190,7 @@ def main():
                     # Streaming has its own process, so diagnostics cannot block it.
                     rpc(message, root)
                 else:
-                    executor = _live_executor if action in ('liveFeed', 'liveFinish', 'liveAbort') else _model_executor if action == 'liveStart' else _notes_executor if action == 'makeNotes' else _executor
+                    executor = _live_executor if action in ('liveFeed', 'liveFinish', 'liveAbort') else _model_executor if action == 'liveStart' else _notes_executor if action in ('makeNotes','noteModelPrepare') else _executor
                     executor.submit(rpc, message, root)
             except Exception as error:
                 emit({'type': 'error', 'message': friendly_error(error), 'details': redact(traceback.format_exc())})

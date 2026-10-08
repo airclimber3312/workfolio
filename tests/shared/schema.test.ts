@@ -1,3 +1,4 @@
+import {captureOptions} from '../../shared/workspace';
 import { describe, it, expect } from 'vitest';
 import { defaults, settingsSchema, transcriptSchema } from '../../shared/schema';
 describe('IPC settings boundary', () => {
@@ -16,4 +17,11 @@ describe('IPC settings boundary', () => {
     const edited=transcriptSchema.parse({...base,runtime:{device:'cuda',computeType:'float16'},segments:[{start:1,end:2,text:'Edited text'}]});
     expect(edited.runtime).toEqual({device:'cuda',computeType:'float16'});
   });
+});
+
+it('defaults whole-system audio off and rejects mixing it with scoped audio',()=>{
+ expect(defaults.recordSystemAudio).toBe(false);
+ const base={name:'Meeting',screen:true,microphone:false,sourceId:'browser:fixture',transcribe:true,notes:false};
+ expect(captureOptions.safeParse({...base,systemAudio:true,sourceAudio:true}).success).toBe(false);
+ for(const choice of [{systemAudio:true,sourceAudio:false},{systemAudio:false,sourceAudio:true}])expect(captureOptions.safeParse({...base,...choice}).success).toBe(true);
 });

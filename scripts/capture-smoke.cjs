@@ -2,8 +2,9 @@ const {_electron:electron,chromium,expect}=require('@playwright/test');
 const fs=require('node:fs'),path=require('node:path');
 const {defaults}=require('../dist-electron/shared/schema.js');
 (async()=>{
+ const systemMode=process.env.TRANSCRIBER_TEST_AUDIO_MODE==='system';
  const root=path.resolve('test-results','capture-'+Date.now());fs.mkdirSync(root,{recursive:true});
- fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,recordingDirectory:root,recordScreen:true,recordMicrophone:false,recordSystemAudio:true,autoNotes:false}));
+ fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,recordingDirectory:root,recordScreen:true,recordMicrophone:false,recordSystemAudio:false,recordSourceAudio:true,autoNotes:false}));
  const env={...process.env,TRANSCRIBER_PROFILE:root,TRANSCRIBER_CAPTURE_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE;
  const app=await electron.launch({args:['.'],env});let browser;
  try{
@@ -18,6 +19,7 @@ const {defaults}=require('../dist-electron/shared/schema.js');
  await page.getByRole('navigation').getByRole('button',{name:'Recording studio',exact:true}).click();await page.getByRole('button',{name:'New recording',exact:true}).first().click();
  await page.getByRole('button',{name:'Chrome tab',exact:true}).click();await page.getByRole('button',{name:'Refresh',exact:true}).click();
  await expect(page.locator('.capture-source-grid button')).toHaveCount(1);await page.locator('.capture-source-grid button').click();
+ await expect(page.getByLabel('System audio',{exact:true})).not.toBeChecked();await expect(page.getByLabel('Tab audio',{exact:true})).toBeChecked();if(systemMode){await page.getByLabel('System audio',{exact:true}).check();await expect(page.getByLabel('Tab audio',{exact:true})).not.toBeChecked();}
  await page.getByLabel('Live transcription',{exact:true}).uncheck();await page.getByRole('button',{name:'Start recording',exact:true}).click();
  await expect(page.getByRole('dialog',{name:'New recording'})).toHaveCount(0,{timeout:45000});
  await expect.poll(()=>{const list=JSON.parse(fs.readFileSync(path.join(root,'recordings.json'),'utf8'));return fs.statSync(list[0].path).size;},{timeout:20000}).toBeGreaterThan(1000);
@@ -28,7 +30,7 @@ const {defaults}=require('../dist-electron/shared/schema.js');
  const recording=JSON.parse(fs.readFileSync(path.join(root,'recordings.json'),'utf8'))[0];expect(recording.name).toBe('Renamed tab recording');expect(recording.status).toBe('completed');
  const {execFileSync}=require('node:child_process');const wav=path.join(root,'audio.wav');execFileSync(path.resolve('resources/ffmpeg/ffmpeg.exe'),['-v','error','-i',recording.path,'-vn','-ar','16000','-ac','1',wav]);
  const check=execFileSync(path.resolve('.venv/Scripts/python.exe'),['-c',`import wave,numpy as np
-w=wave.open(r'${wav}');data=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype(float);spec=np.abs(np.fft.rfft(data));freq=np.fft.rfftfreq(len(data),1/16000);a=spec[(freq>435)&(freq<445)].max();b=spec[(freq>875)&(freq<885)].max();print(a/b);assert a>20*b, 'Unselected tab audio leaked'`],{encoding:'utf8'});console.log('Selected vs unrelated tab audio ratio: '+check.trim());
- await page.screenshot({path:path.join(root,'capture.png'),fullPage:true});console.log('Real Chrome tab audio/video capture, WebRTC handoff, rename and stop passed: '+root);
+w=wave.open(r'${wav}');data=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype(float);spec=np.abs(np.fft.rfft(data));freq=np.fft.rfftfreq(len(data),1/16000);a=spec[(freq>435)&(freq<445)].max();b=spec[(freq>875)&(freq<885)].max();print(a/b);assert (b>a*.1 if ${systemMode?'True':'False'} else a>20*b), 'Selected audio mode did not match saved audio'`],{encoding:'utf8'});console.log('Selected vs unrelated tab audio ratio: '+check.trim());
+ await page.screenshot({path:path.join(root,'capture.png'),fullPage:true});console.log('Real Chrome tab video with '+(systemMode?'whole-system':'tab-only')+' audio capture, WebRTC handoff, rename and stop passed: '+root);
  }finally{await browser?.close();await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import {noteModelSchema} from './noteModels';
 import {liveModelIds} from './liveModels';
 export const formats = ['txt', 'json', 'srt', 'vtt', 'tsv', 'csv'] as const;
 export const columns = ['start', 'end', 'speaker', 'speakerName', 'text', 'confidence', 'language'] as const;
@@ -31,12 +32,14 @@ export const settingsSchema = z.object({
   columns: z.array(z.enum(columns)).min(1).default(['start', 'end', 'speakerName', 'text']),
   recordingDirectory: z.string().max(32768).default(''),
   recordMicrophone: z.boolean().default(true),
-  recordSystemAudio: z.boolean().default(true),
+  recordSystemAudio: z.boolean().default(false),
+  recordSourceAudio: z.boolean().default(true),
+  recordMicrophoneDeviceId: z.string().max(1024).default(''),
   recordScreen: z.boolean().default(true),
   liveModel: z.enum(liveModelIds).default('zipformer-en'),
   liveDevice: z.enum(['auto', 'cpu', 'cuda']).default('auto'),
   autoNotes: z.boolean().default(true),
-  notesModel: z.enum(['qwen-1.5b','qwen-0.5b']).default('qwen-1.5b'),
+  notesModel: noteModelSchema.default('qwen-1.5b'),
   notesDevice: z.enum(['auto','cpu','cuda']).default('auto'),
   theme: z.enum(['dark', 'light', 'system']).default('light'),
   transcriptView: z.enum(['cards', 'conversation', 'flow']).default('flow'),

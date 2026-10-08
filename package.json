@@ -1,6 +1,6 @@
 {
   "name": "workfolio",
-  "version": "1.2.1",
+  "version": "1.2.3",
   "description": "A personal desktop workspace for recording, transcription, and local AI notes",
   "author": "Workfolio contributors",
   "private": true,
@@ -98,7 +98,9 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
+      "createDesktopShortcut": true,
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico"
     },
     "nsisWeb": {
       "oneClick": false,
@@ -106,7 +108,9 @@
       "createDesktopShortcut": true,
       "appPackageUrl": "file:///",
       "artifactName": "Workfolio-${version}-Setup.exe",
-      "include": "resources/installer/offline.nsh"
+      "include": "resources/installer/offline.nsh",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico"
     }
   },
   "overrides": {

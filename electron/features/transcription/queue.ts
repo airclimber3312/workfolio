@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { BackendEvent, Job, MediaFile, Settings } from '../../../shared/schema';
 import type { Storage } from '../../infrastructure/storage';
 import type { Backend } from '../../infrastructure/backend';
@@ -15,6 +16,11 @@ export class Queue {
       for (const job of this.jobs.filter(j => active.includes(j.state))) { job.state = 'Failed'; job.error = error.message; job.message = error.message; job.endedAt = Date.now(); }
       this.save();
     });
+  }
+  assertMediaMovable(file:string) {if(this.jobs.some(j=>path.resolve(j.media.path)===path.resolve(file)&&(active.includes(j.state)||j.state==='Queued')))throw new Error('Wait for file transcription to finish or cancel its job before renaming.');}
+  relocateMedia(oldPath:string,newPath:string) {
+    for(const job of this.jobs)if(path.resolve(job.media.path)===path.resolve(oldPath))job.media={...job.media,path:newPath,name:path.basename(newPath)};
+    this.save();
   }
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }

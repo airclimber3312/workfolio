@@ -4,3 +4,7 @@
 @media(prefers-reduced-motion:reduce){.sidebar,.main-content{transition:none}}
 
 .recording-select-row{display:flex;align-items:center;gap:8px}.recording-select-row>.recording-row{flex:1;min-width:0}.recording-select-row>input{flex:none}.capture-source-grid small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+
+.brand>span{background:transparent}.brand-icon{display:block;width:40px;height:40px}
+
+.source-toggles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}

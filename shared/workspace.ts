@@ -1,10 +1,10 @@
 import { z } from 'zod';
-export const captureOptions = z.object({name:z.string().trim().min(1).max(160),screen:z.boolean(),microphone:z.boolean(),systemAudio:z.boolean(),sourceId:z.string().max(200).optional(),transcribe:z.boolean(),notes:z.boolean()}).refine(v=>v.screen||v.microphone||v.systemAudio,'Select at least one recording source.').refine(v=>!v.transcribe||v.microphone||v.systemAudio,'Live transcription needs an audio source.').refine(v=>!v.notes||v.transcribe,'AI notes require transcription.');
+export const captureOptions = z.object({name:z.string().trim().min(1).max(160),screen:z.boolean(),microphone:z.boolean(),systemAudio:z.boolean(),sourceAudio:z.boolean().default(false),microphoneDeviceId:z.string().max(1024).optional(),sourceId:z.string().max(200).optional(),transcribe:z.boolean(),notes:z.boolean()}).refine(v=>v.screen||v.microphone||v.systemAudio||v.sourceAudio,'Select at least one recording source.').refine(v=>!v.transcribe||v.microphone||v.systemAudio||v.sourceAudio,'Live transcription needs an audio source.').refine(v=>!v.notes||v.transcribe,'AI notes require transcription.').refine(v=>!v.systemAudio||!v.sourceAudio,'Choose either system audio or tab/window audio, not both.');
 export type CaptureOptions=z.infer<typeof captureOptions>;
 export interface CaptureSource {id:string;name:string;thumbnail:string;kind:'screen'|'window'|'tab';audioScope?:'tab'|'window'|'none'}
 export interface LiveSegment {start:number;end:number;text:string}
 export interface LiveResult {segments:LiveSegment[];partial:string;provider:string}
-export interface Recording {id:string;name:string;path:string;createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string}
+export interface Recording {id:string;name:string;path:string;createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
 export interface ModelDownload {id:string;name:string;received:number;total?:number;unit?:'bytes'|'percent';status:'downloading'|'completed'|'interrupted'}
 export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'custom';
@@ -16,6 +16,8 @@ export interface WorkspaceAPI {
  answerBrowserCapture(sessionId:string,sdp:string):Promise<void>;
  releaseBrowserCapture(sessionId:string):Promise<void>;
  prepareCapture(sourceId:string,systemAudio:boolean):Promise<void>;
+ prepareSystemAudio():Promise<void>;
+ openSoundSettings():Promise<void>;
  beginRecording(options:CaptureOptions):Promise<Recording>;
  appendRecording(id:string,bytes:Uint8Array):Promise<void>;
  liveTranscribe(id:string,samples:Float32Array):Promise<LiveResult>;
@@ -29,9 +31,13 @@ export interface WorkspaceAPI {
  deleteRecording(id:string):Promise<void>;
  deleteRecordings(ids:string[],deleteFiles:boolean):Promise<void>;
  createTranscriptNote(jobId:string):Promise<Note>;
+ noteSources():Promise<{id:string;title:string}[]>;
+ noteModelStatus(model:string):Promise<{installed:boolean;message:string}>;
+ prepareNoteModel(model:string):Promise<{installed:boolean;message:string}>;
  notes():Promise<Note[]>;
  saveNote(note:Note):Promise<Note>;
  deleteNote(id:string):Promise<void>;
+ deleteNotes(ids:string[]):Promise<void>;
  deleteAllNotes():Promise<void>;
  attachNoteAssets(id:string):Promise<NoteAsset[]>;
  openNoteAsset(id:string):Promise<void>;

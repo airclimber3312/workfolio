@@ -180,7 +180,7 @@ app.whenReady().then(() => {
     return queue.action(id, action, parsed);
   });
   handle('jobs:clear', () => queue.clearCompleted());
-  handle('transcript:get', id => { const job = queue.get(idSchema.parse(id)); if (!job.cacheKey) throw new Error('Transcript is not available yet.'); return backend.request('transcript', {cacheKey: job.cacheKey}); });
+  handle('transcript:get', async id => { const job = queue.get(idSchema.parse(id)); if (!job.cacheKey) throw new Error('Transcript is not available yet.'); const transcript=await backend.request('transcript', {cacheKey: job.cacheKey});return {...transcript,file:job.media.path}; });
   handle('transcript:save', async (id, value) => {
     const job = queue.get(idSchema.parse(id)); const transcript = transcriptSchema.parse(value);
     if (queue.busy() && ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'].includes(job.state)) throw new Error('Wait for this job to finish before saving edits.');
@@ -234,7 +234,7 @@ app.whenReady().then(() => {
   const workspace=registerWorkspace(handle,store.root,backend,()=>settings,()=>window,async file=>{
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory});
-  },streamingBackend,notesBackend);
+  },streamingBackend,notesBackend,{beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const createWindow = () => {
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));

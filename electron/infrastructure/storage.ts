@@ -12,7 +12,7 @@ export function atomicJSON(file: string, value: unknown) {
 export class Storage {
   constructor(readonly root: string) { fs.mkdirSync(root, {recursive: true}); }
   private read(name: string): unknown { try { return JSON.parse(fs.readFileSync(path.join(this.root, name), 'utf8')); } catch { return undefined; } }
-  settings(): Settings { const value=this.read('settings.json') as Record<string,unknown>|undefined;const parsed = settingsSchema.safeParse(value && !value.workspaceVersion ? {...value,workspaceVersion:2,theme:'light',transcriptView:'flow'} : value); return parsed.success ? parsed.data : structuredClone(defaults); }
+  settings(): Settings { const value=this.read('settings.json') as Record<string,unknown>|undefined;const migrated=value&&value.recordSourceAudio===undefined?{...value,recordSourceAudio:value.recordSystemAudio??true,recordSystemAudio:false}:value;const parsed = settingsSchema.safeParse(migrated && !migrated.workspaceVersion ? {...migrated,workspaceVersion:2,theme:'light',transcriptView:'flow'} : migrated); return parsed.success ? parsed.data : structuredClone(defaults); }
   saveSettings(value: unknown) { const settings = settingsSchema.parse(value); atomicJSON(path.join(this.root, 'settings.json'), settings); return settings; }
   jobs(): Job[] {
     const value = this.read('jobs.json');

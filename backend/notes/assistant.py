@@ -50,13 +50,25 @@ def assistant(message, root):
     action=message.get('action','summary')
     model=message.get('model','qwen-1.5b')
     device=message.get('device','auto')
-    if action not in ACTIONS or model not in MODELS or device not in ('auto','cpu','cuda'):
+    if action not in ACTIONS or (model not in MODELS and not model.startswith('ollama:')) or device not in ('auto','cpu','cuda'):
         raise ValueError('Select a supported meeting assistant action, model and device.')
     if not text:
         return {'text':'No speech was transcribed. Add your own notes here.','provider':'cpu'}
     instruction=message.get('instruction','').strip()
     if action in ('questions','custom') and not instruction:
         raise ValueError('Enter a question or instruction.')
+    if model.startswith('ollama:'):
+        from backend.notes.ollama import assistant as local_assistant
+        with _lock:
+            _loaded=None
+            import gc
+            gc.collect()
+            try:
+                import torch
+                if torch.cuda.is_available():torch.cuda.empty_cache()
+            except ImportError:
+                pass
+        return local_assistant(message,ACTIONS[action]+('\nUser request: '+instruction if instruction else ''))
     from backend.runtime.environment import configure_libraries
     configure_libraries({})
     import torch

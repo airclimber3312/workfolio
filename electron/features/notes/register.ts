@@ -4,6 +4,8 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
+import {noteModelSchema} from '../../../shared/noteModels';
+import {availableNoteSources} from './sources';
 import {atomicJSON} from '../../infrastructure/storage';
 import type {Backend} from '../../infrastructure/backend';
 import type {Note,NoteAsset,Recording} from '../../../shared/workspace';
@@ -17,6 +19,9 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
  const assetSchema=z.object({id:uuid,name:z.string().max(300),kind:z.enum(['image','audio']),url:z.string().max(200)});
  const schema=z.object({id:uuid,title:z.string().max(200),body:z.string().max(1000000),html:z.string().max(2000000).optional(),assets:z.array(assetSchema).max(100).optional(),updatedAt:z.number(),recordingId:uuid.optional(),transcriptJobId:uuid.optional()});
  handle('notes',getNotes);
+ handle('notes:sources',()=>availableNoteSources(root,getRecordings()));
+ handle('notes:modelStatus',value=>backend.request('noteModelStatus',{model:noteModelSchema.parse(value)}));
+ handle('notes:modelPrepare',value=>backend.request('noteModelPrepare',{model:noteModelSchema.parse(value)}));
  handle('note:save',value=>{
   const parsed=schema.parse(value);
   if(parsed.recordingId&&!getRecordings().some(r=>r.id===parsed.recordingId))throw new Error('Recording not found.');
@@ -30,6 +35,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   assets=assets.filter(a=>!ids.has(a.noteId));if(fs.existsSync(directory))atomicJSON(registry,assets);setNotes(getNotes().filter(n=>!ids.has(n.id)));
  };
  handle('note:delete',value=>removeNotes(new Set([uuid.parse(value)])));
+ handle('notes:delete',value=>removeNotes(new Set(z.array(uuid).min(1).max(5000).parse(value))));
  handle('notes:deleteAll',()=>removeNotes(new Set([...getNotes().map(n=>n.id),...assets.map(a=>a.noteId)])));
  handle('note:attach',async value=>{
   const noteId=uuid.parse(value),result=await dialog.showOpenDialog(window()!,{title:'Add images or audio to your note',properties:['openFile','multiSelections'],filters:[{name:'Images and audio',extensions:Object.keys(types).map(ext=>ext.slice(1))}]});
@@ -52,7 +58,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   }catch{return new Response('Attachment unavailable',{status:404});}
  });
  handle('note:assist',async value=>{
-  const input=z.object({text:z.string().max(1000000),recordingId:uuid.optional(),transcriptJobId:uuid.optional(),action:z.enum(['summary','tasks','decisions','followup','questions','custom']),instruction:z.string().max(4000),model:z.enum(['qwen-1.5b','qwen-0.5b']),device:z.enum(['auto','cpu','cuda'])}).parse(value);
+  const input=z.object({text:z.string().max(1000000),recordingId:uuid.optional(),transcriptJobId:uuid.optional(),action:z.enum(['summary','tasks','decisions','followup','questions','custom']),instruction:z.string().max(4000),model:noteModelSchema,device:z.enum(['auto','cpu','cuda'])}).parse(value);
   let text=input.text;
   if(input.recordingId){const recording=getRecordings().find(r=>r.id===input.recordingId);if(!recording)throw new Error('Recording not found.');text=recording.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n');}
   if(input.transcriptJobId){

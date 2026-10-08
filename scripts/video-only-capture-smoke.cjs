@@ -2,7 +2,7 @@ const {_electron:electron,chromium,expect}=require('@playwright/test');
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 const {defaults}=require('../dist-electron/shared/schema.js');
 (async()=>{
- const root=path.resolve('test-results','video-only-'+Date.now());fs.mkdirSync(root,{recursive:true});fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,recordingDirectory:root,recordMicrophone:false,recordSystemAudio:true,autoNotes:false}));
+ const root=path.resolve('test-results','video-only-'+Date.now());fs.mkdirSync(root,{recursive:true});fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,recordingDirectory:root,recordMicrophone:false,recordSystemAudio:false,recordSourceAudio:true,autoNotes:false}));
  const env={...process.env,TRANSCRIBER_PROFILE:root,TRANSCRIBER_CAPTURE_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE;
  const executable=process.env.TRANSCRIBER_TEST_EXECUTABLE;const app=await electron.launch({...executable?{executablePath:path.resolve(executable),args:['--user-data-dir='+root]}:{args:['.']},env});let browser;
  try{

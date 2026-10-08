@@ -9,12 +9,12 @@ import type { Settings } from '../../../shared/schema';
 import { captureOptions, type Recording, type Note, type LiveResult } from '../../../shared/workspace';
 import { registerNotes } from '../notes/register';
 import {registerCapture} from '../capture/register';
-import {recordingFiles} from './files';
+import {recordingFiles,recordingMediaPath,renameRecordingFiles} from './files';
 
 type Handle=(channel:string,callback:(...args:any[])=>any)=>void;
-export function registerWorkspace(handle:Handle,root:string,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string)=>Promise<void>,streamingBackend:Backend,notesBackend:Backend) {
+export function registerWorkspace(handle:Handle,root:string,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string)=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,mediaPaths:{beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
  const read=<T,>(name:string,fallback:T):T=>{try{return JSON.parse(fs.readFileSync(path.join(root,name),'utf8'));}catch{return fallback;}};
- let recordings=read<Recording[]>('recordings.json',[]).map(r=>r.status==='recording'?{...r,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
+ let recordings=read<Recording[]>('recordings.json',[]).map(r=>{if(r.options.sourceAudio===undefined)r.options={...r.options,sourceAudio:r.options.sourceId?.startsWith('browser:')?r.options.systemAudio:false,systemAudio:r.options.sourceId?.startsWith('browser:')?false:r.options.systemAudio};return r;}).map(r=>r.status==='recording'?{...r,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
  let notes=read<Note[]>('notes.json',[]);
  const save=()=>atomicJSON(path.join(root,'recordings.json'),recordings);
  const saveNotes=()=>atomicJSON(path.join(root,'notes.json'),notes);
@@ -35,20 +35,29 @@ export function registerWorkspace(handle:Handle,root:string,backend:Backend,sett
   }
  });
  handle('recording:folder',async value=>{const folder=value===undefined?settings().recordingDirectory:path.dirname(get(value).path);if(!folder)throw new Error('Choose a recording folder in Settings.');fs.mkdirSync(folder,{recursive:true});const error=await shell.openPath(folder);if(error)throw new Error(error);});
- handle('recording:rename',(value,name)=>{const r=get(value);r.name=z.string().trim().min(1).max(160).parse(name);r.options.name=r.name;for(const note of notes)if(note.recordingId===r.id)note.title=r.name;save();saveNotes();return r;});
+ const renameFiles=(r:Recording,name:string)=>{const oldPath=r.path;mediaPaths.beforeRename(oldPath);r.path=renameRecordingFiles(r,name);r.managedPath=r.path;r.renamePending=false;if(r.error?.startsWith('Media saved. Filename update failed:')||r.error?.startsWith('Filename update failed:'))r.error=undefined;if(r.path!==oldPath)mediaPaths.renamed(oldPath,r.path);};
+ for(const r of recordings)if(r.renamePending&&r.status!=='recording'){try{renameFiles(r,r.name);}catch(error){r.error='Filename update failed: '+(error as Error).message;}save();}
+ handle('recording:rename',(value,name)=>{
+  const r=get(value),next=z.string().trim().min(1).max(160).parse(name);
+  if(finishing.has(r.id))throw new Error('Wait for recording saving and AI notes to finish before renaming.');
+  if(active.has(r.id))r.renamePending=r.renamePending||next!==r.name||!r.managedPath;
+  else renameFiles(r,next);
+  r.name=next;r.options.name=next;for(const note of notes)if(note.recordingId===r.id)note.title=next;save();saveNotes();return r;
+ });
  handle('recording:begin',async(value)=>{
   if(active.size>=8)throw new Error('Up to eight recordings can run at once.');
   const options=captureOptions.parse(value),config={...settings()},recordingId=randomUUID();
-  if(options.sourceId?.startsWith('browser:')){const source=bridge.source(options.sourceId);if(!source)throw new Error('Share this source in the browser picker again.');if(options.systemAudio&&source.audioScope!==source.kind)throw new Error('Share this source with audio enabled in the browser picker.');}
+  if(options.sourceId?.startsWith('browser:')){const source=bridge.source(options.sourceId);if(!source)throw new Error('Share this source in the browser picker again.');if(options.sourceAudio&&source.audioScope!==source.kind)throw new Error('Share this source with audio enabled in the browser picker.');}
   else if(options.sourceId&&!options.sourceId.startsWith('screen:'))throw new Error('Choose a window through the Window picker.');
+  if(options.sourceAudio&&!options.sourceId?.startsWith('browser:'))throw new Error('Choose a shared tab/window for source audio.');
   const directory=config.recordingDirectory;if(!directory)throw new Error('Choose a recording folder in Settings.');
   fs.mkdirSync(directory,{recursive:true});
   const live=options.transcribe?await streamingBackend.request('liveStart',{sessionId:recordingId,settings:config}):undefined;
-  const name=options.name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[. ]+$/,'').slice(0,100)||'Recording';
-  const file=path.join(directory,`${name}-${recordingId}.webm`);
+  const base=recordingMediaPath(directory,options.name,recordingId);let file=base,number=2;
+  while(fs.existsSync(file)||fs.existsSync(file.replace(/\.webm$/,'.transcript.txt')))file=base.replace(/\.webm$/,` (${number++}).webm`);
   try{
    const fd=fs.openSync(file,'wx');
-   const r:Recording={id:recordingId,name:options.name,path:file,createdAt:Date.now(),status:'recording',options,segments:[],notes:'',liveProvider:live?.provider,warning:live?.warning||undefined};
+   const r:Recording={id:recordingId,name:options.name,path:file,managedPath:file,createdAt:Date.now(),status:'recording',options,segments:[],notes:'',liveProvider:live?.provider,warning:live?.warning||undefined};
    active.set(recordingId,{fd,bytes:0,config,liveFailed:false});recordings.unshift(r);save();return r;
   }catch(error){if(options.transcribe)void streamingBackend.request('liveAbort',{sessionId:recordingId});throw error;}
  });
@@ -71,7 +80,9 @@ export function registerWorkspace(handle:Handle,root:string,backend:Backend,sett
   const r=get(value),session=active.get(r.id);if(!session)return r;
   finishing.add(r.id);try{
   fs.fsyncSync(session.fd);fs.closeSync(session.fd);active.delete(r.id);
-  r.status='completed';r.endedAt=Date.now();save();
+  r.status='completed';r.endedAt=Date.now();
+  if(r.renamePending)try{renameFiles(r,r.name);}catch(error){r.error='Media saved. Filename update failed: '+(error as Error).message;}
+  save();
   if(r.options.transcribe){try{
    if(session.liveFailed)await streamingBackend.request('liveAbort',{sessionId:r.id});
    else {const result:LiveResult=await streamingBackend.request('liveFinish',{sessionId:r.id});r.segments.push(...result.segments);}

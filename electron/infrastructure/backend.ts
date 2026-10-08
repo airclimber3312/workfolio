@@ -82,7 +82,7 @@ export class Backend extends EventEmitter {
     await this.ready();
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('The backend request timed out. Check Diagnostics.')); }, type==='makeNotes'?3600000:type==='liveStart'?900000:180000);
+      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('The backend request timed out. Check Diagnostics.')); }, ['makeNotes','noteModelPrepare'].includes(type)?3600000:type==='liveStart'?900000:180000);
       this.pending.set(requestId, {resolve, reject, timer});
       this.send({type, requestId, ...data}).catch(error => { clearTimeout(timer); this.pending.delete(requestId); reject(error); });
     });

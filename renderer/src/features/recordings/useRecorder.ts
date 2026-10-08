@@ -38,12 +38,17 @@ export function useRecorder(state:DesktopState){
    // Prepare the recognizer before accepting audio; each stream retains its decoder state.
    recording=await window.desktop.beginRecording(options);const id=recording.id;setRecordings(list=>[recording!,...list]);
    if(recording.warning)state.setNotice(recording.warning);
-   let display:MediaStream|undefined,microphone:MediaStream|undefined;
-   if(options.screen||options.systemAudio){if(!options.sourceId)throw new Error('Choose a screen, window or Chrome tab.');if(options.sourceId.startsWith('browser:')){const connection=await browserStream(options.sourceId,id);display=connection.stream;release=connection.release;}else{await window.desktop.prepareCapture(options.sourceId,options.systemAudio);display=await navigator.mediaDevices.getDisplayMedia({video:true,audio:options.systemAudio});}streams.push(display);if(options.systemAudio&&!display.getAudioTracks().length)throw new Error('Audio is unavailable for this source. Choose it again with audio enabled.');}
-   if(options.microphone){microphone=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});streams.push(microphone);}
+   let display:MediaStream|undefined,microphone:MediaStream|undefined,system:MediaStream|undefined;
+   if(options.screen||options.sourceAudio){if(!options.sourceId)throw new Error('Choose a screen, window or Chrome tab.');if(options.sourceId.startsWith('browser:')){const connection=await browserStream(options.sourceId,id);display=connection.stream;release=connection.release;}else{await window.desktop.prepareCapture(options.sourceId,options.systemAudio);display=await navigator.mediaDevices.getDisplayMedia({video:true,audio:options.systemAudio});}streams.push(display);if((options.sourceAudio||(!options.sourceId.startsWith('browser:')&&options.systemAudio))&&!display.getAudioTracks().length)throw new Error('Audio is unavailable for this source. Choose it again with audio enabled.');}
+   if(options.systemAudio){
+    if(display&&!options.sourceId?.startsWith('browser:'))system=display;
+    else {await window.desktop.prepareSystemAudio();system=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});streams.push(system);system.getVideoTracks().forEach(track=>{track.stop();system!.removeTrack(track);});}
+    if(!system.getAudioTracks().length)throw new Error('System audio is unavailable on this machine.');
+   }
+   if(options.microphone){try{microphone=await navigator.mediaDevices.getUserMedia({audio:{...(options.microphoneDeviceId?{deviceId:{exact:options.microphoneDeviceId}}:{}),echoCancellation:true,noiseSuppression:true},video:false});}catch(error){throw new Error(options.microphoneDeviceId?'The selected microphone/audio input is unavailable. Detect devices and choose another input.':'Microphone access failed. Check Windows microphone permissions and the default input device.');}streams.push(microphone);}
    context=new AudioContext({sampleRate:16000});await context.resume();if(context.sampleRate!==16000)throw new Error('A 16 kHz audio context is required for live transcription.');
    const mix=context.createMediaStreamDestination();let hasAudio=false;
-   for(const stream of [options.systemAudio?display:undefined,microphone])if(stream?.getAudioTracks().length){context.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(mix);hasAudio=true;}
+   for(const stream of [options.sourceAudio?display:undefined,system,microphone])if(stream?.getAudioTracks().length){context.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(mix);hasAudio=true;}
    const output=new MediaStream([...(options.screen&&display?display.getVideoTracks():[]),...(hasAudio?mix.stream.getAudioTracks():[])]);
    const preferred=options.screen?'video/webm;codecs=vp9,opus':'audio/webm;codecs=opus';const mimeType=MediaRecorder.isTypeSupported(preferred)?preferred:'video/webm';
    const recorder=new MediaRecorder(output,{mimeType,videoBitsPerSecond:4000000});
@@ -61,6 +66,7 @@ export function useRecorder(state:DesktopState){
      session.live=session.live.then(async()=>{if(session.liveStopped)return;const result=await window.desktop.liveTranscribe(id,e.data);setPartials(p=>({...p,[id]:result.partial}));if(result.segments.length)setRecordings(list=>list.map(r=>r.id===id?{...r,segments:[...r.segments,...result.segments]}:r));}).catch(error=>{session.liveStopped=true;patch(id,{error:error.message});state.setError('Live transcription stopped: '+error.message);void window.desktop.haltLive(id,error.message).catch(()=>{});}).finally(()=>{session.pending--;});
     };
    }
+   microphone?.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{if(!session.stopping){void state.run(()=>stop(id)).then(()=>state.setError('The selected audio input disconnected. Captured media was retained.'));}},{once:true}));
    recorder.start(1000);display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
   }catch(error){release?.();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));if(context&&context.state!=='closed')await context.close();if(recording){running.current.delete(recording.id);await window.desktop.finishRecording(recording.id);await refresh();}throw error;}finally{setStarting(false);}
  };
