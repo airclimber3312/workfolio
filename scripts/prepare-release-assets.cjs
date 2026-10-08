@@ -15,7 +15,12 @@ const {version}=require('../package.json');
   }
  }
  if(handle){fs.closeSync(handle);Object.assign(parts[parts.length-1],{sha256:partHash.digest('hex'),size:written});}
- const manifest={version,payload,sha256:whole.digest('hex'),parts};fs.writeFileSync(path.join(target,'payload-manifest.json'),JSON.stringify(manifest,null,2)+'\n');
+ const extractor=await require('app-builder-lib/out/toolsets/7zip').getPath7za();
+ fs.copyFileSync(extractor,path.join(target,'7za.exe'));
+ const archiveTools=path.dirname(path.dirname(extractor));
+ for(const [original,name] of [['LICENSE.txt','7-Zip-LICENSE.txt'],['COPYING','7-Zip-COPYING.txt']])fs.copyFileSync(path.join(archiveTools,original),path.join(target,name));
+ const extractorSha256=crypto.createHash('sha256').update(fs.readFileSync(extractor)).digest('hex');
+ const manifest={version,payload,sha256:whole.digest('hex'),extractorSha256,parts};fs.writeFileSync(path.join(target,'payload-manifest.json'),JSON.stringify(manifest,null,2)+'\n');
  fs.copyFileSync(path.resolve('scripts/prepare-release.ps1'),path.join(target,`Prepare-Workfolio-${version}.ps1`));
  const checksums=[];for(const name of fs.readdirSync(target).filter(n=>n!=='SHA256SUMS.txt')){const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(path.join(target,name)))hash.update(bytes);checksums.push(hash.digest('hex')+'  '+name);}fs.writeFileSync(path.join(target,'SHA256SUMS.txt'),checksums.join('\n')+'\n');
  console.log('Release assets: '+target+'; '+parts.length+' payload parts; full payload SHA256 '+manifest.sha256);

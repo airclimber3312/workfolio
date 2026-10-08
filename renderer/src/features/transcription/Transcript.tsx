@@ -1,0 +1,78 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Download, Save, Search, Users, FileText } from 'lucide-react';
+import type { Transcript as TranscriptData } from '../../../../shared/schema';
+import type { DesktopState } from '../../hooks/useDesktop';
+import { Card, duration, Toggle } from '../../components/Controls';
+import { exportSettings } from './Jobs';
+import { transcriptParagraphs } from './transcriptFlow';
+import {Markdown} from '../../components/Markdown';
+
+const colors = ['#9ad0b3','#a7b9f3','#e5b188','#d5a7de','#e8ce83','#88cfdb'];
+export function Transcript({state, selectedId, onSelect, onDirty}: {state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void}) {
+  const [data,setData] = useState<TranscriptData>();
+  const [dirty,setDirty] = useState(false);
+  const [query,setQuery] = useState('');
+  const [speakerFilter,setSpeakerFilter] = useState('');
+  const [timestamps,setTimestamps] = useState(true);
+  const [manager,setManager] = useState(false);
+  const [time,setTime] = useState(0);
+  const [mediaError,setMediaError] = useState(false);
+  const [loading,setLoading] = useState(false);
+  const [page,setPage] = useState(0);
+  const [expandedVideo,setExpandedVideo] = useState(false);
+  const [follow,setFollow]=useState(true),[makingNotes,setMakingNotes]=useState(false),[aiNotes,setAiNotes]=useState('');
+  const [jump,setJump] = useState({hours:0,minutes:0,seconds:0});
+  const player = useRef<HTMLVideoElement>(null);
+  const segmentList = useRef<HTMLDivElement>(null);
+  const edits = useRef(new Map<number,string>());
+  const view = state.settings.transcriptView;
+  useEffect(() => {
+    segmentList.current?.querySelectorAll<HTMLTextAreaElement>('textarea').forEach(input => {
+      input.style.height = '';
+      if (view === 'conversation') {input.style.height='auto';input.style.height=input.scrollHeight+'px';}
+    });
+  },[view,data,page,query,speakerFilter]);
+  const job = state.jobs.find(j => j.id === selectedId);
+  useEffect(() => {onDirty(dirty);},[dirty,onDirty]);
+  useEffect(() => {setPage(0);},[query,speakerFilter,selectedId]);
+  useEffect(() => {const guard = (event: BeforeUnloadEvent) => {if(dirty){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',guard);return () => window.removeEventListener('beforeunload',guard);},[dirty]);
+  useEffect(() => {
+    let alive = true; edits.current.clear(); setData(undefined); setDirty(false); setMediaError(false); setTime(0);
+    if (selectedId && job?.cacheKey) { setLoading(true); void state.run(async () => {const result = await window.desktop.transcript(selectedId); if(alive) setData(result);}).finally(() => {if(alive) setLoading(false);}); }
+    return () => {alive=false;};
+  },[selectedId, job?.cacheKey]);
+  const effective = () => data ? {...data,segments:data.segments.map((s,index)=>edits.current.has(index)?{...s,text:edits.current.get(index)!,words:undefined,confidence:undefined,avg_logprob:undefined}:s)} : undefined;
+  const save = async () => { const value=effective();if(value && job) {await window.desktop.saveTranscript(job.id,value);setData(value);edits.current.clear();setDirty(false); state.setNotice('Transcript edits saved. Re-export to update output files.');} };
+  const speakers = Object.keys(data?.speakers || {});
+  const rename = (raw: string,name: string) => {setData(previous => previous ? {...previous,speakers:{...previous.speakers,[raw]:name}} : previous);setDirty(true);};
+  const seek = (value: number) => { if(player.current) {setFollow(true);player.current.currentTime=value;setTime(value);} };
+  const filtered=useMemo(() => data?.segments.map((segment,index) => ({segment,index})).filter(({segment}) => (!query || segment.text.toLowerCase().includes(query.toLowerCase())) && (!speakerFilter || segment.speaker === speakerFilter)) || [],[data,query,speakerFilter]);
+  useEffect(()=>{
+    if(!follow||!data||(segmentList.current?.contains(document.activeElement)&&document.activeElement?.matches('textarea,[contenteditable]')))return;
+    const active=filtered.findIndex(({segment})=>time>=segment.start&&time<segment.end);if(active<0)return;
+    const targetPage=Math.floor(active/100);if(targetPage!==page){setPage(targetPage);return;}
+    const container=segmentList.current,element=container?.querySelector<HTMLElement>('[data-segment="'+filtered[active].index+'"]');
+    if(container&&element){const top=element.getBoundingClientRect().top-container.getBoundingClientRect().top+container.scrollTop;container.scrollTo({top:Math.max(0,top-container.clientHeight*.35),behavior:'smooth'});}
+  },[time,follow,page,filtered,view]);
+  useEffect(()=>{setAiNotes('');},[selectedId]);
+  const jumpTo=() => {const seconds=jump.hours*3600+jump.minutes*60+jump.seconds;seek(seconds);const index=filtered.findIndex(({segment})=>segment.end>seconds);if(index>=0)setPage(Math.floor(index/100));};
+  const copyAll = () => state.run(async () => {const value=effective();if(value)await window.desktop.copyText(transcriptParagraphs(value.segments.map((segment,index)=>({segment,index}))).map(p=>p.map(({segment:s},i)=>`${timestamps?'('+duration(s.start)+') ':''}${i===0&&s.speaker?(value.speakers[s.speaker]||s.speaker)+': ':''}${s.text}`).join(' ')).join('\n\n')); state.setNotice('Transcript copied.');});
+  const switchJob = (id: string) => { if(dirty && !window.confirm('Discard unsaved transcript edits?')) return; onSelect(id); };
+  return <>
+    <Card title="Transcript workspace" description="Review the text, name speakers, and export your changes." actions={<select aria-label="Select transcript" value={selectedId} onChange={e => switchJob(e.target.value)}><option value="">Select a job</option>{state.jobs.filter(j => j.cacheKey).map(j => <option value={j.id} key={j.id}>{j.media.name} · {j.state}</option>)}</select>}>
+      {!data && <div className="empty-state"><FileText size={36}/><h3>{loading ? 'Loading transcript…' : 'Select a transcript to get started'}</h3><p>Completed transcripts and any saved final results are available here.</p></div>}
+      {data && job && <>
+        <div className="transcript-tools"><div className="search-box"><Search size={16}/><input aria-label="Search transcript" placeholder="Search transcript…" value={query} onChange={e => setQuery(e.target.value)}/></div><select aria-label="Transcript view" value={view} onChange={e => {const value=effective();if(value){setData(value);edits.current.clear();}state.setSettings(previous => ({...previous,transcriptView:e.target.value as typeof view}));}}><option value="flow">Flowing paragraphs</option><option value="cards">Cards</option><option value="conversation">Conversation</option></select><select aria-label="Filter speaker" value={speakerFilter} onChange={e => setSpeakerFilter(e.target.value)}><option value="">All speakers</option>{speakers.map(raw => <option key={raw} value={raw}>{data.speakers[raw]}</option>)}</select><button onClick={() => setManager(true)}><Users size={16}/>Speakers</button><button onClick={() => void copyAll()}><Copy size={16}/>Copy all</button><button onMouseDown={e => e.preventDefault()} onClick={() => void state.run(async () => { const active=document.activeElement; const selection=active instanceof HTMLTextAreaElement ? active.value.slice(active.selectionStart,active.selectionEnd) : window.getSelection()?.toString(); if(selection) {await window.desktop.copyText(selection);state.setNotice('Selected text copied.');} else state.setNotice('Select some transcript text first.'); })}>Copy selection</button><button className="primary" disabled={!dirty} onClick={() => void state.run(save)}><Save size={16}/>Save edits</button></div>
+        <div className="transcript-meta"><span>{data.segments.length} segments · {speakers.length} speakers · {data.language || 'Unknown language'} · {duration(data.duration)}</span><div className="jump-control">{(['hours','minutes','seconds'] as const).map((unit,index) => <label key={unit}><span>{['HH','MM','SS'][index]}</span><input type="number" aria-label={`Jump ${unit}`} min={0} max={unit==='hours' ? 99999 : 59} step={1} value={jump[unit]} onChange={e=>{const value=Math.max(0,Math.min(unit==='hours' ? 99999 : 59,Math.floor(Number(e.target.value)||0)));setJump(previous=>({...previous,[unit]:value}));}} onKeyDown={e=>{if(e.key==='Enter')jumpTo();}}/></label>)}<button onClick={jumpTo}>Jump</button></div><Toggle label="Follow playback" value={follow} onChange={setFollow}/><Toggle label="Timestamps" value={timestamps} onChange={setTimestamps}/></div>
+        <div className="media-source"><div><small>ORIGINAL MEDIA - played from this location</small><span title={job.media.path}>{job.media.path}</span></div><button onClick={() => void state.run(() => window.desktop.copyText(job.media.path))}>Copy source path</button>{job.media.mediaType !== 'audio' && <button onClick={() => setExpandedVideo(value=>!value)}>{expandedVideo ? 'Normal video size' : 'Expand video'}</button>}</div>
+        <video ref={player} className={`media-player ${expandedVideo ? 'expanded-video' : ''} ${job.media.mediaType === 'audio' ? 'audio-player' : ''}`} src={`media://${job.id}/source`} controls onTimeUpdate={() => setTime(player.current?.currentTime || 0)} onError={() => setMediaError(true)}/>
+        {mediaError && <p className="muted">This media codec cannot play in Chromium. Transcript editing and export remain available.</p>}
+        <div ref={segmentList} className={`transcript-segments ${view === 'flow'?'flow-transcript':view === 'conversation' ? 'conversation-view' : ''}`}>{view==='flow'?transcriptParagraphs(filtered.slice(page*100,(page+1)*100)).map((paragraph,i)=><p className="transcript-paragraph" key={i}>{paragraph.map(({segment,index},j)=><span data-segment={index} className={time>=segment.start&&time<segment.end?'playing-inline':''} key={index}>{timestamps&&<><button className="timestamp" title="Seek to segment" onClick={()=>seek(segment.start)}>({duration(segment.start)})</button>{' '}</>}{j===0&&segment.speaker&&<b className="flow-speaker">{data.speakers[segment.speaker]||segment.speaker}: </b>}<span role="textbox" aria-label={`Transcript segment ${index+1}`} contentEditable="plaintext-only" suppressContentEditableWarning ref={element=>{if(element && element!==document.activeElement)element.textContent=edits.current.get(index)??segment.text;}} onInput={e=>{edits.current.set(index,e.currentTarget.textContent||'');setDirty(true);}} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}>{segment.text}</span>{' '}</span>)}</p>):filtered.slice(page*100,(page+1)*100).map(({segment,index}) => {
+          const color = colors[Math.max(0,speakers.indexOf(segment.speaker || '')) % colors.length];
+          return <article data-segment={index} key={index} className={`segment ${view === 'conversation' ? 'conversation-segment' : ''} ${time >= segment.start && time < segment.end ? 'playing' : ''}`} style={{borderLeftColor:color}}><div className="segment-header"><button className="timestamp" title="Seek to segment" onClick={() => seek(segment.start)}>{timestamps ? view === 'conversation' ? `[${duration(segment.start)}]` : `${duration(segment.start)}.${String(Math.floor(segment.start%1*1000)).padStart(3,'0')} — ${duration(segment.end)}` : `Segment ${index+1}`}</button><span className="segment-speaker" style={{color}}>{segment.speaker ? (data.speakers[segment.speaker] || segment.speaker) : (view === 'cards' ? 'Unassigned' : '')}{view === 'conversation' && segment.speaker ? ':' : ''}</span></div><textarea aria-label={`Transcript segment ${index+1}`} value={segment.text} rows={Math.max(2,Math.ceil(segment.text.length/120))} onChange={e => {const text=e.target.value;setData(previous => previous ? {...previous,segments:previous.segments.map((s,i) => i === index ? {...s,text,words:undefined,confidence:undefined,avg_logprob:undefined} : s)} : previous);setDirty(true);}}/></article>;
+        })}</div><div className="button-row"><span className="muted">{filtered.length} matching segments · Page {page+1} of {Math.max(1,Math.ceil(filtered.length/100))}</span><button disabled={page===0} onClick={() => {setFollow(false);setPage(p => p-1);}}>Previous</button><button disabled={(page+1)*100>=filtered.length} onClick={() => {setFollow(false);setPage(p => p+1);}}>Next</button></div><div className="transcript-ai"><button className="primary" disabled={makingNotes} onClick={()=>void state.run(async()=>{if(dirty)await save();setMakingNotes(true);try{const note=await window.desktop.createTranscriptNote(job.id);setAiNotes(note.body);state.setNotice('AI meeting note saved in Notes. Its full transcript is available for questions, tasks, and custom actions.');}finally{setMakingNotes(false);}})}>{makingNotes?'Preparing AI / generating notes…':'Create AI meeting notes'}</button>{aiNotes&&<Markdown text={aiNotes}/>}</div><div className="export-footer"><p>{dirty ? 'You have unsaved edits.' : 'Changes are stored locally.'} Export uses the formats selected in Transcribe or Settings.</p><button className="primary" onClick={() => void state.run(async () => { if(dirty) await save(); await window.desktop.jobAction(job.id,'export',exportSettings(job,state)); state.setNotice('Export queued using your selected formats. See Jobs for generated files.'); })}><Download size={16}/>Export more formats</button></div>
+      </>}
+    </Card>
+    {manager && data && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-label="Speaker manager"><div className="card-heading"><h2>Speaker manager</h2><button onClick={() => setManager(false)}>Done</button></div><p className="muted">Names update every matching segment. Save edits to keep changes.</p>{!speakers.length && <p>No speakers detected. Enable diarization and retry from Jobs.</p>}{speakers.map((raw,index) => {const segments=data.segments.filter(s => s.speaker === raw);return <div className="speaker-row" key={raw}><i style={{background:colors[index%colors.length]}}/><div><b>{raw}</b><small>{segments.length} segments · {duration(segments.reduce((sum,s) => sum+s.end-s.start,0))} speaking</small></div><input aria-label={`Name for ${raw}`} value={data.speakers[raw]} onChange={e => rename(raw,e.target.value)}/></div>;})}</div></div>}
+  </>;
+}

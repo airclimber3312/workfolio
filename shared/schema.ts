@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import {liveModelIds} from './liveModels';
 export const formats = ['txt', 'json', 'srt', 'vtt', 'tsv', 'csv'] as const;
 export const columns = ['start', 'end', 'speaker', 'speakerName', 'text', 'confidence', 'language'] as const;
 const nullableCount = z.number().int().min(1).max(100).nullable();
@@ -32,7 +33,7 @@ export const settingsSchema = z.object({
   recordMicrophone: z.boolean().default(true),
   recordSystemAudio: z.boolean().default(true),
   recordScreen: z.boolean().default(true),
-  liveModel: z.enum(['zipformer-en', 'zipformer-en-small', 'zipformer-zh-en']).default('zipformer-en'),
+  liveModel: z.enum(liveModelIds).default('zipformer-en'),
   liveDevice: z.enum(['auto', 'cpu', 'cuda']).default('auto'),
   autoNotes: z.boolean().default(true),
   notesModel: z.enum(['qwen-1.5b','qwen-0.5b']).default('qwen-1.5b'),
@@ -42,6 +43,7 @@ export const settingsSchema = z.object({
   concurrency: z.number().int().min(1).max(4).default(1),
   ffmpegPath: z.string().max(32768).default(''),
   pythonPath: z.string().max(32768).default(''),
+  canaryPythonPath: z.string().max(32768).default(''),
   debug: z.boolean().default(false)
 }).superRefine((s, ctx) => {
   if (s.minSpeakers && s.maxSpeakers && s.minSpeakers > s.maxSpeakers) ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Minimum speakers cannot exceed maximum speakers', path: ['minSpeakers']});

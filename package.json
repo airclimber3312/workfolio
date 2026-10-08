@@ -1,11 +1,11 @@
 {
   "name": "workfolio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A personal desktop workspace for recording, transcription, and local AI notes",
   "author": "Workfolio contributors",
   "private": true,
   "license": "MIT",
-  "main": "dist-electron/electron/main.js",
+  "main": "dist-electron/electron/app/main.js",
   "scripts": {
     "dev": "npm run build:electron && concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && node scripts/dev-electron.cjs\"",
     "build:electron": "node scripts/build-electron.cjs",
@@ -13,10 +13,12 @@
     "prestart": "npm run build",
     "start": "node scripts/start-electron.cjs",
     "test": "vitest run",
-    "test:backend": "python -m unittest discover -s tests -p test_*.py -v",
+    "test:backend": "python -m unittest discover -s tests -t . -p test_*.py -v",
     "package:win": "npm run build && node scripts/check-resources.cjs && electron-builder --win nsis-web",
     "package:win:embedded": "npm run build && node scripts/check-resources.cjs && electron-builder --win nsis",
-    "package:dir": "npm run build && node scripts/check-resources.cjs && electron-builder --win --dir"
+    "package:dir": "npm run build && node scripts/check-resources.cjs && electron-builder --win --dir",
+    "clean:artifacts": "node scripts/clean-artifacts.cjs",
+    "test:fixtures": "python scripts/prepare-test-fixtures.py"
   },
   "dependencies": {
     "@tiptap/extension-image": "^3.31.4",

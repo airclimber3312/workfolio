@@ -3,7 +3,7 @@ history.replaceState(null,'',location.pathname+location.search);
 const choose=document.querySelector('#choose'),status=document.querySelector('#status'),sources=new Map(),peers=new Map();
 const ws=new WebSocket(`ws://${location.host}/?token=${encodeURIComponent(token)}`);
 choose.textContent=kind==='tab'?'Choose Chrome tab':'Choose window';choose.disabled=true;
-document.querySelector('#description').textContent=kind==='tab'?'Choose the Chrome tab to record. Its audio stays separate from other tabs and applications.':'Choose one window. Only window audio is requested; whole-desktop audio is excluded. If scoped audio is unavailable, sharing is rejected.';
+document.querySelector('#description').textContent=kind==='tab'?'Choose the Chrome tab to record. Its audio stays separate from other tabs and applications.':'Choose one window. Only window audio is requested; whole-desktop audio is excluded. Leave Share audio unchecked to record video only.';
 const send=value=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(value));};
 ws.onopen=()=>{choose.disabled=false;status.textContent='Connected. Choose your source, then return to Workfolio.';};
 ws.onclose=()=>{choose.disabled=true;for(const id of [...sources.keys()])remove(id);status.textContent='Workfolio disconnected. Reopen the source picker from the app.';};
@@ -17,13 +17,13 @@ choose.onclick=async()=>{
   stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:kind==='tab'?'browser':'window',frameRate:30},audio:audio?{suppressLocalAudioPlayback:false}:false,systemAudio:'exclude',windowAudio:kind==='window'&&audio?'window':'exclude',monitorTypeSurfaces:'exclude',selfBrowserSurface:'exclude',surfaceSwitching:'exclude'});
   const actual=stream.getVideoTracks()[0]?.getSettings().displaySurface;
   if(actual!==(kind==='tab'?'browser':'window'))throw new Error(`Choose a ${kind==='tab'?'Chrome tab':'window'}, not an entire screen or another source type.`);
-  if(audio&&!stream.getAudioTracks().length)throw new Error('Selected-source audio was not provided. Enable Share audio in the browser picker, or return to Workfolio and turn system audio off. Desktop audio will not be substituted.');
+  const hasAudio=stream.getAudioTracks().length>0;
   const id=crypto.randomUUID(),name=document.querySelector('#name').value.trim()||stream.getVideoTracks()[0].label||'Chrome tab';
   const element=document.createElement('div');element.className='source';const heading=document.createElement('b');heading.textContent=name;const video=document.createElement('video');video.muted=true;video.autoplay=true;video.playsInline=true;video.srcObject=stream;const stop=document.createElement('button');stop.textContent='Stop sharing';stop.onclick=()=>remove(id);element.append(heading,video,stop);document.querySelector('#sources').append(element);sources.set(id,{stream,element});
   stream.getVideoTracks()[0].addEventListener('ended',()=>remove(id));await video.play();await new Promise(resolve=>setTimeout(resolve,150));
   const canvas=document.createElement('canvas');canvas.width=400;canvas.height=240;canvas.getContext('2d').drawImage(video,0,0,400,240);
-  send({type:'shared',source:{id,name:name.slice(0,200),thumbnail:canvas.toDataURL('image/jpeg',.6),kind,audioScope:audio?kind:'none'}});
-  status.textContent='Shared source ready. Return to Workfolio, select it, and start recording.';
+  send({type:'shared',source:{id,name:name.slice(0,200),thumbnail:canvas.toDataURL('image/jpeg',.6),kind,audioScope:hasAudio?kind:'none'}});
+  status.textContent='Shared source ready. Return to Workfolio, select it, and start recording.'+(hasAudio?'':' Shared without audio; microphone can still be recorded in Workfolio.');
  }catch(error){stream?.getTracks().forEach(t=>t.stop());status.textContent=error.message;}finally{choose.disabled=ws.readyState!==WebSocket.OPEN;}
 };
 ws.onmessage=async event=>{

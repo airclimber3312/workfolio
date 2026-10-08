@@ -17,6 +17,13 @@ if ($taskPackagingExit -ne 0) {throw 'Backend packaging failed.'}
 $taskSource = Join-Path $taskRoot 'build\backend-dist\transcriber-backend'
 $taskDestination = Join-Path $taskRoot 'resources\backend'
 if (!(Test-Path -LiteralPath (Join-Path $taskSource 'transcriber-backend.exe'))) {throw 'Bundled executable is missing.'}
+# Replace the bundle so removed modules and dependency files cannot survive a rebuild.
+$taskDestination = [IO.Path]::GetFullPath($taskDestination)
+if ($taskDestination -ne (Join-Path $taskRoot 'resources\backend') -or !$taskDestination.StartsWith($taskRoot+[IO.Path]::DirectorySeparatorChar)) {throw 'Unsafe backend destination.'}
+if (Test-Path -LiteralPath $taskDestination) {
+    if ((Get-Item -LiteralPath $taskDestination).Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Backend destination must not be a link.'}
+    Remove-Item -LiteralPath $taskDestination -Recurse -Force
+}
 New-Item -ItemType Directory -Path $taskDestination -Force | Out-Null
 Copy-Item -Path (Join-Path $taskSource '*') -Destination $taskDestination -Recurse -Force
 Write-Output 'Python backend is ready in resources/backend.'

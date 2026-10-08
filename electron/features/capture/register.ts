@@ -1,0 +1,34 @@
+import {desktopCapturer,type BrowserWindow} from 'electron';
+import {z} from 'zod';
+import {captureBridge} from './browserBridge';
+
+export function registerCapture(handle:(channel:string,callback:(...args:any[])=>any)=>void,window:()=>BrowserWindow|undefined){
+ const id=z.string().uuid();
+ let sources=new Map<string,Electron.DesktopCapturerSource>();
+ const bridge=captureBridge(window);
+ handle('capture:browser:open',(kind,audio)=>bridge.open(z.enum(['tab','window']).parse(kind),z.boolean().parse(audio)));
+ handle('capture:browser:request',(sourceId,sessionId)=>bridge.request(z.string().max(100).parse(sourceId),id.parse(sessionId)));
+ handle('capture:browser:answer',(sessionId,sdp)=>bridge.answer(id.parse(sessionId),z.string().max(200000).parse(sdp)));
+ handle('capture:browser:release',sessionId=>bridge.release(id.parse(sessionId)));
+ let chosen:{id:string;audio:boolean;expires:number}|undefined;
+ handle('capture:sources',async()=>{
+  const list=await desktopCapturer.getSources({types:['screen','window'],thumbnailSize:{width:400,height:240},fetchWindowIcons:false});
+  sources=new Map(list.map(s=>[s.id,s]));
+  return [...list.filter(s=>s.name!=='Workfolio').map(s=>({id:s.id,name:s.name,thumbnail:s.thumbnail.toDataURL(),kind:s.id.startsWith('screen:')?'screen':'window'})),...bridge.sources()];
+ });
+ handle('capture:prepare',(sourceId,audio)=>{const source=z.string().max(200).parse(sourceId);if(!sources.has(source))throw new Error('Refresh the capture sources.');const systemAudio=z.boolean().parse(audio);if(systemAudio&&!source.startsWith('screen:'))throw new Error('Window-only audio requires the browser window picker. Desktop audio cannot be used for a window.');chosen={id:source,audio:systemAudio,expires:Date.now()+30000};});
+ const attach=()=>{
+  const w=window();if(!w)return;
+  w.webContents.session.setDisplayMediaRequestHandler((request,callback)=>{
+   const selection=chosen;chosen=undefined;
+   const source=selection&&selection.expires>Date.now()?sources.get(selection.id):undefined;
+   if(request.frame!==w.webContents.mainFrame||!source){callback({});return;}
+   callback({video:source,...(selection?.audio?{audio:'loopback' as const}:{})});
+  });
+  w.webContents.session.setPermissionRequestHandler((contents,permission,callback,details)=>{
+   callback(contents===w.webContents&&details.isMainFrame&&(permission==='media'||permission==='display-capture'));
+  });
+  w.webContents.session.setPermissionCheckHandler((contents,permission)=>contents===w.webContents&&(permission==='media'||permission==='display-capture'));
+ };
+ return {attach,bridge};
+}

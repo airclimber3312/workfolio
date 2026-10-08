@@ -6,9 +6,9 @@ const {defaults}=require('../dist-electron/shared/schema.js');
  const cold=process.env.WORKFOLIO_COLD_START==='1';
  const ai=process.env.WORKFOLIO_MEETING_NOTES==='1';
  if(ai)fs.cpSync(path.resolve('test-results/notes-ai/notes-model/models--Qwen--Qwen2.5-0.5B-Instruct'),path.join(root,'notes-model/models--Qwen--Qwen2.5-0.5B-Instruct'),{recursive:true});
- const model='sherpa-onnx-streaming-zipformer-en-20M-2023-02-17';if(!cold)fs.cpSync(path.resolve('test-results/streaming/streaming-models',model),path.join(root,'streaming-models',model),{recursive:true});
+ const model='sherpa-onnx-streaming-zipformer-en-20M-2023-02-17';if(!cold&&fs.existsSync(path.resolve('test-results/streaming/streaming-models',model)))fs.cpSync(path.resolve('test-results/streaming/streaming-models',model),path.join(root,'streaming-models',model),{recursive:true});
  fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({...defaults,recordingDirectory:output,outputDirectory:output,liveModel:cold?'zipformer-en':'zipformer-en-small',liveDevice:cold?'auto':'cpu',recordScreen:false,recordSystemAudio:false,autoNotes:ai,notesModel:'qwen-0.5b'}));
- const fixture=path.resolve('test-results/streaming/fixture/test_wavs/0.wav');
+ let fixture=path.resolve('test-results/streaming/fixture/test_wavs/0.wav');if(!fs.existsSync(fixture)){require('node:child_process').execFileSync(path.resolve('.venv/Scripts/python.exe'),['scripts/streaming-smoke.py','cpu','zipformer-en-small'],{stdio:'inherit'});fixture=path.resolve('test-results/streaming/fixture/test_wavs/0.wav');}
  const env={...process.env,TRANSCRIBER_PROFILE:root};delete env.ELECTRON_RUN_AS_NODE;
  const executable=process.env.TRANSCRIBER_TEST_EXECUTABLE;
  const captureArgs=['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+fixture];

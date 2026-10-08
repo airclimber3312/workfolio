@@ -7,12 +7,13 @@ const {defaults}=require('../dist-electron/shared/schema.js');
  const recordingId='580aa6b7-5c65-4d14-9dd9-62bc9b3528e1';
  fs.writeFileSync(path.join(root,'recordings.json'),JSON.stringify([{id:recordingId,name:'Product planning meeting',path:path.join(root,'meeting.webm'),createdAt:Date.now(),status:'completed',options:{name:'Product planning meeting',screen:true,microphone:true,systemAudio:false,transcribe:true,notes:true},segments:[{start:0,end:10,text:'We decided to launch the beta next Tuesday. Alice will prepare the release notes by Friday.'},{start:10,end:20,text:'Bob will fix the login bug by Monday. The budget is still an open question. No budget decision was made.'}],notes:''}]));
  const jobId='b9fc8829-4194-419f-93d2-3a07d7076523',cacheKey='d'.repeat(64),file=path.resolve('test-results/streaming/fixture/test_wavs/0.wav');
+ if(!fs.existsSync(file))require('node:child_process').execFileSync(path.resolve('.venv/Scripts/python.exe'),['scripts/streaming-smoke.py','cpu','zipformer-en-small'],{stdio:'inherit'});
  const segments=JSON.parse(fs.readFileSync(path.join(root,'recordings.json')))[0].segments;
  fs.mkdirSync(path.join(root,'cache',cacheKey),{recursive:true});fs.writeFileSync(path.join(root,'cache',cacheKey,'final.json'),JSON.stringify({file,duration:20,language:'en',speakers:{},segments}));
  fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify([{id:jobId,cacheKey,media:{path:file,name:'Imported meeting.wav',duration:20,mediaType:'audio'},settings:defaults,state:'Completed',progress:1,createdAt:Date.now(),outputs:[],stage:'complete'}]));
  const cached=path.resolve('test-results/notes-ai/notes-model');if(fs.existsSync(cached))fs.cpSync(cached,path.join(root,'notes-model'),{recursive:true});
  const env={...process.env,TRANSCRIBER_PROFILE:root};delete env.ELECTRON_RUN_AS_NODE;
- const app=await electron.launch({args:['.'],env,timeout:60000});const page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const executable=process.env.TRANSCRIBER_TEST_EXECUTABLE;const app=await electron.launch({...executable?{executablePath:path.resolve(executable),args:['--user-data-dir='+root]}:{args:['.']},env,timeout:60000});const page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.getByRole('navigation').getByRole('button',{name:'Notes',exact:true}).click();await page.getByRole('button',{name:'New note',exact:true}).click();
   await page.getByLabel('Note title').fill('A meeting notebook');const body=page.getByRole('textbox',{name:'Note body',exact:true});await body.fill('Launch preparation');await body.press('Control+a');await page.getByRole('button',{name:'Bold',exact:true}).click();await expect(body.locator('strong')).toHaveText('Launch preparation');

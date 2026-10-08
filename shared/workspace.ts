@@ -6,7 +6,7 @@ export interface LiveSegment {start:number;end:number;text:string}
 export interface LiveResult {segments:LiveSegment[];partial:string;provider:string}
 export interface Recording {id:string;name:string;path:string;createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
-export interface ModelDownload {id:string;name:string;received:number;total?:number;status:'downloading'|'completed'|'interrupted'}
+export interface ModelDownload {id:string;name:string;received:number;total?:number;unit?:'bytes'|'percent';status:'downloading'|'completed'|'interrupted'}
 export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'custom';
 export interface Note {id:string;title:string;body:string;html?:string;assets?:NoteAsset[];updatedAt:number;recordingId?:string;transcriptJobId?:string}
 export interface WorkspaceAPI {
@@ -23,13 +23,16 @@ export interface WorkspaceAPI {
  finishRecording(id:string):Promise<Recording>;
  recordings():Promise<Recording[]>;
  openRecording(id:string):Promise<void>;
+ openRecordingFolder(id?:string):Promise<void>;
  transcribeRecording(id:string):Promise<void>;
  renameRecording(id:string,name:string):Promise<Recording>;
  deleteRecording(id:string):Promise<void>;
+ deleteRecordings(ids:string[],deleteFiles:boolean):Promise<void>;
  createTranscriptNote(jobId:string):Promise<Note>;
  notes():Promise<Note[]>;
  saveNote(note:Note):Promise<Note>;
  deleteNote(id:string):Promise<void>;
+ deleteAllNotes():Promise<void>;
  attachNoteAssets(id:string):Promise<NoteAsset[]>;
  openNoteAsset(id:string):Promise<void>;
  assistNote(input:{text:string;recordingId?:string;transcriptJobId?:string;action:NoteAction;instruction:string;model:string;device:string}):Promise<{text:string;provider:string}>;

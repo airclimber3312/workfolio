@@ -37,3 +37,5 @@ communications.sqlite*
 
 oauth-applications.enc
 oauth-applications.enc.tmp
+
+.venv-canary/

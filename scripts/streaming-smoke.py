@@ -7,7 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 import numpy as np
 import wave
 from huggingface_hub import hf_hub_download
-from backend import live
+from backend.streaming import service as live
 root=Path('test-results/streaming').resolve()
 root.mkdir(parents=True,exist_ok=True)
 provider=sys.argv[1] if len(sys.argv)>1 else 'cpu'
@@ -35,7 +35,8 @@ for offset in range(0,len(audio),4096):
     assert not silence['segments'] and not silence['partial']
 parts.extend(live.feed({'sessionId':'speech'},final=True)['segments'])
 assert not live.feed({'sessionId':'silence'},final=True)['segments']
-assert parts and partials, (parts,partials)
+from backend.streaming.models import PHRASES
+assert parts and (partials or settings['liveModel'] in PHRASES), (parts,partials)
 print('Provider:',provider,'Audio seconds:',len(audio)/16000,'Decode seconds:',round(time.monotonic()-started,2))
 print('Partial results:',len(partials),'Final:',parts)
-print('PASS: independent streaming states, progressive partials, no repeated windows, final flush.')
+print('PASS: independent sessions, silent input suppression, final flush; '+('phrase captions.' if settings['liveModel'] in PHRASES else 'progressive captions.'))

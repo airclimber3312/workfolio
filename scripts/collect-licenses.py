@@ -18,8 +18,11 @@ for distribution in importlib.metadata.distributions():
             if source.is_file() and source.stat().st_size<2*1024*1024:
                 folder.mkdir(parents=True,exist_ok=True)
                 destination=folder/str(file).replace('/','_').replace('\\','_')
-                shutil.copyfile(source,destination)
+                raw=source.read_bytes()
+                equivalent=lambda data: b'\n'.join(line.rstrip() for line in data.splitlines())
+                if not destination.exists() or equivalent(destination.read_bytes())!=equivalent(raw):
+                    destination.write_bytes(raw)
                 included.append(str(destination.relative_to(root)))
     catalog.append({'name':name,'version':distribution.version,'license':distribution.metadata.get('License-Expression') or distribution.metadata.get('License'),'home':distribution.metadata.get('Home-page'),'notices':included})
-(root/'catalog.json').write_text(json.dumps(catalog,indent=2,ensure_ascii=False),encoding='utf-8')
+(root/'catalog.json').write_bytes(json.dumps(catalog,indent=2,ensure_ascii=False).encode('utf-8'))
 print(f'Collected notices for {len(catalog)} installed Python distributions.')

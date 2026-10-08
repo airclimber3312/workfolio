@@ -36,7 +36,7 @@ const fs=require('node:fs');
     await page.getByRole('button',{name:'Choose folder',exact:true}).click();
     await expect(page.locator('.folder-row span')).toHaveText(output);
     await page.locator('.transcribe-settings > summary').click();
-    await page.getByLabel(/^Whisper model/).filter({visible:true}).selectOption('tiny');
+    await page.getByLabel(/^Transcription model/).filter({visible:true}).selectOption('tiny');
     await page.getByLabel(/^Device/).filter({visible:true}).selectOption('cuda');
     await page.getByLabel(/^Language/).filter({visible:true}).selectOption('en');
     await page.getByLabel(/^Batch size/).filter({visible:true}).fill('2');

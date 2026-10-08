@@ -1,4 +1,5 @@
 # Join locally downloaded release parts and verify every byte before running Setup.
+param([switch]$Extract)
 $ErrorActionPreference = 'Stop'
 $taskReleaseFolder = [IO.Path]::GetFullPath($PSScriptRoot)
 $taskManifest = Get-Content -LiteralPath (Join-Path $taskReleaseFolder 'payload-manifest.json') -Raw | ConvertFrom-Json
@@ -33,4 +34,15 @@ if (Test-Path -LiteralPath $taskPayload -PathType Leaf) {
 }
 Write-Output 'All release parts and the joined application package passed SHA256 verification.'
 Write-Output "Ready: $taskInstaller"
-Write-Output 'Double-click Setup.exe and keep the joined .7z package beside it during installation.'
+if ($Extract) {
+    $taskExtractor = Join-Path $taskReleaseFolder '7za.exe'
+    if ($taskManifest.extractorSha256 -notmatch '^[a-f0-9]{64}$' -or !(Test-Path -LiteralPath $taskExtractor -PathType Leaf) -or (Get-FileHash -LiteralPath $taskExtractor -Algorithm SHA256).Hash.ToLowerInvariant() -ne $taskManifest.extractorSha256) {throw 'Download the matching 7za.exe; its checksum must match the release manifest.'}
+    $taskExtracted = [IO.Path]::GetFullPath((Join-Path $taskReleaseFolder "Workfolio-$($taskManifest.version)-Portable"))
+    if ([IO.Path]::GetDirectoryName($taskExtracted) -ne $taskReleaseFolder -or (Test-Path -LiteralPath $taskExtracted)) {throw 'The extracted destination must be a new folder beside the release assets.'}
+    & $taskExtractor x $taskPayload "-o$taskExtracted" -y
+    if ($LASTEXITCODE -gt 1 -or !(Test-Path -LiteralPath (Join-Path $taskExtracted 'Workfolio.exe') -PathType Leaf)) {throw 'Application extraction failed.'}
+    Write-Output "Run $(Join-Path $taskExtracted 'Workfolio.exe'). Keep the entire extracted folder together."
+} else {
+    Write-Output 'Double-click Setup.exe and keep the joined .7z package beside it during installation.'
+    Write-Output 'For an extracted app instead, run this script again with -Extract (download 7za.exe too).'
+}

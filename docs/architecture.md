@@ -1,0 +1,53 @@
+# Workfolio architecture
+
+Workfolio is a personal Electron application. The renderer owns presentation and media mixing; the main process owns files, credentials, validated IPC and lifecycle; isolated Python processes own inference. Email, calendar and OAuth are not part of this product.
+
+## Source boundaries
+
+| Directory | Responsibility |
+| --- | --- |
+| `electron/app` | Startup, trusted IPC registration, preload and shutdown |
+| `electron/infrastructure` | Atomic local storage and Python process transport |
+| `electron/features/capture` | Native desktop source enumeration and scoped browser capture |
+| `electron/features/recordings` | Recording lifecycle, persistence and safe file deletion |
+| `electron/features/notes` | Notes, attachments and assistant IPC |
+| `electron/features/transcription` | File-job queue and retry/cancellation policy |
+| `backend/app` | NDJSON supervisor and subprocess orchestration |
+| `backend/core` | Protocol, error redaction and settings validation; no model imports |
+| `backend/runtime` | DLL discovery, diagnostics and resumable download progress |
+| `backend/storage` | Stage cache and model-cache inspection |
+| `backend/media` | FFmpeg media inspection and decoding |
+| `backend/transcription` | File inference, alignment, diarization and export |
+| `backend/streaming` | Per-recording recognizer state and model-specific adapters |
+| `backend/notes` | Local Qwen meeting assistant |
+| `renderer/src/app` | Shell and feature navigation |
+| `renderer/src/features` | Recording, transcription, notes, settings and diagnostics UI |
+| `renderer/src/components`, `hooks`, `styles`, `audio` | Shared presentation, app state, styles and PCM transport |
+| `shared` | Renderer/main contracts, validation schemas and model capabilities |
+| `tests/backend`, `electron`, `renderer`, `shared` | Tests organized by runtime boundary |
+| `scripts` | Build, development, verification, release and cleanup entry points |
+
+`backend/main.py` is a stable, small executable entry point. Keep startup usable without importing every ML library. Model imports are lazy, with native runtime initialization done in the owning process. `backend/app/supervisor.py` dispatches commands and owns cancellable workers; transcription, streaming and notes do not share GPU/DLL state.
+
+## Rules for changes
+
+- Put a feature's UI and hooks together. Shared UI must not import Electron or Python implementations.
+- Keep renderer access behind the typed preload API. Validate values and check the sender in the main process; never accept renderer-supplied arbitrary filesystem paths for deletion.
+- Infrastructure must not depend on renderer features. Backend core must not depend on ML packages.
+- Add model implementations behind the streaming/file service. State, endpoints, timestamps, CPU/GPU capabilities, licensing and download behavior must be explicit. An offline model consuming bounded phrases is not true streaming.
+- Keep recording decoder state separate for simultaneous sessions. Audio frames are ordered and never silently discarded to conceal an overloaded decoder.
+- Preserve final transcripts and stage caches on failure. Write user metadata atomically. Do not change user-data locations during source refactors.
+- Keep the build dependency lock and PyInstaller discovery in sync. Build and exercise the packaged runtime after moving modules.
+- Generated files belong in ignored `build`, `dist`, `dist-electron`, `test-results` and `release` directories. They are not source or user data.
+
+## Storage and deletion
+
+Runtime settings, recording history, notes, attachment registry, credentials and model caches live in the application's user-data directory. Recorded media lives in the chosen recording folder. Neither directory belongs in project cleanup.
+
+History-only deletion retains recordings/transcript sidecars and detaches linked notes. Optional file deletion removes only the exact recorder-created `.webm` and `.transcript.txt`; it preserves notes, imported originals and exported file-transcription results. Active/saving recordings cannot be deleted. Bulk note deletion also removes app-owned attachment copies, never the originally selected files.
+
+## Verification
+
+Run `npm run build`, `npm test`, and `npm run test:backend` using the project's Python environment. Electron smoke scripts exercise the actual preload/main/backend boundary. Streaming smoke tests use real audio and interleaved speech/silence sessions. Run packaged smoke tests against `release/workfolio/win-unpacked/Workfolio.exe` before releasing.
+
+Test output is disposable. `npm run clean:artifacts` removes test results and obsolete local release artifacts after verification, retains the current version and extracted app, and never touches installed-app data. Tests regenerate their fixtures/downloads as needed.
