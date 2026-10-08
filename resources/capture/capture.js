@@ -14,7 +14,7 @@ choose.onclick=async()=>{
  try{
   const chrome=Number(navigator.userAgent.match(/(?:Chrome|Edg)\/(\d+)/)?.[1]||0);
   if(kind==='window'&&audio&&chrome<141)throw new Error('Window-only audio needs a current Chrome/Edge browser. Update the browser or select a Chrome tab instead.');
-  stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:kind==='tab'?'browser':'window',frameRate:30},audio:audio?{suppressLocalAudioPlayback:false}:false,systemAudio:'exclude',windowAudio:kind==='window'&&audio?'window':'exclude',monitorTypeSurfaces:'exclude',selfBrowserSurface:'exclude',surfaceSwitching:'exclude'});
+  stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:kind==='tab'?'browser':'window',frameRate:30},audio:audio?{suppressLocalAudioPlayback:false}:false,systemAudio:'exclude',windowAudio:kind==='window'&&audio?'window':'exclude',monitorTypeSurfaces:'exclude',selfBrowserSurface:'exclude',surfaceSwitching:'exclude',...(audio?{audioSelection:'preferred'}:{})});
   const actual=stream.getVideoTracks()[0]?.getSettings().displaySurface;
   if(actual!==(kind==='tab'?'browser':'window'))throw new Error(`Choose a ${kind==='tab'?'Chrome tab':'window'}, not an entire screen or another source type.`);
   const hasAudio=stream.getAudioTracks().length>0;

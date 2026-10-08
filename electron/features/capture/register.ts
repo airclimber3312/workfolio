@@ -12,11 +12,11 @@ export function registerCapture(handle:(channel:string,callback:(...args:any[])=
  handle('capture:browser:release',sessionId=>bridge.release(id.parse(sessionId)));
  let chosen:{id:string;audio:boolean;expires:number}|undefined;
  handle('capture:sources',async()=>{
-  const list=await desktopCapturer.getSources({types:['screen','window'],thumbnailSize:{width:400,height:240},fetchWindowIcons:false});
+  const list=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:400,height:240},fetchWindowIcons:false});
   sources=new Map(list.map(s=>[s.id,s]));
-  return [...list.filter(s=>s.name!=='Workfolio').map(s=>({id:s.id,name:s.name,thumbnail:s.thumbnail.toDataURL(),kind:s.id.startsWith('screen:')?'screen':'window'})),...bridge.sources()];
+  return [...list.filter(s=>s.name!=='Workfolio').map(s=>({id:s.id,name:s.name,thumbnail:s.thumbnail.toDataURL(),kind:'screen'})),...bridge.sources()];
  });
- handle('capture:prepare',(sourceId,audio)=>{const source=z.string().max(200).parse(sourceId);if(!sources.has(source))throw new Error('Refresh the capture sources.');const systemAudio=z.boolean().parse(audio);if(systemAudio&&!source.startsWith('screen:'))throw new Error('Window-only audio requires the browser window picker. Desktop audio cannot be used for a window.');chosen={id:source,audio:systemAudio,expires:Date.now()+30000};});
+ handle('capture:prepare',(sourceId,audio)=>{const source=z.string().max(200).parse(sourceId);if(!sources.has(source))throw new Error('Refresh the capture sources.');const systemAudio=z.boolean().parse(audio);if(!source.startsWith('screen:'))throw new Error('Choose a window through the Window picker.');chosen={id:source,audio:systemAudio,expires:Date.now()+30000};});
  const attach=()=>{
   const w=window();if(!w)return;
   w.webContents.session.setDisplayMediaRequestHandler((request,callback)=>{

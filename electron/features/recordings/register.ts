@@ -40,7 +40,7 @@ export function registerWorkspace(handle:Handle,root:string,backend:Backend,sett
   if(active.size>=8)throw new Error('Up to eight recordings can run at once.');
   const options=captureOptions.parse(value),config={...settings()},recordingId=randomUUID();
   if(options.sourceId?.startsWith('browser:')){const source=bridge.source(options.sourceId);if(!source)throw new Error('Share this source in the browser picker again.');if(options.systemAudio&&source.audioScope!==source.kind)throw new Error('Share this source with audio enabled in the browser picker.');}
-  else if(options.systemAudio&&options.sourceId&&!options.sourceId.startsWith('screen:'))throw new Error('Choose the browser window picker for window-only audio.');
+  else if(options.sourceId&&!options.sourceId.startsWith('screen:'))throw new Error('Choose a window through the Window picker.');
   const directory=config.recordingDirectory;if(!directory)throw new Error('Choose a recording folder in Settings.');
   fs.mkdirSync(directory,{recursive:true});
   const live=options.transcribe?await streamingBackend.request('liveStart',{sessionId:recordingId,settings:config}):undefined;

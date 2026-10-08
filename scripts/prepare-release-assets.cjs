@@ -1,8 +1,8 @@
 // Prepare GitHub-sized release assets without changing the installer's original sidecar bytes.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {version}=require('../package.json');
+const {version,installerRoot,assetsRoot}=require('./release-paths.cjs');
 (async()=>{
- const source=path.resolve('release/workfolio/nsis-web'),target=path.resolve('release/workfolio/v'+version);fs.mkdirSync(target,{recursive:true});
+ const source=installerRoot,target=assetsRoot;fs.mkdirSync(target,{recursive:true});
  const payload=`workfolio-${version}-x64.nsis.7z`,installer=`Workfolio-${version}-Setup.exe`,pieceSize=1000000000;
  fs.copyFileSync(path.join(source,installer),path.join(target,installer));
  const whole=crypto.createHash('sha256'),parts=[];let index=0,written=0,handle,partHash;
@@ -23,7 +23,7 @@ const {version}=require('../package.json');
  const installerSha256=crypto.createHash('sha256').update(fs.readFileSync(path.join(target,installer))).digest('hex');
  const manifest={version,payload,sha256:whole.digest('hex'),installerSha256,extractorSha256,parts};fs.writeFileSync(path.join(target,'payload-manifest.json'),JSON.stringify(manifest,null,2)+'\n');
  fs.copyFileSync(path.resolve('scripts/prepare-release.ps1'),path.join(target,`Prepare-Workfolio-${version}.ps1`));
- const checksums=[];for(const name of fs.readdirSync(target).filter(n=>n!=='SHA256SUMS.txt')){const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(path.join(target,name)))hash.update(bytes);checksums.push(hash.digest('hex')+'  '+name);}fs.writeFileSync(path.join(target,'SHA256SUMS.txt'),checksums.join('\n')+'\n');
+ const checksums=[];for(const name of fs.readdirSync(target).filter(n=>n!=='SHA256SUMS.txt'&&fs.statSync(path.join(target,n)).isFile())){const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(path.join(target,name)))hash.update(bytes);checksums.push(hash.digest('hex')+'  '+name);}fs.writeFileSync(path.join(target,'SHA256SUMS.txt'),checksums.join('\n')+'\n');
  fs.writeFileSync(path.join(source,'SHA256SUMS.txt'),installerSha256+'  '+installer+'\n'+manifest.sha256+'  '+payload+'\n');
  console.log('Release assets: '+target+'; '+parts.length+' payload parts; full payload SHA256 '+manifest.sha256);
 })().catch(error=>{console.error(error);process.exitCode=1;});

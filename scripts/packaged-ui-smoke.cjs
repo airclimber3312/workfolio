@@ -3,7 +3,7 @@ const path=require('node:path');
 const fs=require('node:fs');
 (async()=>{
   const environment={...process.env};delete environment.ELECTRON_RUN_AS_NODE;
-  const executable=path.resolve('release/workfolio/win-unpacked/Workfolio.exe');
+  const executable=path.resolve(process.env.TRANSCRIBER_TEST_EXECUTABLE||path.join(require('./release-paths.cjs').extractedRoot,'Workfolio.exe'));
   const profile=path.resolve('test-results/packaged-ui-'+Date.now());
   fs.mkdirSync(profile,{recursive:true});
   const application=await electron.launch({executablePath:executable,args:['--user-data-dir='+profile],env:environment,timeout:60000});

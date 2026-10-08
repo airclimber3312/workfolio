@@ -44,9 +44,11 @@ export function captureBridge(window:()=>BrowserWindow|undefined){
   open:async(kind:'tab'|'window',audio:boolean)=>{
    await start();const url=`http://127.0.0.1:${port}/?kind=${kind}&audio=${audio}#${token}`;
    if(process.env.TRANSCRIBER_CAPTURE_TEST==='1')return url;
-   const candidates=[path.join(process.env.ProgramFiles||'C:/Program Files','Google/Chrome/Application/chrome.exe'),path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Google/Chrome/Application/chrome.exe'),path.join(process.env.LOCALAPPDATA||'','Google/Chrome/Application/chrome.exe')];
+   const candidates=[path.join(process.env.ProgramFiles||'C:/Program Files','Google/Chrome/Application/chrome.exe'),path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Google/Chrome/Application/chrome.exe'),path.join(process.env.LOCALAPPDATA||'','Google/Chrome/Application/chrome.exe'),path.join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe'),path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')];
    const chrome=candidates.find(file=>fs.existsSync(file));
-   if(chrome){const child=spawn(chrome,[url],{windowsHide:false,shell:false,stdio:'ignore'});child.on('error',()=>void shell.openExternal(url));child.unref();}else await shell.openExternal(url);
+   const scopedWindow=kind==='window'&&process.platform==='win32';
+   const args=scopedWindow?['--user-data-dir='+path.join(app.getPath('userData'),'capture-browser'),'--enable-features=ApplicationAudioCaptureWin,ScreenShareDefaultAudioOn','--app='+url]:[url];
+   if(chrome){const child=spawn(chrome,args,{windowsHide:false,shell:false,stdio:'ignore'});child.on('error',()=>void shell.openExternal(url));child.unref();}else await shell.openExternal(url);
    return url;
   },
   request:(sourceId:string,sessionId:string)=>{uuid.parse(sessionId);const selected=shared.get(sourceId);if(!selected||selected.socket.readyState!==WebSocket.OPEN)throw new Error('Share this tab/window in the browser picker again.');if([...sessions.values()].some(s=>s.sourceId===sourceId))throw new Error('This source is already recording.');sessions.set(sessionId,{sourceId,socket:selected.socket});selected.socket.send(JSON.stringify({type:'connect',sourceId:sourceId.slice(8),sessionId}));},

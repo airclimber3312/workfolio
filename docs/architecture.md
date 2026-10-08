@@ -48,6 +48,8 @@ History-only deletion retains recordings/transcript sidecars and detaches linked
 
 ## Verification
 
-Run `npm run build`, `npm test`, and `npm run test:backend` using the project's Python environment. Electron smoke scripts exercise the actual preload/main/backend boundary. Streaming smoke tests use real audio and interleaved speech/silence sessions. Run packaged smoke tests against `release/workfolio/win-unpacked/Workfolio.exe` before releasing.
+Run `npm run build`, `npm test`, and `npm run test:backend` using the project's Python environment. Electron smoke scripts exercise the actual preload/main/backend boundary. Streaming smoke tests use real audio and interleaved speech/silence sessions. Run packaged smoke tests against `release/workfolio/workfolio-<version>/win-unpacked/Workfolio.exe` before releasing.
 
 Test output is disposable. Cleanup verifies the current installer and payload checksums and the extracted app version before deleting anything. `npm run clean:artifacts` removes test results and obsolete local release artifacts after verification, retains the current version and extracted app, and never touches installed-app data. Tests regenerate their fixtures/downloads as needed.
+
+Window capture uses one browser share flow with optional application-scoped audio. Native capture enumerates desktops only. Window shares use a dedicated Chromium profile with application audio enabled; Chrome tab selection uses the regular browser profile. Whole-desktop audio is excluded for both windows and tabs.
