@@ -4,11 +4,15 @@ The Notes and Transcript workspaces share the same six actions: meeting minutes,
 
 ## Built-in Qwen
 
-Qwen 2.5 0.5B and 1.5B continue to run through the bundled Python backend on CPU or CUDA. They download on first use. No separate model server is required.
+Qwen 2.5 0.5B and 1.5B continue to run through the bundled Python backend on CPU or CUDA. Download them in Models before selecting them. No separate model server is required.
 
 ## Ollama models
 
-Install [Ollama for Windows](https://ollama.com/download/windows), start it, and select a model in Notes, Transcript, or Settings. Click **Test local model** to check that the local server is reachable and the selected model is installed. This checks availability, not generation quality or speed. Click **Download model** to install its weights; the app's download panel displays actual transferred bytes. Downloads are explicitly requested and are not triggered by merely choosing a model. Once the weights are installed, note generation can work offline.
+Open **Models**, filter **AI notes**, and click **Download model**. On Windows x64, Workfolio downloads the official local Ollama runtime if it is missing, verifies its SHA256 digest, unpacks it into the app profile, starts it hidden on `127.0.0.1:11434` with cloud features disabled, then downloads the selected model. You do not need a separate installation for the smaller listed models. The first engine download is about 1.5 GB; model weights are additional. Both transfers show actual byte progress. Interrupted engine downloads resume on retry.
+
+An existing running local Ollama service is reused. Workfolio can also start a standard Windows Ollama installation. **Refresh** checks availability and starts an already installed engine if necessary, but never downloads executable code. Model selection alone does not download anything. After setup and weight downloads, generation works locally/offline. If using a separately installed Ollama service, its own model directory is retained.
+
+App-managed files are stored under the Workfolio profile in `note-runtime` (engine) and `notes-ollama-models` (weights). Workfolio stops only the engine process it launched, including its inference children; it does not terminate an existing user-managed service.
 
 | Choice | Equivalent download command |
 | --- | --- |
@@ -36,6 +40,6 @@ New captures use `Meeting.webm` and `Meeting.transcript.txt`. If either name alr
 
 ## Validation and packaging
 
-The source build, backend/TypeScript tests, real Electron recording/rename checks, and assistant UI smoke checks were run. Adapter tests exercise local-only transport, streamed responses, thinking removal, byte progress, and long-source handling with test responses. Ollama was not installed on the development computer, so actual inference quality/performance for these newly added models has not been measured.
+The production build, 19 TypeScript tests, 27 backend tests, packaged model-controls smoke check, and packaged recording rename checks pass. The official runtime was installed through the manager and its SHA256 was verified. Llama 3.2 1B, DeepSeek R1 distilled 1.5B, and Phi-4 Mini were downloaded and generated actual drafts using the local adapter with CPU requested. These generation checks verify local execution, not note accuracy.
 
-These changes are in source version 1.2.3. The existing 1.2.2 installer/extracted application predates them; no new installer or release is created as part of the source push. To package 1.2.3 later, rebuild the Python backend with `scripts/build-backend.ps1`, then follow [the manual release guide](manual-release.md). Nothing is automatically pushed or uploaded. To try the source, close the running packaged Workfolio instance and run `npm start` in the project.
+Automatic runtime setup is added in source version 1.2.4. The existing 1.2.2 and 1.2.3 packaged applications predate automatic setup. A local unpacked 1.2.4 build includes it; no GitHub upload is performed. To package 1.2.4 later, rebuild the Python backend with `scripts/build-backend.ps1`, then follow [the manual release guide](manual-release.md). Nothing is automatically pushed or uploaded. To try the source, close the running packaged Workfolio instance and run `npm start` in the project.

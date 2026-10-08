@@ -121,6 +121,10 @@ def rpc(message, root):
             from backend.runtime.system_check import test_token
             add_secret(message.get('token'))
             data = test_token(message.get('token'), message['model'])
+        elif action in ('modelLibrary','modelDownload'):
+            from backend.storage.library import inventory, prepare
+            add_secret(message.get('token'))
+            data = inventory(root) if action == 'modelLibrary' else prepare(root,message['id'],message.get('token'),settings)
         elif action == 'models':
             from backend.storage.models import model_info
             data = model_info(root / 'models')
@@ -190,7 +194,7 @@ def main():
                     # Streaming has its own process, so diagnostics cannot block it.
                     rpc(message, root)
                 else:
-                    executor = _live_executor if action in ('liveFeed', 'liveFinish', 'liveAbort') else _model_executor if action == 'liveStart' else _notes_executor if action in ('makeNotes','noteModelPrepare') else _executor
+                    executor = _live_executor if action in ('liveFeed', 'liveFinish', 'liveAbort') else _model_executor if action == 'liveStart' else _notes_executor if action in ('makeNotes','noteModelPrepare','modelDownload') else _executor
                     executor.submit(rpc, message, root)
             except Exception as error:
                 emit({'type': 'error', 'message': friendly_error(error), 'details': redact(traceback.format_exc())})

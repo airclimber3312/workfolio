@@ -71,6 +71,7 @@ class StreamingStateTest(unittest.TestCase):
 
 class StreamingStartupTest(unittest.TestCase):
     def setUp(self):
+        availability=patch('backend.storage.library.live_complete',return_value=True);availability.start();self.addCleanup(availability.stop)
         live._recognizers.clear()
         live._gpu_unavailable.clear()
         live._streams.clear()

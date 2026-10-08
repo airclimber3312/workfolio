@@ -5,6 +5,8 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { Backend } from '../infrastructure/backend';
+import {LocalNoteRuntime} from '../features/notes/localRuntime';
+import {registerModelLibrary} from '../features/models/register';
 import { Queue } from '../features/transcription/queue';
 import { Storage } from '../infrastructure/storage';
 import { registerWorkspace } from '../features/recordings/register';
@@ -33,7 +35,8 @@ app.whenReady().then(() => {
   // ONNX Runtime CUDA DLLs from diagnostics/file AI must not share a process
   // with sherpa's bundled runtime. Keep streaming recognition isolated.
   const streamingBackend = new Backend(store.root, () => settings, true);
-  const notesBackend = new Backend(store.root, () => settings, false, true);
+  const noteRuntime=new LocalNoteRuntime(store.root,download=>update({download}),message=>log(message));
+  const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
   const update = (value: unknown) => { if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const queue = new Queue(store, backend, () => settings, jobs => update({jobs}), message => log(message));
   const selected = new Map<string, MediaFile>(queue.jobs.map(j => [j.media.path, j.media]));
@@ -153,11 +156,12 @@ app.whenReady().then(() => {
     return {configured: store.tokenConfigured(), message: action === 'save' ? 'Token saved securely.' : 'Token removed.'};
   });
   handle('system', () => backend.request('system', {settings}));
+  registerModelLibrary(handle,backend,notesBackend,noteRuntime,()=>store.token());
   handle('models', () => backend.request('models'));
   handle('models:delete', async name => {
     z.string().max(200).parse(name);
     if (queue.busy()) throw new Error('Finish or cancel running jobs before clearing model caches.');
-    const result = await dialog.showMessageBox(window!, {type: 'warning', buttons: ['Cancel', 'Delete model'], defaultId: 0, cancelId: 0, message: `Delete cached ${name}?`, detail: 'The model will be downloaded again when next used.'});
+    const result = await dialog.showMessageBox(window!, {type: 'warning', buttons: ['Cancel', 'Delete model'], defaultId: 0, cancelId: 0, message: `Delete cached ${name}?`, detail: 'Download it again from Models before selecting it.'});
     return result.response === 1 ? backend.request('deleteModel', {name}) : false;
   });
   handle('cache:clear', async () => {
@@ -253,7 +257,7 @@ app.whenReady().then(() => {
     if (shuttingDown) return;
     event.preventDefault(); shuttingDown = true; queue.shutdown();
     workspace.shutdown();
-    const children = new Set([backend.stop(), streamingBackend.stop(),notesBackend.stop()].filter(child => child !== undefined));
+    const children = new Set([backend.stop(), streamingBackend.stop(),notesBackend.stop(),noteRuntime.stop()].filter(child => child !== undefined));
     if (!children.size) { app.quit(); return; }
     const timer = setTimeout(() => {
       for (const child of children) {

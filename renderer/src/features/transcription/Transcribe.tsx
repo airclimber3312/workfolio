@@ -1,3 +1,4 @@
+import {useModelAvailability} from '../models/ModelAvailability';
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, FileAudio, FolderOpen, Plus, Upload, X, Play } from 'lucide-react';
 import { settingsSchema, type MediaFile } from '../../../../shared/schema';
@@ -6,6 +7,7 @@ import { Card, bytes, duration } from '../../components/Controls';
 import { DiarizationConfig, OutputConfig, TranscriptionConfig } from './Configuration';
 
 export function Transcribe({state, openJobs}: {state: DesktopState; openJobs: () => void}) {
+  const {available}=useModelAvailability();
   const [files, setFiles] = useState<MediaFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -15,7 +17,7 @@ export function Transcribe({state, openJobs}: {state: DesktopState; openJobs: ()
   const move = (index: number, delta: number) => setFiles(previous => { const next = [...previous]; [next[index], next[index+delta]] = [next[index+delta], next[index]]; return next; });
   const props = {settings, onChange: setSettings, system: state.system};
   const validation = settingsSchema.safeParse(settings);
-  const blockedReason = !state.loaded ? 'Loading settings...' : adding ? 'Inspecting selected files...' : !files.length ? 'Select audio or video to transcribe.' : !settings.outputDirectory.trim() ? 'Choose an output folder above.' : !validation.success ? 'Update transcription settings: ' + validation.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ') : '';
+  const blockedReason = !state.loaded ? 'Loading settings...' : adding ? 'Inspecting selected files...' : !files.length ? 'Select audio or video to transcribe.' : !settings.outputDirectory.trim() ? 'Choose an output folder above.' : !available('transcription',settings.model) ? 'Download the selected transcription model in Models first.' : settings.diarize&&!available('diarization',settings.diarizationModel) ? 'Download the selected speaker detection model in Models first.' : !validation.success ? 'Update transcription settings: ' + validation.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ') : '';
   const start = async () => {
     if (blockedReason || starting || !validation.success) return;
     setStarting(true);

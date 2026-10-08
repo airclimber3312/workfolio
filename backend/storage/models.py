@@ -16,7 +16,7 @@ def model_info(root):
     for name, repo in repositories().items():
         path = Path(root) / ('models--' + repo.replace('/', '--'))
         files = list(path.rglob('*')) if path.exists() else []
-        complete = any((snap / 'model.bin').is_file() and (snap / 'config.json').is_file() and (snap / 'tokenizer.json').is_file() for snap in (path / 'snapshots').glob('*'))
+        complete = any(all((snap / name).is_file() and (snap / name).stat().st_size > 0 for name in ('model.bin','config.json','tokenizer.json')) for snap in (path / 'snapshots').glob('*'))
         size = sum(file.stat().st_size for file in files if file.is_file() and not file.is_symlink())
         result.append({'name': name, 'cached': complete, 'path': str(path), 'size': size, 'approximateSize': SIZES.get(name, 'varies'), 'lastUsed': int(path.stat().st_mtime * 1000) if path.exists() else None})
     return result

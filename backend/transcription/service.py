@@ -29,6 +29,8 @@ def release():
         torch.cuda.empty_cache()
 
 def transcribe(audio, settings, model_root, progress):
+    from backend.storage.library import inventory
+    if not any(m['id']=='transcription:'+settings['model'] and m['installed'] for m in inventory(model_root.parent)):raise ValueError('Download the transcription model in Models first.')
     if settings['model']=='canary-qwen-2.5b':
         from backend.transcription.canary import transcribe as canary
         if settings.get('language') not in (None,'en'):

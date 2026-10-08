@@ -18,6 +18,8 @@ PHRASES = {'parakeet-tdt','sensevoice-small','qwen3-asr','whisper-turbo'}
 def folder(root, name):
     base = Path(root)/'streaming-models'
     if name == 'parakeet-tdt':
+        target=base/PARAKEET
+        if (target/'tokens.txt').is_file() and all(any(target.glob(prefix+'*.onnx')) for prefix in ('encoder','decoder','joiner')):return target
         return Path(snapshot_download('csukuangfj/'+PARAKEET, local_dir=str(base/PARAKEET), allow_patterns=['*.onnx','tokens.txt','*LICENSE*','README*']))
     artifact = ARTIFACTS[name]
     target = base/artifact

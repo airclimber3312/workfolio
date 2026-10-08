@@ -1,39 +1,47 @@
-import { useEffect, useState } from 'react';
-import { FolderOpen, RotateCcw, X, FileText, Download, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { FolderOpen, RotateCcw, X, FileText, Download, Trash2, Search, ChevronDown } from 'lucide-react';
 import type { Job } from '../../../../shared/schema';
 import type { DesktopState } from '../../hooks/useDesktop';
+import { jobHistory, isProcessing, type HistoryFilter, type HistorySort } from './jobHistory';
 import { Card, duration } from '../../components/Controls';
 
 export function exportSettings(job: Job, state: DesktopState) {
   const current = state.settings;
   return {...job.settings, outputDirectory: current.outputDirectory || job.settings.outputDirectory, outputFormats: current.outputFormats, namingTemplate: current.namingTemplate, overwrite: current.overwrite, txt: current.txt, subtitles: current.subtitles, json: current.json, columns: current.columns};
 }
-export function Jobs({state, openTranscript}: {state: DesktopState; openTranscript: (id: string) => void}) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {const timer = setInterval(() => setNow(Date.now()),1000); return () => clearInterval(timer);},[]);
-  const jobs = state.jobs;
-  const completed = jobs.filter(j => j.state === 'Completed').length;
-  const total = jobs.length;
-  return <>
-    <div className="stat-grid"><div><small>FILES IN QUEUE</small><strong>{jobs.filter(j => j.state === 'Queued').length}</strong></div><div><small>PROCESSING</small><strong>{jobs.filter(j => ['Preparing','Transcribing','Aligning','Diarizing','Exporting'].includes(j.state)).length}</strong></div><div><small>COMPLETED</small><strong>{completed}<span> / {total}</span></strong></div><div><small>OVERALL PROGRESS</small><strong>{total ? Math.round(jobs.reduce((sum,j) => sum+j.progress,0)/total*100) : 0}%</strong></div></div>
-    <Card title="Job queue" description={`Up to ${state.settings.concurrency} heavy job${state.settings.concurrency > 1 ? 's' : ''} at a time. Successful stages are cached.`} actions={<button onClick={() => void state.run(() => window.desktop.clearCompleted())} disabled={!completed}>Clear completed</button>}>
-      {!jobs.length && <div className="empty-state"><FileText size={36}/><h3>Your queue is empty</h3><p>Add audio or video on the Transcribe page.</p></div>}
-      <div className="jobs-list">{jobs.map(job => {
-        const active = ['Preparing','Transcribing','Aligning','Diarizing','Exporting'].includes(job.state);
+export function Jobs({state, openTranscript, visible=true}: {state: DesktopState; openTranscript: (id: string) => void; visible?:boolean}) {
+  const [now,setNow]=useState(Date.now()),[query,setQuery]=useState(''),[filter,setFilter]=useState<HistoryFilter>('all'),[sort,setSort]=useState<HistorySort>('recent'),[page,setPage]=useState(1),[size,setSize]=useState(20),[expanded,setExpanded]=useState<Set<string>>(()=>new Set());
+  const jobs=state.jobs;
+  const completed=jobs.filter(j=>j.state==='Completed').length;
+  const processing=jobs.filter(j=>isProcessing(j)).length;
+  useEffect(()=>{if(!visible||!processing)return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[visible,processing]);
+  const history=useMemo(()=>jobHistory(jobs,{query,filter,sort,page,size}),[jobs,query,filter,sort,page,size]);
+  useEffect(()=>{if(page!==history.page)setPage(history.page);},[history.page,page]);
+  const changeFilter=(value:HistoryFilter)=>{setFilter(value);setPage(1);};
+  return <Card title="Queue & history" description={`Up to ${state.settings.concurrency} heavy job${state.settings.concurrency===1?'':'s'} at a time. Successful stages stay cached.`} actions={<button onClick={()=>void state.run(()=>window.desktop.clearCompleted())} disabled={!completed}>Clear completed</button>}>
+    <div className="queue-counts"><span>{jobs.filter(j=>j.state==='Queued').length} queued</span><span>{processing} processing</span><span>{completed} completed</span><span>{jobs.filter(j=>j.state==='Failed').length} failed</span></div>
+    <div className="history-toolbar"><label className="search-box"><Search size={16}/><input aria-label="Search transcription history" placeholder="Search file names, paths or status..." value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/></label><select aria-label="Filter transcription history" value={filter} onChange={e=>changeFilter(e.target.value as HistoryFilter)}><option value="all">All jobs</option><option value="active">Queued & processing</option><option value="Completed">Completed</option><option value="Failed">Failed</option><option value="Cancelled">Cancelled</option></select><select aria-label="Sort transcription history" value={sort} onChange={e=>{setSort(e.target.value as HistorySort);setPage(1);}}><option value="recent">Newest first</option><option value="oldest">Oldest first</option><option value="name">File name</option></select></div>
+    {!history.total&&<div className="empty-state"><FileText size={30}/><h3>{jobs.length?'No matching jobs':'Your queue is empty'}</h3><p>{jobs.length?'Try a different search or filter.':'Add audio or video in New transcription.'}</p>{jobs.length>0&&<button onClick={()=>{setQuery('');changeFilter('all');}}>Reset search & filter</button>}</div>}
+      <div className="jobs-list">{history.items.map(job => {
+        const active = isProcessing(job);
+        const open=expanded.has(job.id);
         const elapsed = job.startedAt ? ((job.endedAt || now)-job.startedAt)/1000 : 0;
         const retryDiarization = () => state.run(() => window.desktop.jobAction(job.id,'retryDiarization',{...exportSettings(job,state),diarize:true,diarizationModel:state.settings.diarizationModel,minSpeakers:state.settings.minSpeakers,maxSpeakers:state.settings.maxSpeakers,exactSpeakers:state.settings.exactSpeakers}));
-        return <article key={job.id} className="job-card"><div className="job-top"><div><h3>{job.media.name}</h3><p>{duration(job.media.duration)} · {job.settings.model} · {job.settings.device} · {job.settings.diarize ? 'Speaker detection on' : 'No speaker detection'}</p></div><span className={`badge state-${job.state.toLowerCase()}`}>{job.state}</span></div>
-          <div className="progress-row"><progress value={job.progress} max={1}/><span>{Math.round(job.progress*100)}%</span></div><div className="job-message"><span className={job.error ? 'warning-text' : ''}>{job.message}</span><small>Elapsed {duration(elapsed)}</small></div><small className="path-text">{job.settings.outputDirectory}</small>
+        return <article key={job.id} className="job-card compact-job"><div className="job-summary"><button className="job-expand" aria-label={`${open?'Collapse':'Expand'} job ${job.media.name}`} aria-expanded={open} aria-controls={`job-${job.id}`} onClick={()=>setExpanded(previous=>{const next=new Set(previous);if(next.has(job.id))next.delete(job.id);else next.add(job.id);return next;})}><ChevronDown size={16}/><span><b title={job.media.path}>{job.media.name}</b><small>{new Date(job.createdAt).toLocaleString()} &middot; {duration(job.media.duration)} &middot; {job.settings.model}</small></span></button><span className={`badge state-${job.state.toLowerCase()}`}>{job.state}</span>{job.cacheKey&&!active&&job.state!=='Queued'&&<button className="job-review" aria-label={`Review transcript ${job.media.name}`} onClick={()=>openTranscript(job.id)}><FileText size={14}/>Review transcript</button>}</div>
+          {active&&<div className="progress-row"><progress aria-label={`Progress ${job.media.name}`} value={job.progress} max={1}/><span>{Math.round(job.progress*100)}%</span></div>}
+          {(active||job.state==='Failed')&&<div className="job-message"><span className={job.error?'warning-text':''}>{job.message||job.error}</span></div>}
+          <div id={`job-${job.id}`} hidden={!open} className="job-details"><div className="job-message"><span>{job.message}</span><small>Elapsed {duration(elapsed)} &middot; {job.settings.device} &middot; {job.settings.diarize?'Speaker detection on':'No speaker detection'}</small></div><small className="path-text">{job.settings.outputDirectory}</small>
           <div className="button-row">
             {(active || job.state === 'Queued') && <button onClick={() => void state.run(() => window.desktop.jobAction(job.id,'cancel'))}><X size={14}/>Cancel</button>}
             {!active && job.state !== 'Queued' && <button onClick={() => void state.run(() => window.desktop.jobAction(job.id,'retry'))}><RotateCcw size={14}/>Retry job</button>}
-            {job.cacheKey && !active && job.state !== 'Queued' && <><button onClick={() => openTranscript(job.id)}><FileText size={14}/>Review transcript</button><button onClick={() => void retryDiarization()}><RotateCcw size={14}/>Retry diarization</button><button onClick={() => void state.run(() => window.desktop.jobAction(job.id,'export',exportSettings(job,state)))}><Download size={14}/>{job.state === 'Failed' && job.stage === 'exporting' ? 'Retry export' : 'Export selected formats'}</button></>}
+            {job.cacheKey && !active && job.state !== 'Queued' && <><button onClick={() => void retryDiarization()}><RotateCcw size={14}/>Retry diarization</button><button onClick={() => void state.run(() => window.desktop.jobAction(job.id,'export',exportSettings(job,state)))}><Download size={14}/>{job.state === 'Failed' && job.stage === 'exporting' ? 'Retry export' : 'Export selected formats'}</button></>}
             <button title="Open output folder" onClick={() => void state.run(() => window.desktop.openPath(job.settings.outputDirectory,'folder'))}><FolderOpen size={14}/>Output folder</button>
             {!active && <button className="icon-button" title="Remove job" onClick={() => void state.run(() => window.desktop.jobAction(job.id,'remove'))}><Trash2 size={14}/></button>}
           </div>
           {!!job.outputs.length && <details><summary>{job.outputs.length} generated files</summary>{job.outputs.map(file => <div className="generated-file" key={file}><span title={file}>{file}</span><button onClick={() => void state.run(() => window.desktop.openPath(file,'file'))}>Open File</button><button onClick={() => void state.run(() => window.desktop.openPath(file,'folder'))}>Open Folder</button><button onClick={() => void state.run(() => window.desktop.openPath(file,'copy'))}>Copy Path</button></div>)}</details>}
+          </div>
         </article>;
       })}</div>
-    </Card>
-  </>;
+    <div className="history-pagination"><small role="status">{history.total?`${(history.page-1)*size+1}-${Math.min(history.page*size,history.total)} of ${history.total} jobs`:'0 jobs'}{query||filter!=='all'?` (of ${jobs.length} total)`:''}</small><label>Rows<select aria-label="Jobs per page" value={size} onChange={e=>{setSize(Number(e.target.value));setPage(1);}}>{[20,50,100].map(value=><option key={value} value={value}>{value}</option>)}</select></label><button aria-label="Previous history page" disabled={history.page<=1} onClick={()=>setPage(history.page-1)}>Previous</button><span>Page {history.page} of {history.pages}</span><button aria-label="Next history page" disabled={history.page>=history.pages} onClick={()=>setPage(history.page+1)}>Next</button></div>
+    </Card>;
 }

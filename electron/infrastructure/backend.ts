@@ -13,7 +13,7 @@ export class Backend extends EventEmitter {
   private pending = new Map<string, {resolve: (data: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout}>();
   private secrets = new Set<string>();
   private closed = false;
-  constructor(private root: string, private settings: () => Settings, private streaming = false, private notes = false) { super(); }
+  constructor(private root: string, private settings: () => Settings, private streaming = false, private notes = false, private beforeRequest?:(type:string,data:Record<string,unknown>)=>Promise<void>) { super(); }
   protectSecret(value?:string){if(value)this.secrets.add(value);}
   redact(value: string) { for (const secret of this.secrets) value = value.split(secret).join('[REDACTED]'); return value.replace(/hf_[A-Za-z0-9]+/g, '[REDACTED]'); }
   async ready() {
@@ -30,7 +30,7 @@ export class Backend extends EventEmitter {
       const ffmpegDir = app.isPackaged ? path.join(process.resourcesPath, 'ffmpeg') : fs.existsSync(path.join(developmentFFmpeg,'ffmpeg.exe')) ? developmentFFmpeg : undefined;
       const child = spawn(command, args, {shell: false, windowsHide: true, env: {...process.env, PYTHONIOENCODING: 'utf-8', TRANSCRIBER_DATA: this.root, ...(ffmpegDir ? {TRANSCRIBER_FFMPEG_DIR: ffmpegDir} : {})}});
       this.child = child;
-      const timer = setTimeout(() => { child.kill(); reject(new Error('Python backend did not start. Check the Python path in Settings.')); }, 30000);
+      const timer = setTimeout(() => { child.kill(); reject(new Error(app.isPackaged ? 'The local AI backend did not start. Check Diagnostics and retry; Windows may take longer to scan bundled libraries on first startup.' : 'Python backend did not start. Check the Python path in Settings.')); }, app.isPackaged ? 120000 : 30000);
       readline.createInterface({input: child.stdout}).on('line', line => {
         try {
           if (line.length > 64 * 1024 * 1024) throw new Error('Oversized backend response');
@@ -79,10 +79,11 @@ export class Backend extends EventEmitter {
     this.child!.stdin.write(JSON.stringify(message) + '\n');
   }
   async request(type: string, data: Record<string, unknown> = {}): Promise<any> {
+    await this.beforeRequest?.(type,data);
     await this.ready();
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('The backend request timed out. Check Diagnostics.')); }, ['makeNotes','noteModelPrepare'].includes(type)?3600000:type==='liveStart'?900000:180000);
+      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('The backend request timed out. Check Diagnostics.')); }, ['makeNotes','noteModelPrepare','modelDownload'].includes(type)?3600000:type==='liveStart'?900000:180000);
       this.pending.set(requestId, {resolve, reject, timer});
       this.send({type, requestId, ...data}).catch(error => { clearTimeout(timer); this.pending.delete(requestId); reject(error); });
     });

@@ -20,10 +20,11 @@ def model_directory(root, repository):
     # Reuse complete Hugging Face downloads, including existing installations.
     try:
         weights=Path(hf_hub_download(repository,'model.safetensors',cache_dir=str(cache),local_files_only=True))
-        return weights.parent
+        if all((weights.parent/name).is_file() and (weights.parent/name).stat().st_size>0 for name in ('config.json','tokenizer.json','tokenizer_config.json')):return weights.parent
     except Exception:
         pass
     target=cache/'local'/repository.split('/')[-1]
+    if all((target/name).is_file() and (target/name).stat().st_size>0 for name in ('model.safetensors','config.json','tokenizer.json','tokenizer_config.json')):return target
     target.mkdir(parents=True,exist_ok=True)
     for name in ('config.json','generation_config.json','tokenizer_config.json','tokenizer.json','vocab.json','merges.txt'):
         if not (target/name).exists():
@@ -69,6 +70,8 @@ def assistant(message, root):
             except ImportError:
                 pass
         return local_assistant(message,ACTIONS[action]+('\nUser request: '+instruction if instruction else ''))
+    from backend.storage.library import inventory
+    if not any(m['id']=='notes:'+model and m['installed'] for m in inventory(root)):raise ValueError('Download this note model in Models first.')
     from backend.runtime.environment import configure_libraries
     configure_libraries({})
     import torch

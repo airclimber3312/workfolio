@@ -11,6 +11,8 @@ export interface DesktopAPI extends WorkspaceAPI {
   settingsFile(action: 'import' | 'export'): Promise<Settings | null>;
   token(action: 'save' | 'remove' | 'test', value?: string): Promise<{configured: boolean; message: string}>;
   system(): Promise<SystemInfo>;
+  modelLibrary(): Promise<import('./modelLibrary').LibraryModel[]>;
+  downloadModel(id:string): Promise<import('./modelLibrary').LibraryModel[]>;
   models(): Promise<ModelInfo[]>;
   deleteModel(name: string): Promise<boolean>;
   clearCache(): Promise<boolean>;

@@ -19,9 +19,13 @@ _streams = {}
 
 def model_path(root, name):
     model = MODELS[name]
+    target=Path(root)/'streaming-models'/model
+    if (target/'tokens.txt').is_file() and all(any(target.glob(prefix+'*.onnx')) for prefix in ('encoder','decoder','joiner')):return target
     return Path(snapshot_download('csukuangfj/' + model, local_dir=str(Path(root) / 'streaming-models' / model), allow_patterns=['*.onnx', 'tokens.txt', '*LICENSE*', 'README*'], ignore_patterns=['*.int8.onnx']))
 
 def start(message, root):
+    from backend.storage.library import live_complete
+    if not live_complete(Path(root),message['settings'].get('liveModel','zipformer-en')):raise ValueError('Download the live caption model in Models first.')
     from backend.runtime.environment import configure_libraries
     configure_libraries(message['settings'])
     import sherpa_onnx

@@ -122,8 +122,8 @@ Build on Windows x64 with the intended CPU/CUDA wheel set. The Python runtime is
 ```powershell
 .\scripts\build-backend.ps1
 # resources/ffmpeg must contain the compatible shared build and its licenses.
-npm run package:dir  # Portable release/workfolio/workfolio-1.2.3/win-unpacked/Workfolio.exe
-npm run package:win  # Offline NSIS installer + adjacent .7z payload in release/workfolio/workfolio-1.2.3/nsis-web/
+npm run package:dir  # Portable release/workfolio/workfolio-1.2.6/win-unpacked/Workfolio.exe
+npm run package:win  # Offline NSIS installer + adjacent .7z payload in release/workfolio/workfolio-1.2.6/nsis-web/
 npm run package:win:embedded # Optional single-file NSIS for smaller CPU builds
 ```
 
@@ -139,7 +139,7 @@ API references: [WhisperX](https://github.com/m-bain/whisperX), [Electron securi
 
 The workspace includes true streaming recording captions, meeting AI notes, a rich notebook, file transcription with flowing synchronized text, and a collapsible sidebar. Email, calendar, and OAuth account connections have been removed; Workfolio focuses on recording, transcription, and local notes.
 
-Source version 1.2.3 is committed without a GitHub release or new packaged binaries. If a packaged version is published later, its assets include the Windows installer, numbered payload parts, a manifest, and a PowerShell preparation script. Download all assets into one folder, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Prepare-Workfolio-1.2.3.ps1`. It verifies and joins the parts into the original adjacent `.7z` payload. Then run `Workfolio-1.2.3-Setup.exe`. For an extracted app, add `-Extract` to the preparation command; it verifies the included `7za.exe` and extracts a portable application folder. The payload is split only for GitHub asset size limits; installed code and dependencies are complete. The build is unsigned.
+The 1.2.6 workspace and runtime-setup update is built locally as an unpacked app; no GitHub upload is performed. If a packaged version is published later, its assets include the Windows installer, numbered payload parts, a manifest, and a PowerShell preparation script. Download all assets into one folder, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Prepare-Workfolio-1.2.6.ps1`. It verifies and joins the parts into the original adjacent `.7z` payload. Then run `Workfolio-1.2.6-Setup.exe`. For an extracted app, add `-Extract` to the preparation command; it verifies the included `7za.exe` and extracts a portable application folder. The payload is split only for GitHub asset size limits; installed code and dependencies are complete. The build is unsigned.
 
 Packaged versions use separate `workfolio-<version>` folders, so building an update does not overwrite a running app. Release preparation after packaging: `node scripts/prepare-release-assets.cjs`. Test the preparation script and the packaged executable before publication.
 
@@ -154,3 +154,5 @@ For manual packaging and GitHub publication, see [the release guide](docs/manual
 Select a microphone, USB/line-in or virtual audio input in recording setup, or save a default input in Settings. Use **Detect devices** to reveal names. System audio uses the Windows default playback device; the studio includes a Windows Sound settings shortcut to change it before recording.
 
 Local note models and the full transcript meeting assistant: [setup and usage](docs/local-note-models.md).
+
+Non-Qwen note models now set up a verified local engine automatically through **Models > AI notes > Download model**. The engine binds loopback with cloud features disabled. Qwen continues to use the bundled Python runtime.
