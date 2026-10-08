@@ -58,7 +58,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
-For a CPU-only build, use `https://download.pytorch.org/whl/cpu` for the first install. The declared release baseline is in `backend/requirements.txt`; a resolved platform lock is generated after installation. Capability detection is dynamic and is not tied to this baseline. Native CUDA DLL requirements depend on the CTranslate2 release. The backend adds PyTorch's `lib` directory to its process-local DLL search path, and System diagnostics show import/compute support problems.
+For a CPU-only build, use `https://download.pytorch.org/whl/cpu` for the first install. The declared release baseline is in `backend/requirements.txt`; the resolved Windows CUDA environment is in `backend/requirements-windows-cu128.lock.txt` and can be installed with `pip install -r` without machine-specific wheel paths. Capability detection is dynamic and is not tied to this baseline. Native CUDA DLL requirements depend on the CTranslate2 release. The backend adds PyTorch's `lib` directory to its process-local DLL search path, and System diagnostics show import/compute support problems.
 
 Use a **shared FFmpeg 7.x build** for the pinned TorchCodec 0.7 / PyTorch 2.8 baseline. A static executable is enough for media probing/decoding, but TorchCodec additionally needs compatible libav DLLs. FFmpeg 9 executables alone do not satisfy that baseline. Put `ffmpeg.exe`, `ffprobe.exe` and all supplied DLLs in `resources/ffmpeg`, preserving distributor licenses. `scripts/prepare-ffmpeg.ps1` can copy an extracted archive and record provenance. A custom FFmpeg path is available in Settings; ffprobe must be alongside it.
 
