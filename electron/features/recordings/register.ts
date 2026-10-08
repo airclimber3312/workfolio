@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {tagsSchema} from '../../../shared/tags';
-import { atomicJSON } from '../../infrastructure/storage';
+import type {WorkspaceDatabase} from '../../infrastructure/database';
 import type { Backend } from '../../infrastructure/backend';
 import type { Settings } from '../../../shared/schema';
 import { captureOptions, type Recording, type Note, type LiveResult } from '../../../shared/workspace';
@@ -12,13 +12,13 @@ import { registerNotes } from '../notes/register';
 import {registerCapture} from '../capture/register';
 import {recordingFiles,recordingMediaPath,renameRecordingFiles} from './files';
 
+const mediaIdentity=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
 type Handle=(channel:string,callback:(...args:any[])=>any)=>void;
-export function registerWorkspace(handle:Handle,root:string,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string,tags:string[])=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,lifecycle:{beforeRecording?:()=>void;beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
- const read=<T,>(name:string,fallback:T):T=>{try{return JSON.parse(fs.readFileSync(path.join(root,name),'utf8'));}catch{return fallback;}};
- let recordings=read<Recording[]>('recordings.json',[]).map(r=>{if(r.options.sourceAudio===undefined)r.options={...r.options,sourceAudio:r.options.sourceId?.startsWith('browser:')?r.options.systemAudio:false,systemAudio:r.options.sourceId?.startsWith('browser:')?false:r.options.systemAudio};return r;}).map(r=>r.status==='recording'?{...r,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
- let notes=read<Note[]>('notes.json',[]);
- const save=()=>atomicJSON(path.join(root,'recordings.json'),recordings);
- const saveNotes=()=>atomicJSON(path.join(root,'notes.json'),notes);
+export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDatabase,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string,tags:string[])=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,lifecycle:{beforeRecording?:()=>void;beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
+ let recordings=database.list<Recording>('recordings').map(r=>{if(r.options.sourceAudio===undefined)r.options={...r.options,sourceAudio:r.options.sourceId?.startsWith('browser:')?r.options.systemAudio:false,systemAudio:r.options.sourceId?.startsWith('browser:')?false:r.options.systemAudio};return r;}).map(r=>r.status==='recording'?{...r,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
+ let notes=database.list<Note>('notes');
+ const save=()=>database.replace('recordings',recordings);
+ const saveNotes=()=>database.replace('notes',notes);
  const active=new Map<string,{fd:number;bytes:number;config:Settings;liveFailed:boolean}>();
  const finishing=new Set<string>();
  const id=z.string().uuid();
@@ -100,6 +100,6 @@ export function registerWorkspace(handle:Handle,root:string,backend:Backend,sett
  });
  handle('recording:open',async(value)=>{const r=get(value);const error=await shell.openPath(r.path);if(error)throw new Error(error);});
  handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording')throw new Error('Stop recording before file transcription.');await enqueue(r.path,r.tags||[]);});
- registerNotes(handle,root,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings,backend);
- return {attach,addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
+ registerNotes(handle,root,database,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings);
+ return {attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)).map(r=>r.id));recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
 }

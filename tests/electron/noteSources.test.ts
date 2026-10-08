@@ -16,7 +16,7 @@ describe('assistant media sources',()=>{
    fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify(jobs));
    for(const key of [a,b,c]){fs.mkdirSync(path.join(root,'cache',key),{recursive:true});fs.writeFileSync(path.join(root,'cache',key,'final.json'),JSON.stringify({segments:key===c?[]:[{text:'speech'}]}));}
    const recordings=[{id:'recording',name:'Recorded meeting',path:path.join(root,'recorded.webm'),segments:[{text:'speech'}]},{id:'silent',name:'Silent',path:path.join(root,'silent.webm'),segments:[]} ] as Recording[];
-   expect(availableNoteSources(root,recordings)).toEqual([{id:'recording',title:'Recorded meeting'},{id:'job:uploaded',title:'Kinaxis'}]);
+   expect(availableNoteSources(recordings,jobs,key=>JSON.parse(fs.readFileSync(path.join(root,'cache',key,'final.json'),'utf8')))).toEqual([{id:'recording',title:'Recorded meeting'},{id:'job:uploaded',title:'Kinaxis'}]);
    expect(sourceTitle('My-project-daily-Z.mp4')).toBe('My-project-daily-Z');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
  });

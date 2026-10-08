@@ -137,6 +137,8 @@ def rpc(message, root):
                 raise ValueError('Invalid cache directory.')
             if cache.exists():
                 shutil.rmtree(cache)
+            from backend.storage.database import clear
+            clear(root)
             data = True
         elif action in ('transcript', 'saveTranscript'):
             cache = Cache(root / 'cache', message['cacheKey'])

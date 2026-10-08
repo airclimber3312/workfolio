@@ -1,0 +1,30 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {describe,it,expect} from 'vitest';
+import {WorkspaceDatabase} from '../../electron/infrastructure/database';
+
+describe('SQLite workspace migration and persistence',()=>{
+ it('migrates notes, attachments, histories, tags and final transcripts once without modifying originals',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-db-'));
+  let db:WorkspaceDatabase|undefined;
+  try{
+   const jobs=[{id:'job',tags:['work'],media:{name:'video.webm'}}];const notes=[{id:'note',body:'회의 notes',assets:[{id:'image'}]}];
+   fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify(jobs));fs.writeFileSync(path.join(root,'notes.json'),JSON.stringify(notes));fs.writeFileSync(path.join(root,'recordings.json'),JSON.stringify([{id:'recording',tags:['team'],segments:[{text:'Live speech'}]}]));fs.mkdirSync(path.join(root,'note-assets'));fs.writeFileSync(path.join(root,'note-assets/assets.json'),JSON.stringify([{id:'image',file:'image.png'}]));
+   fs.mkdirSync(path.join(root,'cache','a'.repeat(64)),{recursive:true});fs.writeFileSync(path.join(root,'cache','a'.repeat(64),'final.json'),JSON.stringify({segments:[{text:'Final speech'}]}));
+   db=new WorkspaceDatabase(root);expect(db.list('jobs')).toEqual(jobs);expect(db.list('notes')).toEqual(notes);expect(db.list('assets')).toEqual([{id:'image',file:'image.png'}]);expect(db.transcript('a'.repeat(64))).toEqual({segments:[{text:'Final speech'}]});expect(db.connection.prepare('SELECT tag FROM recordings_tags').get()?.tag).toBe('team');
+   db.replace('jobs',[]);db.replace('notes',[{id:'new',body:'Edited'}]);db.close();db=new WorkspaceDatabase(root);expect(db.list('jobs')).toEqual([]);expect(db.list('notes')).toEqual([{id:'new',body:'Edited'}]);expect(JSON.parse(fs.readFileSync(path.join(root,'jobs.json'),'utf8'))).toEqual(jobs);
+  }finally{db?.close();fs.rmSync(root,{recursive:true,force:true});}
+ });
+ it('rolls back related changes and removes tag associations with history rows',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-db-'));const db=new WorkspaceDatabase(root);
+  try{
+   db.replace('jobs',[{id:'job',tags:['work']}]);expect(()=>db.transaction(()=>{db.replace('jobs',[]);db.replace('notes',[{id:'one'},{id:'one'}]);})).toThrow();expect(db.list('jobs')).toEqual([{id:'job',tags:['work']}]);
+   db.replace('jobs',[]);expect(db.connection.prepare('SELECT count(*) AS n FROM jobs_tags').get()?.n).toBe(0);
+  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
+ });
+ it('fails migration atomically when a legacy file is corrupt and can retry after repair',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-db-'));
+  try{fs.writeFileSync(path.join(root,'notes.json'),'bad JSON');expect(()=>new WorkspaceDatabase(root)).toThrow('Original JSON files were retained');fs.writeFileSync(path.join(root,'notes.json'),'[{"id":"note","body":"Recovered"}]');const db=new WorkspaceDatabase(root);expect(db.list('notes')).toEqual([{id:'note',body:'Recovered'}]);db.close();}finally{fs.rmSync(root,{recursive:true,force:true});}
+ });
+});

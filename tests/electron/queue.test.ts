@@ -50,3 +50,9 @@ it('copies recording tags into jobs and persists edits independently of retry st
  queue.setTags(job.id,['Interview','interview']);expect(queue.get(job.id).tags).toEqual(['interview']);expect(()=>queue.setTags(job.id,['bad tag'])).toThrow();expect(job.tags).toEqual(['interview']);
  await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'d'.repeat(64),outputs:[]});await queue.action(job.id,'retry');expect(job.tags).toEqual(['interview']);
 });
+
+it('manual export validates formats before changing a job and does not enable future automatic export',async()=>{
+ const {queue,backend,settings,media}=setup();const [job]=queue.enqueue([media],settings);await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'e'.repeat(64),outputs:[]});const original=structuredClone(job.settings);
+ await expect(queue.action(job.id,'export',{...settings,outputFormats:[]})).rejects.toThrow('at least one');expect(job.settings).toEqual(original);
+ await queue.action(job.id,'export',{...settings,exportAfterTranscription:true,outputFormats:['json']});expect(job.settings.outputFormats).toEqual(['json']);expect(job.settings.exportAfterTranscription).toBe(false);
+});

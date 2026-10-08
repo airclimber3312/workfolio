@@ -8,6 +8,7 @@ import {tagsSchema} from '../../shared/tags';
 import { Backend } from '../infrastructure/backend';
 import {LocalNoteRuntime} from '../features/notes/localRuntime';
 import {registerModelLibrary} from '../features/models/register';
+import {deleteTranscriptFiles} from '../features/transcription/deletion';
 import { Queue } from '../features/transcription/queue';
 import { Storage } from '../infrastructure/storage';
 import { registerWorkspace } from '../features/recordings/register';
@@ -32,6 +33,7 @@ app.whenReady().then(() => {
   const store = new Storage(app.getPath('userData'));
   let settings = store.settings();
   if (!settings.recordingDirectory || !settings.outputDirectory) settings = store.saveSettings({...settings, recordingDirectory: settings.recordingDirectory || path.join(app.getPath('videos'), 'Workfolio'), outputDirectory: settings.outputDirectory || path.join(app.getPath('documents'), 'Workfolio', 'Transcripts')});
+  app.once('will-quit',()=>store.database.close());
   const backend = new Backend(store.root, () => settings);
   // ONNX Runtime CUDA DLLs from diagnostics/file AI must not share a process
   // with sherpa's bundled runtime. Keep streaming recognition isolated.
@@ -40,6 +42,11 @@ app.whenReady().then(() => {
   const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(type==='makeNotes'&&modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
   const update = (value: unknown) => { if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const queue = new Queue(store, backend, () => settings, jobs => update({jobs}), message => log(message));
+  const readTranscript=(id:string)=>{
+    const job=queue.get(id);if(!job.cacheKey)throw new Error('Transcript is not available yet.');
+    const value=store.database.transcript(job.cacheKey);if(!value)throw new Error('Cached transcript is unavailable. Retry the job.');
+    return {...transcriptSchema.parse(value),file:job.media.path};
+  };
   const selected = new Map<string, MediaFile>(queue.jobs.map(j => [j.media.path, j.media]));
   const directories = new Set<string>(queue.jobs.map(j => path.resolve(j.settings.outputDirectory)));
   if (settings.outputDirectory) directories.add(path.resolve(settings.outputDirectory));
@@ -75,7 +82,7 @@ app.whenReady().then(() => {
   const idSchema = z.string().uuid();
   handle('note:transcript',async value=>{
     const job=queue.get(idSchema.parse(value));if(!job.cacheKey)throw new Error('Transcribe the file first.');
-    const transcript=await backend.request('transcript',{cacheKey:job.cacheKey});
+    const transcript=readTranscript(job.id);
     const result=await notesBackend.request('makeNotes',{text:transcript.segments.map((s:any)=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:settings.notesModel,device:settings.notesDevice});
     return workspace.addTranscriptNote(job.id,job.media.name,result.text);
   });
@@ -177,7 +184,7 @@ app.whenReady().then(() => {
   handle('jobs:enqueue', (paths, config) => {
     if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
     const parsed = settingsSchema.parse(config);
-    if (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory))) throw new Error('Select an output directory.');
+    if (parsed.exportAfterTranscription&&(!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
     const input = z.array(z.string()).min(1).max(200).parse(paths);
     const media = input.map(file => { const entry = selected.get(file); if (!entry) throw new Error('Add this media file before queueing.'); return entry; });
     if (parsed.diarize && !store.tokenConfigured()) throw new Error('Save your Hugging Face token in Settings before enabling speaker detection.');
@@ -187,17 +194,25 @@ app.whenReady().then(() => {
     if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
     idSchema.parse(id); const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
     const parsed = config ? settingsSchema.parse(config) : undefined;
-    if (parsed && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
+    if (parsed && (action==='export'||parsed.exportAfterTranscription) && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
     return queue.action(id, action, parsed);
   });
+  handle('jobs:delete',(id,value)=>{
+    const job=queue.get(idSchema.parse(id)),options=z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict().parse(value);
+    if(!['Completed','Failed','Cancelled'].includes(job.state))throw new Error('Cancel this job and wait for processing to stop before deleting.');
+    if(options.deleteMedia)workspace.assertMediaRemovable(job.media.path);
+    deleteTranscriptFiles(store.root,store.database,job,queue.jobs,options);
+    store.database.transaction(()=>{workspace.detachTranscript(job.id);if(options.deleteMedia)workspace.forgetMedia(job.media.path);queue.remove(job.id);});
+    if(options.deleteMedia){selected.delete(job.media.path);update({recordingsChanged:true});}
+  });
   handle('jobs:tags',(id,tags)=>queue.setTags(idSchema.parse(id),tagsSchema.parse(tags)));
-  handle('jobs:clear', () => queue.clearCompleted());
-  handle('transcript:get', async id => { const job = queue.get(idSchema.parse(id)); if (!job.cacheKey) throw new Error('Transcript is not available yet.'); const transcript=await backend.request('transcript', {cacheKey: job.cacheKey});return {...transcript,file:job.media.path}; });
+  handle('jobs:clear', () => store.database.transaction(()=>{for(const job of queue.jobs.filter(job=>job.state==='Completed'))workspace.detachTranscript(job.id);queue.clearCompleted();}));
+  handle('transcript:get',id=>readTranscript(idSchema.parse(id)));
   handle('transcript:save', async (id, value) => {
     const job = queue.get(idSchema.parse(id)); const transcript = transcriptSchema.parse(value);
     if (queue.busy() && ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'].includes(job.state)) throw new Error('Wait for this job to finish before saving edits.');
     if (!job.cacheKey || transcript.file !== job.media.path) throw new Error('Transcript does not match the job.');
-    await backend.request('saveTranscript', {cacheKey: job.cacheKey, transcript}); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
+    store.database.putTranscript(job.cacheKey,transcript); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
   });
   handle('path:open', async (file, value) => {
     z.string().parse(file); const action = z.enum(['file', 'folder', 'copy']).parse(value);
@@ -243,7 +258,7 @@ app.whenReady().then(() => {
     return new Response(body,{status,headers});
   });
   nativeTheme.themeSource = settings.theme;
-  const workspace=registerWorkspace(handle,store.root,backend,()=>settings,()=>window,async (file,tags)=>{
+  const workspace=registerWorkspace(handle,store.root,store.database,backend,()=>settings,()=>window,async (file,tags)=>{
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
@@ -276,5 +291,5 @@ app.whenReady().then(() => {
     }, 5000);
     for (const child of children) child.once('exit', () => { children.delete(child); if (!children.size) { clearTimeout(timer); app.quit(); } });
   });
-});
+}).catch(error=>{dialog.showErrorBox('Unable to open Workfolio',(error as Error).message);app.quit();});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

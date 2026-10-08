@@ -39,7 +39,7 @@ The **Meeting assistant** can use current note text or a recording transcript—
 
 There is no account-registration or license-acceptance wizard. The token test reports existing model access. A GPU job is run at a time by default; increasing concurrency can exhaust VRAM. Auto selects CUDA when both PyTorch and CTranslate2 report support, otherwise CPU. Models are never silently changed.
 
-Source audio/video stays at its original selected path; the app does not copy or export a second video. Transcript files go to your chosen output directory. Reusable transcript results and model weights are stored in the application profile. Valid settings are saved immediately; the footer and Settings page show save confirmation or validation errors. Language, Whisper model and diarization model use selection-only dropdowns; Auto detect is available for language.
+Source audio/video stays at its original selected path; the app does not copy or export a second video. File export is off by default: transcripts stay in the app database. Enable Export files after transcription to select formats and write files to your chosen output directory, or use Export files in Transcript afterward. Reusable transcript results and model weights are stored in the application profile. Valid settings are saved immediately; the footer and Settings page show save confirmation or validation errors. Language, Whisper model and diarization model use selection-only dropdowns; Auto detect is available for language.
 
 Transcript review defaults to **Flowing paragraphs**, placing clickable timestamps inline and grouping consecutive segments until a speaker change, natural pause or paragraph length break. Each segment's text remains editable without forcing a new row. Cards and Conversation rows remain optional. Only text is editable; timestamps and speaker labels are fixed. The Speaker Manager renames speakers globally. Switching layouts retains edits. Copy uses flowing paragraphs. Video playback supports expansion, seeking and copying the original source path. Existing profiles receive the new light appearance and paragraph layout on their first workspace upgrade while retaining their media/jobs/model settings.
 
@@ -107,9 +107,9 @@ Actual commands include all validated settings. RPC requests carry `requestId`; 
 
 ## Recovery, editing and export
 
-Cache keys include file path, size, nanosecond mtime, sampled content and transcription-relevant settings. Output formats and speaker counts do **not** invalidate transcription. Each cache directory contains atomic JSON files: metadata, transcription, aligned, diarization (with a separate settings signature) and final. A full retry recalculates the identity; **Retry diarization** preserves transcription/alignment while applying the currently selected speaker counts/model. Changed transcription settings never get mislabelled as the provenance of a diarization retry. **Retry export** and new formats read final.json without inference.
+Cache keys include file path, size, nanosecond mtime, sampled content and transcription-relevant settings. Output formats and speaker counts do **not** invalidate transcription. Processing cache directories contain intermediate JSON files: metadata, transcription, aligned and diarization (with a separate settings signature). Final editable transcripts live in workspace.sqlite. A full retry recalculates the identity; **Retry diarization** preserves transcription/alignment while applying the currently selected speaker counts/model. Changed transcription settings never get mislabelled as the provenance of a diarization retry. **Retry export** and new formats read the final transcript from SQLite without inference.
 
-Disabling Keep intermediate results removes intermediate files only after successful export. The final transcript remains. After clearing intermediate results, retrying diarization requires another transcription; the GUI explains this. Clearing the entire transcript cache requires confirmation, is blocked during queued/running work and leaves exported files intact. Deleting a model requires confirmation and forces download next use.
+Disabling Keep intermediate results removes intermediate files only after successful transcription or export. The final transcript remains. After clearing intermediate results, retrying diarization requires another transcription; the GUI explains this. Clearing the entire transcript cache requires confirmation, is blocked during queued/running work and leaves exported files intact. Deleting a model requires confirmation and forces download next use.
 
 Edits stay in memory until Save edits; export saves pending edits first. Speaker names apply globally through the Speaker Manager. Segment timestamps and speaker assignments are read-only in the transcript views. Editing segment text clears its old word timing/confidence to prevent stale timing in exports. Long transcripts are paginated in groups of 100 to keep editing responsive. Search applies to the entire transcript. The optional Chromium player cannot decode every format FFmpeg can transcribe; unsupported playback is reported without blocking editing or export.
 
@@ -122,8 +122,8 @@ Build on Windows x64 with the intended CPU/CUDA wheel set. The Python runtime is
 ```powershell
 .\scripts\build-backend.ps1
 # resources/ffmpeg must contain the compatible shared build and its licenses.
-npm run package:dir  # Portable release/workfolio/workfolio-1.2.9/win-unpacked/Workfolio.exe
-npm run package:win  # Offline NSIS installer + adjacent .7z payload in release/workfolio/workfolio-1.2.9/nsis-web/
+npm run package:dir  # Portable release/workfolio/workfolio-1.3.0/win-unpacked/Workfolio.exe
+npm run package:win  # Offline NSIS installer + adjacent .7z payload in release/workfolio/workfolio-1.3.0/nsis-web/
 npm run package:win:embedded # Optional single-file NSIS for smaller CPU builds
 ```
 
@@ -139,7 +139,7 @@ API references: [WhisperX](https://github.com/m-bain/whisperX), [Electron securi
 
 The workspace includes true streaming recording captions, meeting AI notes, a rich notebook, file transcription with flowing synchronized text, and a collapsible sidebar. Email, calendar, and OAuth account connections have been removed; Workfolio focuses on recording, transcription, and local notes.
 
-The 1.2.9 workspace and runtime-setup update is built locally as an unpacked app; no GitHub upload is performed. If a packaged version is published later, its assets include the Windows installer, numbered payload parts, a manifest, and a PowerShell preparation script. Download all assets into one folder, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Prepare-Workfolio-1.2.9.ps1`. It verifies and joins the parts into the original adjacent `.7z` payload. Then run `Workfolio-1.2.9-Setup.exe`. For an extracted app, add `-Extract` to the preparation command; it verifies the included `7za.exe` and extracts a portable application folder. The payload is split only for GitHub asset size limits; installed code and dependencies are complete. The build is unsigned.
+The 1.3.0 workspace and runtime-setup update is built locally as an unpacked app; no GitHub upload is performed. If a packaged version is published later, its assets include the Windows installer, numbered payload parts, a manifest, and a PowerShell preparation script. Download all assets into one folder, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Prepare-Workfolio-1.3.0.ps1`. It verifies and joins the parts into the original adjacent `.7z` payload. Then run `Workfolio-1.3.0-Setup.exe`. For an extracted app, add `-Extract` to the preparation command; it verifies the included `7za.exe` and extracts a portable application folder. The payload is split only for GitHub asset size limits; installed code and dependencies are complete. The build is unsigned.
 
 Packaged versions use separate `workfolio-<version>` folders, so building an update does not overwrite a running app. Release preparation after packaging: `node scripts/prepare-release-assets.cjs`. Test the preparation script and the packaged executable before publication.
 
@@ -160,3 +160,12 @@ Non-Qwen note models now set up a verified local engine automatically through **
 Recording history supports search and pagination. Add or remove tags in the selected recording or transcript. Search names and tags as ordinary words, or use `#work` / `tag:work` for an exact tag filter; combine tags and words to narrow results. Recording tags carry into new file-transcription jobs and can then be edited independently. Tags stay in local history metadata, including while recording; they do not change media filenames.
 
 Tag editors use compact removable chips in a single input. Focus the input to preview tags already used in recordings and transcription jobs. Click a suggestion or use arrow keys and Enter; add new tags with Enter or comma.
+
+
+## SQLite storage (1.3.0)
+
+The canonical metadata database is `%APPDATA%/meeting-transcriber/workspace.sqlite`. It stores settings, notes, attachment metadata, recording history and finalized live-caption segments, transcription history, tags and editable final transcripts. Media and note attachment files remain in their existing folders; intermediate inference caches remain disposable files. Credentials remain in OS-encrypted storage.
+
+The first 1.3.0 launch imports existing JSON metadata and final transcript caches in a transaction. The original JSON files are retained as migration backups and are no longer updated. Continue using 1.3.0 or newer: older versions read those stale JSON backups. Close the app before copying its database and attachment folders for backup; when backing up while it is running, include SQLite WAL files as well. See [storage details](docs/storage.md).
+
+Delete transcript history directly from Transcript or Queue & history. The confirmation has separate unchecked options to delete original video/audio and to delete cached transcript data plus registered exports. History-only deletion retains those files/data. Notes and their attachments are retained and detached from deleted history. Active jobs, active recordings and files/cache shared with another job are protected.

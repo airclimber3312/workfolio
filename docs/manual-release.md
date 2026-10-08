@@ -1,6 +1,6 @@
 # Build and publish Workfolio manually
 
-Run these commands from `F:\Apps\workfolio`. The current source version is **1.2.9**. A local unpacked 1.2.9 app is built; no 1.2.9 installer or GitHub release has been created. No packaging script uploads files or pushes Git commits.
+Run these commands from `F:\Apps\workfolio`. The current source version is **1.3.0**. A local unpacked 1.3.0 app is built; no 1.3.0 installer or GitHub release has been created. No packaging script uploads files or pushes Git commits.
 
 ## Build Setup and the extracted app
 
@@ -11,9 +11,9 @@ node scripts/verify-local-release.cjs
 ```
 
 Outputs:
-- Extracted app: `release/workfolio/workfolio-1.2.9/win-unpacked/Workfolio.exe` (keep its entire folder).
-- Setup: `release/workfolio/workfolio-1.2.9/nsis-web/Workfolio-1.2.9-Setup.exe`.
-- Setup payload: `release/workfolio/workfolio-1.2.9/nsis-web/workfolio-1.2.9-x64.nsis.7z`.
+- Extracted app: `release/workfolio/workfolio-1.3.0/win-unpacked/Workfolio.exe` (keep its entire folder).
+- Setup: `release/workfolio/workfolio-1.3.0/nsis-web/Workfolio-1.3.0-Setup.exe`.
+- Setup payload: `release/workfolio/workfolio-1.3.0/nsis-web/workfolio-1.3.0-x64.nsis.7z`.
 
 Keep Setup and its payload together. Close the older Workfolio app before launching the updated executable; the single-instance lock otherwise focuses the older app. Existing recordings, notes and models remain in the same profile. If a shortcut shows the previous icon, recreate it pointing at the new version's executable.
 
@@ -25,7 +25,7 @@ For only an extracted app, use `npm run package:dir` instead.
 node scripts/prepare-release-assets.cjs
 ```
 
-This writes SHA256 checksums, Setup, extraction tools and numbered payload parts in `release/workfolio/v1.2.9`. The large runtime payload is split to fit GitHub's per-file limit. Download recipients should keep all assets together and run `Prepare-Workfolio-1.2.9.ps1`; add `-Extract` for an extracted app instead of Setup. The local extracted build above already works without this extra extraction step.
+This writes SHA256 checksums, Setup, extraction tools and numbered payload parts in `release/workfolio/v1.3.0`. The large runtime payload is split to fit GitHub's per-file limit. Download recipients should keep all assets together and run `Prepare-Workfolio-1.3.0.ps1`; add `-Extract` for an extracted app instead of Setup. The local extracted build above already works without this extra extraction step.
 
 ## Push source for every version
 
@@ -37,7 +37,7 @@ Review changes first:
 git diff
 git status --short
 git add .
-git commit -m "Prepare Workfolio 1.2.9 with compact tag inputs, tag suggestions and studio contrast"
+git commit -m "Prepare Workfolio 1.3.0 with SQLite storage, transcript deletion and optional export"
 git push origin main
 ```
 
@@ -46,16 +46,16 @@ git push origin main
 After preparing and verifying downloadable assets above:
 
 ```powershell
-gh release create v1.2.9 --draft --target main --title "Workfolio 1.2.9" --notes-file docs/releases/1.2.9.md
-$taskAssets = @(Get-ChildItem -LiteralPath release/workfolio/v1.2.9 -File | Where-Object { $_.Name -notmatch '\.nsis\.7z$|\.joining$' } | ForEach-Object { $_.FullName })
-gh release upload v1.2.9 @taskAssets --clobber
-gh release view v1.2.9
+gh release create v1.3.0 --draft --target main --title "Workfolio 1.3.0" --notes-file docs/releases/1.3.0.md
+$taskAssets = @(Get-ChildItem -LiteralPath release/workfolio/v1.3.0 -File | Where-Object { $_.Name -notmatch '\.nsis\.7z$|\.joining$' } | ForEach-Object { $_.FullName })
+gh release upload v1.3.0 @taskAssets --clobber
+gh release view v1.3.0
 ```
 
 Confirm all numbered parts uploaded before publishing:
 
 ```powershell
-gh release edit v1.2.9 --draft=false --latest
+gh release edit v1.3.0 --draft=false --latest
 ```
 
 The earlier 1.2.1 draft was not published. Leave existing drafts unchanged unless you choose to manage them separately.

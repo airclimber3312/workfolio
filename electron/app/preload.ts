@@ -53,6 +53,7 @@ const api: DesktopAPI = {
   clearCache: () => ipcRenderer.invoke('cache:clear'),
   enqueue: (paths, settings) => ipcRenderer.invoke('jobs:enqueue', paths, settings),
   jobAction: (id, action, settings) => ipcRenderer.invoke('jobs:action', id, action, settings),
+  deleteJob: (id,options) => ipcRenderer.invoke('jobs:delete',id,options),
   setJobTags: (id,tags) => ipcRenderer.invoke('jobs:tags',id,tags),
   clearCompleted: () => ipcRenderer.invoke('jobs:clear'),
   transcript: id => ipcRenderer.invoke('transcript:get', id),

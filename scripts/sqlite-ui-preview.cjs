@@ -1,0 +1,8 @@
+const {_electron:electron,expect}=require('@playwright/test');
+const fs=require('node:fs'),path=require('node:path');
+(async()=>{
+ const base=path.resolve('test-results'),root=path.resolve(process.argv[2]);if(!root.startsWith(base+path.sep))throw new Error('Use an isolated test profile');
+ const env={...process.env,TRANSCRIBER_PROFILE:root};delete env.ELECTRON_RUN_AS_NODE;const exe=process.env.TRANSCRIBER_TEST_EXECUTABLE;
+ const app=await electron.launch({...exe?{executablePath:exe,args:['--user-data-dir='+root]}:{args:['.']},env});
+ try{const page=await app.firstWindow();await page.getByRole('navigation').getByRole('button',{name:'Transcript',exact:true}).click();await page.locator('.transcript-job-list [role=option]').first().click();await expect(page.getByRole('textbox',{name:'Transcript segment 1'})).toBeVisible({timeout:150000});const qa=path.resolve('build/ui-verification');fs.mkdirSync(qa,{recursive:true});await page.getByRole('button',{name:'Export files',exact:true}).click();await page.screenshot({path:path.join(qa,'1.3.0-export-dialog.png')});await page.getByRole('dialog',{name:'Export transcript'}).getByRole('button',{name:'Cancel'}).click();await page.getByRole('button',{name:'Delete transcript',exact:true}).click();await page.screenshot({path:path.join(qa,'1.3.0-delete-dialog.png')});await page.getByRole('dialog',{name:'Delete transcript'}).getByRole('button',{name:'Cancel'}).click();console.log('PASS: reopened SQLite profile and captured export/deletion dialog previews');}finally{await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(w=>w.destroy()));await app.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

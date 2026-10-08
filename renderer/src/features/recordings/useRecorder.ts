@@ -18,7 +18,8 @@ async function browserStream(sourceId:string,id:string):Promise<{stream:MediaStr
 export function useRecorder(state:DesktopState){
  const [recordings,setRecordings]=useState<Recording[]>([]),[partials,setPartials]=useState<Record<string,string>>({}),[starting,setStarting]=useState(false),[finishing,setFinishing]=useState<string[]>([]);
  const running=useRef(new Map<string,Running>());
- const refresh=async()=>setRecordings(await window.desktop.recordings());
+ const refresh=async()=>{const incoming=await window.desktop.recordings();setRecordings(previous=>incoming.map(row=>{const live=previous.find(item=>item.id===row.id&&item.status==='recording');return live&&row.status==='recording'&&live.segments.length>row.segments.length?{...row,segments:live.segments}:row;}));};
+ useEffect(()=>window.desktop.onUpdate(event=>{if(event.recordingsChanged)void state.run(refresh);}),[state.run]);
  useEffect(()=>{if(state.loaded)void state.run(refresh);},[state.loaded]);
  const patch=(id:string,change:Partial<Recording>)=>setRecordings(list=>list.map(r=>r.id===id?{...r,...change}:r));
  const stop=async(id:string)=>{

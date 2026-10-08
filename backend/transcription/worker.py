@@ -80,9 +80,13 @@ def run(message):
             speakers = sorted({s['speaker'] for s in result['segments'] if s.get('speaker')})
             final = {'file': media['path'], 'duration': media['duration'], 'language': result.get('language', transcription.get('language')), 'model': settings['model'], 'runtime': transcription.get('runtime', {}), 'segments': result['segments'], 'speakers': {raw: f'Speaker {i + 1}' for i, raw in enumerate(speakers)}, 'settings': settings}
             cache.write('final', final)
-        progress('exporting', .94, 'Writing selected output formats')
-        from backend.transcription.exporters import export_all
-        files = export_all(final, settings, settings['outputDirectory'])
+        files = []
+        if action == 'export' or settings.get('exportAfterTranscription', False):
+            if not settings.get('outputFormats'):
+                raise ValueError('Select at least one supported output format.')
+            progress('exporting', .94, 'Writing selected output formats')
+            from backend.transcription.exporters import export_all
+            files = export_all(final, settings, settings['outputDirectory'])
         if not settings.get('keepIntermediate', True):
             cache.prune_intermediates()
         emit({'type': 'complete', 'jobId': job_id, 'progress': 1, 'stage': 'complete', 'message': 'Transcript ready', 'outputs': files, 'cacheKey': key})

@@ -6,20 +6,20 @@ import {Readable} from 'node:stream';
 import {z} from 'zod';
 import {noteModelSchema} from '../../../shared/noteModels';
 import {availableNoteSources} from './sources';
-import {atomicJSON} from '../../infrastructure/storage';
+import type {WorkspaceDatabase} from '../../infrastructure/database';
 import type {Backend} from '../../infrastructure/backend';
 import type {Note,NoteAsset,Recording} from '../../../shared/workspace';
 type Asset=NoteAsset&{noteId:string;file:string;mime:string};
-export function registerNotes(handle:(channel:string,callback:(...args:any[])=>any)=>void,root:string,backend:Backend,window:()=>BrowserWindow|undefined,getNotes:()=>Note[],setNotes:(notes:Note[])=>void,getRecordings:()=>Recording[],transcripts:Backend){
- const directory=path.join(root,'note-assets'),registry=path.join(directory,'assets.json');
- let assets:Asset[]=[];try{assets=JSON.parse(fs.readFileSync(registry,'utf8'));}catch{}
+export function registerNotes(handle:(channel:string,callback:(...args:any[])=>any)=>void,root:string,database:WorkspaceDatabase,backend:Backend,window:()=>BrowserWindow|undefined,getNotes:()=>Note[],setNotes:(notes:Note[])=>void,getRecordings:()=>Recording[]){
+ const directory=path.join(root,'note-assets');
+ let assets=database.list<Asset>('assets');
  const uuid=z.string().uuid();
  const publicAsset=({id,name,kind,url}:Asset):NoteAsset=>({id,name,kind,url});
  const types:Record<string,[NoteAsset['kind'],string]>={'.png':['image','image/png'],'.jpg':['image','image/jpeg'],'.jpeg':['image','image/jpeg'],'.webp':['image','image/webp'],'.gif':['image','image/gif'],'.wav':['audio','audio/wav'],'.mp3':['audio','audio/mpeg'],'.m4a':['audio','audio/mp4'],'.ogg':['audio','audio/ogg'],'.webm':['audio','audio/webm'],'.flac':['audio','audio/flac']};
  const assetSchema=z.object({id:uuid,name:z.string().max(300),kind:z.enum(['image','audio']),url:z.string().max(200)});
  const schema=z.object({id:uuid,title:z.string().max(200),body:z.string().max(1000000),html:z.string().max(2000000).optional(),assets:z.array(assetSchema).max(100).optional(),updatedAt:z.number(),recordingId:uuid.optional(),transcriptJobId:uuid.optional()});
  handle('notes',getNotes);
- handle('notes:sources',()=>availableNoteSources(root,getRecordings()));
+ handle('notes:sources',()=>availableNoteSources(getRecordings(),database.list('jobs'),key=>database.transcript(key)));
  handle('notes:modelStatus',value=>backend.request('noteModelStatus',{model:noteModelSchema.parse(value)}));
  handle('notes:modelPrepare',value=>backend.request('noteModelPrepare',{model:noteModelSchema.parse(value)}));
  handle('note:save',value=>{
@@ -32,7 +32,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   const owned=assets.filter(a=>ids.has(a.noteId));
   for(const asset of owned){const file=path.resolve(directory,asset.file);if(path.dirname(file)!==path.resolve(directory)||path.basename(file)!==asset.id+path.extname(file))throw new Error('Invalid attachment path.');if(fs.existsSync(file)&&fs.lstatSync(file).isSymbolicLink())throw new Error('Attachment is a symbolic link.');}
   for(const asset of owned){try{fs.unlinkSync(path.join(directory,asset.file));}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}}
-  assets=assets.filter(a=>!ids.has(a.noteId));if(fs.existsSync(directory))atomicJSON(registry,assets);setNotes(getNotes().filter(n=>!ids.has(n.id)));
+  assets=assets.filter(a=>!ids.has(a.noteId));database.transaction(()=>{database.replace('assets',assets);setNotes(getNotes().filter(n=>!ids.has(n.id)));});
  };
  handle('note:delete',value=>removeNotes(new Set([uuid.parse(value)])));
  handle('notes:delete',value=>removeNotes(new Set(z.array(uuid).min(1).max(5000).parse(value))));
@@ -44,7 +44,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   const selections=result.filePaths.map(file=>{const ext=path.extname(file).toLowerCase(),type=types[ext];if(!type)throw new Error('Unsupported image or audio format.');const stat=fs.statSync(file);if(!stat.isFile()||stat.size>100*1024*1024)throw new Error('Each attachment must be a file smaller than 100 MB.');return {file,ext,type};});
   fs.mkdirSync(directory,{recursive:true});
   const added=selections.map(({file,ext,type})=>{const id=randomUUID(),target=path.join(directory,id+ext);fs.copyFileSync(file,target,fs.constants.COPYFILE_EXCL);return {id,noteId,name:path.basename(file),kind:type[0],mime:type[1],url:'noteasset://'+id,file:path.basename(target)};});
-  assets.push(...added);atomicJSON(registry,assets);return added.map(publicAsset);
+  assets.push(...added);database.replace('assets',assets);return added.map(publicAsset);
  });
  const resolveAsset=(id:string)=>{const a=assets.find(a=>a.id===uuid.parse(id));if(!a)throw new Error('Attachment not found.');const file=path.resolve(directory,a.file);if(path.dirname(file)!==path.resolve(directory))throw new Error('Invalid attachment path.');return {a,file};};
  handle('note:asset:open',async value=>{const {file}=resolveAsset(value);const error=await shell.openPath(file);if(error)throw new Error(error);});
@@ -62,9 +62,9 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   let text=input.text;
   if(input.recordingId){const recording=getRecordings().find(r=>r.id===input.recordingId);if(!recording)throw new Error('Recording not found.');text=recording.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n');}
   if(input.transcriptJobId){
-   const jobs=JSON.parse(fs.readFileSync(path.join(root,'jobs.json'),'utf8')) as {id:string;cacheKey?:string}[];
+   const jobs=database.list<{id:string;cacheKey?:string}>('jobs');
    const job=jobs.find(j=>j.id===input.transcriptJobId);if(!job?.cacheKey)throw new Error('Transcribe this video first.');
-   const transcript=await transcripts.request('transcript',{cacheKey:job.cacheKey}) as {segments:{start:number;text:string}[]};
+   const transcript=database.transcript(job.cacheKey) as {segments:{start:number;text:string}[]}|undefined;if(!transcript)throw new Error('Saved transcript is unavailable. Retry this job.');
    text=transcript.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n');
   }
   if(!text.trim())throw new Error('Write some notes or select a recording with a transcript first.');

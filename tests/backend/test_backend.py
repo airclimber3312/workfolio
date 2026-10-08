@@ -18,7 +18,7 @@ from backend.transcription.exporters import export_all, filename, json_export, s
 from backend.core.protocol import decode
 from backend.core.settings import validate
 
-SETTINGS = {'model':'tiny','device':'cpu','computeType':'int8','language':'en','batchSize':1,'beamSize':5,'temperature':0,'align':True,'wordTimestamps':True,'diarize':False,'outputFormats':['txt'],'outputDirectory':'','keepIntermediate':True}
+SETTINGS = {'model':'tiny','device':'cpu','computeType':'int8','language':'en','batchSize':1,'beamSize':5,'temperature':0,'align':True,'wordTimestamps':True,'diarize':False,'exportAfterTranscription':True,'outputFormats':['txt'],'outputDirectory':'','keepIntermediate':True}
 TRANSCRIPT = {'file':'meeting.wav','duration':4,'language':'en','model':'tiny','speakers':{'SPEAKER_00':'Dan'},'settings':{},'segments':[{'start':0.125,'end':2,'speaker':'SPEAKER_00','text':'Hello, everyone.','confidence':.9,'words':[{'word':'Hello,','start':.125,'end':1,'speaker':'SPEAKER_00','score':.9},{'word':'everyone.','start':1,'end':2}]},{'start':2,'end':4,'speaker':'SPEAKER_00','text':'Second line.'}]}
 
 class ExportTests(unittest.TestCase):
@@ -116,7 +116,7 @@ class UtilityTests(unittest.TestCase):
             key=cache_key(media,SETTINGS)
             self.assertEqual(key,cache_key(media,{**SETTINGS,'outputFormats':['json'],'diarize':True,'maxSpeakers':3}))
             self.assertNotEqual(key,cache_key(media,{**SETTINGS,'model':'base'}))
-            cache=Cache(temporary,key);cache.write('final',TRANSCRIPT)
+            cache=Cache(Path(temporary)/'cache',key);cache.write('final',TRANSCRIPT)
             self.assertEqual(cache.read('final'),TRANSCRIPT)
             self.assertFalse(list(cache.path.glob('*.tmp')))
             with self.assertRaises(ValueError):Cache(temporary,'../escape')
@@ -140,6 +140,19 @@ class UtilityTests(unittest.TestCase):
                 transcribe.assert_not_called();align.assert_not_called();diarize.assert_called_once()
                 self.assertEqual(events.call_args.args[0]['type'],'complete')
                 self.assertTrue(cache.read('final'))
+
+    def test_in_app_transcription_does_not_export_files(self):
+        from backend.transcription.worker import run
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ,{'TRANSCRIBER_DATA':temporary}):
+            source=Path(temporary)/'media.wav';source.write_bytes(b'audio')
+            settings={**SETTINGS,'exportAfterTranscription':False,'outputFormats':[],'outputDirectory':'','align':False,'wordTimestamps':False}
+            key=cache_key(source,settings);cache=Cache(Path(temporary)/'cache',key)
+            cache.write('transcription',{'language':'en','segments':[{'start':0,'end':1,'text':'Private transcript'}]})
+            with patch('backend.media.ffmpeg.probe',return_value={'path':str(source),'duration':1}), patch('backend.transcription.service.device_settings',return_value=('cpu','int8')), patch('backend.transcription.exporters.export_all') as exports, patch('backend.transcription.worker.emit') as events:
+                run({'type':'start','jobId':'test','inputFile':str(source),'settings':settings,'cacheKey':key})
+                exports.assert_not_called();self.assertEqual(events.call_args.args[0]['outputs'],[])
+                self.assertEqual(cache.read('final')['segments'][0]['text'],'Private transcript')
+                self.assertFalse((cache.path/'final.json').exists())
 
     def test_export_failure_preserves_final_and_intermediates(self):
         from backend.transcription.worker import run

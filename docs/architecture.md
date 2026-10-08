@@ -7,7 +7,7 @@ Workfolio is a personal Electron application. The renderer owns presentation and
 | Directory | Responsibility |
 | --- | --- |
 | `electron/app` | Startup, trusted IPC registration, preload and shutdown |
-| `electron/infrastructure` | Atomic local storage and Python process transport |
+| `electron/infrastructure` | SQLite repositories, migration and Python process transport |
 | `electron/features/capture` | Native desktop source enumeration and scoped browser capture |
 | `electron/features/recordings` | Recording lifecycle, persistence and safe file deletion |
 | `electron/features/notes` | Notes, attachments and assistant IPC |
@@ -15,7 +15,7 @@ Workfolio is a personal Electron application. The renderer owns presentation and
 | `backend/app` | NDJSON supervisor and subprocess orchestration |
 | `backend/core` | Protocol, error redaction and settings validation; no model imports |
 | `backend/runtime` | DLL discovery, diagnostics and resumable download progress |
-| `backend/storage` | Stage cache and model-cache inspection |
+| `backend/storage` | SQLite final transcripts, stage cache and model-cache inspection |
 | `backend/media` | FFmpeg media inspection and decoding |
 | `backend/transcription` | File inference, alignment, diarization and export |
 | `backend/streaming` | Per-recording recognizer state and model-specific adapters |
@@ -63,3 +63,16 @@ Note-model metadata and action labels are shared through `shared/noteModels.ts`.
 The Models feature owns all explicit model downloads. `backend/storage/library.py` checks local files and prepares supported ASR, streaming, built-in note and diarization models. `electron/features/models/register.ts` merges the local Ollama inventory and deduplicates pending downloads. `useDesktop` holds the shared inventory; `ModelAvailabilityProvider` gates every model picker and its start/generate action. Inventory reads never download model files. `TranscriptJobs` renders a searchable, paginated job list alongside the transcript editor and routes changes through the existing unsaved-edit guard.
 
 `backend/storage/speaker_models.py` resolves cached pipeline configuration and all required components without network access. Model deletion preflights app-owned paths, preserves dependencies shared by another installed speaker pipeline, and uses the local engine API for Ollama models. Main-process deletion guards cover active jobs, recordings and preparing inference requests; a mutation lock blocks new model use until idle inference processes have reset. Audio-only recording mixes selected audio sources into an audio WebM stream and never adds screen video to its output.
+
+
+## SQLite repositories
+
+`electron/infrastructure/database.ts` owns `workspace.sqlite` in the existing user-data root. Its versioned migration imports legacy settings, notes, attachment metadata, histories, tag relations and final transcripts in one transaction. JSON originals remain untouched as migration backups; a committed schema version prevents deleted data from being reimported. Corrupt migration input fails with an explicit error rather than silently resetting notes/history. Prepared statements, foreign keys, indexed job/recording tag relations and WAL transactions provide persistence. Typed collection repositories preserve flexible rich document payloads while keeping IDs, ordering and tags in relational columns/tables.
+
+Only the main process accesses metadata tables. `backend/storage/database.py` shares the `transcripts` table through Python's SQLite driver, with short-lived connections and a busy timeout. Intermediate ML stages remain disposable cache files; final transcripts and recording caption segments are application data. No database handle or SQL interface is exposed to the renderer. Encrypted credentials and binary attachments stay outside SQLite.
+
+Automatic export is a separate, default-off setting. Empty format selection and no output folder are valid for in-app transcription. Enabling automatic export or explicitly requesting export requires at least one supported format; explicit export reads the persisted final result without inference. Cache identity does not include export preferences.
+
+Transcript deletion resolves one validated job ID to registered paths. The main process preflights regular files, cache ownership, active processing and shared references before removal. Separate options select media and transcript/export cleanup. Notes are retained and detached; deleting media also removes the linked recording history entry. Recording sidecar deletion remains in its existing recording-specific ownership policy. Filesystem operations cannot roll back; a file error leaves the job in history so cleanup can be retried.
+
+Transcript viewing, editing and source-text lookup read/write SQLite directly in Electron; they do not wait for Python diagnostics or ML imports. Python owns inference and reads the same final transcript table for explicit exports.

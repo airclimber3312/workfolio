@@ -23,7 +23,8 @@ export const settingsSchema = z.object({
   minSpeakers: nullableCount.default(null), maxSpeakers: nullableCount.default(null), exactSpeakers: nullableCount.default(null),
   diarizationModel: z.string().regex(/^[\w.-]+\/[\w.-]+$/).default('pyannote/speaker-diarization-community-1'),
   outputDirectory: z.string().max(32768).default(''),
-  outputFormats: z.array(z.enum(formats)).min(1).max(6).default(['txt', 'srt']),
+  exportAfterTranscription: z.boolean().default(false),
+  outputFormats: z.array(z.enum(formats)).max(6).default(['txt', 'srt']),
   overwrite: z.boolean().default(false), keepIntermediate: z.boolean().default(true),
   namingTemplate: z.string().min(1).max(160).default('{filename}_transcript'),
   txt: z.object({ timestamps: z.boolean().default(true), speakers: z.boolean().default(true), merge: z.boolean().default(false), style: z.enum(['timestamped', 'conversation']).default('timestamped'), precision: z.number().int().min(0).max(3).default(3) }).default({}),
@@ -50,13 +51,14 @@ export const settingsSchema = z.object({
   canaryPythonPath: z.string().max(32768).default(''),
   debug: z.boolean().default(false)
 }).superRefine((s, ctx) => {
+  if(s.exportAfterTranscription&&!s.outputFormats.length)ctx.addIssue({code:z.ZodIssueCode.custom,message:'Choose at least one format when file export is enabled.',path:['outputFormats']});
   if (s.minSpeakers && s.maxSpeakers && s.minSpeakers > s.maxSpeakers) ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Minimum speakers cannot exceed maximum speakers', path: ['minSpeakers']});
   if (s.wordTimestamps && !s.align) ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Word timestamps require alignment', path: ['align']});
 });
 export type Settings = z.infer<typeof settingsSchema>;
 export const defaults: Settings = settingsSchema.parse({});
 export const segmentSchema = z.object({ start: z.number().finite().min(0), end: z.number().finite().min(0), text: z.string().max(100000), speaker: z.string().max(100).optional(), words: z.array(z.record(z.unknown())).optional(), confidence: z.number().optional(), avg_logprob: z.number().optional() }).passthrough().refine(s => s.end >= s.start, 'End precedes start');
-export const transcriptSchema = z.object({ file: z.string(), duration: z.number(), language: z.string().nullable(), model: z.string(), runtime: z.object({device:z.string(),computeType:z.string()}).optional(), segments: z.array(segmentSchema).max(500000), speakers: z.record(z.string().max(200)), settings: z.record(z.unknown()).optional() });
+export const transcriptSchema = z.object({ file: z.string(), duration: z.number(), language: z.string().nullable(), model: z.string(), runtime: z.preprocess(value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0 ? undefined : value, z.object({device:z.string(),computeType:z.string()}).optional()), segments: z.array(segmentSchema).max(500000), speakers: z.record(z.string().max(200)), settings: z.record(z.unknown()).optional() });
 export type Transcript = z.infer<typeof transcriptSchema>;
 export interface MediaFile { path: string; name: string; size: number; duration: number; mediaType: string; audioCodec: string; videoCodec?: string; resolution?: string }
 export type JobState = 'Queued' | 'Preparing' | 'Transcribing' | 'Aligning' | 'Diarizing' | 'Exporting' | 'Completed' | 'Failed' | 'Cancelled';

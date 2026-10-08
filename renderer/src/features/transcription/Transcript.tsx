@@ -1,16 +1,18 @@
+import {DeleteTranscript} from './DeleteTranscript';
+import {ExportTranscript} from './ExportTranscript';
 import {TagEditor} from '../../components/Tags';
 import {TranscriptJobs} from './TranscriptJobs';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, Save, Search, Users, FileText } from 'lucide-react';
+import { Copy, Download, Save, Search, Users, FileText, Trash2 } from 'lucide-react';
 import type { Transcript as TranscriptData } from '../../../../shared/schema';
 import type { DesktopState } from '../../hooks/useDesktop';
 import { Card, duration, Toggle } from '../../components/Controls';
-import { exportSettings } from './Jobs';
 import { transcriptParagraphs } from './transcriptFlow';
 import {TranscriptAssistant} from './TranscriptAssistant';
 
 const colors = ['#9ad0b3','#a7b9f3','#e5b188','#d5a7de','#e8ce83','#88cfdb'];
 export function Transcript({state, selectedId, onSelect, onDirty}: {state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void}) {
+  const [deleting,setDeleting]=useState(false),[exporting,setExporting]=useState(false);
   const [data,setData] = useState<TranscriptData>();
   const [dirty,setDirty] = useState(false);
   const [query,setQuery] = useState('');
@@ -34,6 +36,7 @@ export function Transcript({state, selectedId, onSelect, onDirty}: {state: Deskt
       if (view === 'conversation') {input.style.height='auto';input.style.height=input.scrollHeight+'px';}
     });
   },[view,data,page,query,speakerFilter]);
+  useEffect(()=>{setDeleting(false);setExporting(false);},[selectedId]);
   const job = state.jobs.find(j => j.id === selectedId);
   useEffect(() => {onDirty(dirty);},[dirty,onDirty]);
   useEffect(() => {setPage(0);},[query,speakerFilter,selectedId]);
@@ -60,7 +63,7 @@ export function Transcript({state, selectedId, onSelect, onDirty}: {state: Deskt
   const copyAll = () => state.run(async () => {const value=effective();if(value)await window.desktop.copyText(transcriptParagraphs(value.segments.map((segment,index)=>({segment,index}))).map(p=>p.map(({segment:s},i)=>`${timestamps?'('+duration(s.start)+') ':''}${i===0&&s.speaker?(value.speakers[s.speaker]||s.speaker)+': ':''}${s.text}`).join(' ')).join('\n\n')); state.setNotice('Transcript copied.');});
   const switchJob = (id: string) => { if(dirty && !window.confirm('Discard unsaved transcript edits?')) return; onSelect(id); };
   return <>
-    <div className="transcript-layout"><TranscriptJobs jobs={state.jobs} selectedId={selectedId} onSelect={switchJob}/><div className="transcript-editor"><Card title={job?.media.name||'Transcript workspace'} description="Review the text, name speakers, and export your changes.">
+    <div className="transcript-layout"><TranscriptJobs jobs={state.jobs} selectedId={selectedId} onSelect={switchJob}/><div className="transcript-editor"><Card title={job?.media.name||'Transcript workspace'} description="Review the text, name speakers, and export your changes." actions={job&&<button disabled={!['Completed','Failed','Cancelled'].includes(job.state)} onClick={()=>setDeleting(true)}><Trash2 size={14}/>Delete transcript</button>}>
       {job&&<TagEditor key={job.id} label="Transcript tags" knownTags={state.jobs.flatMap(j=>j.tags||[])} tags={job.tags} onSave={tags=>window.desktop.setJobTags(job.id,tags)}/>}
       {!data && <div className="empty-state"><FileText size={36}/><h3>{loading ? 'Loading transcript…' : 'Select a transcript to get started'}</h3><p>Completed transcripts and any saved final results are available here.</p></div>}
       {data && job && <>
@@ -72,9 +75,11 @@ export function Transcript({state, selectedId, onSelect, onDirty}: {state: Deskt
         <div ref={segmentList} className={`transcript-segments ${view === 'flow'?'flow-transcript':view === 'conversation' ? 'conversation-view' : ''}`}>{view==='flow'?transcriptParagraphs(filtered.slice(page*100,(page+1)*100)).map((paragraph,i)=><p className="transcript-paragraph" key={i}>{paragraph.map(({segment,index},j)=><span data-segment={index} className={time>=segment.start&&time<segment.end?'playing-inline':''} key={index}>{timestamps&&<><button className="timestamp" title="Seek to segment" onClick={()=>seek(segment.start)}>({duration(segment.start)})</button>{' '}</>}{j===0&&segment.speaker&&<b className="flow-speaker">{data.speakers[segment.speaker]||segment.speaker}: </b>}<span role="textbox" aria-label={`Transcript segment ${index+1}`} contentEditable="plaintext-only" suppressContentEditableWarning ref={element=>{if(element && element!==document.activeElement)element.textContent=edits.current.get(index)??segment.text;}} onInput={e=>{edits.current.set(index,e.currentTarget.textContent||'');setDirty(true);}} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}>{segment.text}</span>{' '}</span>)}</p>):filtered.slice(page*100,(page+1)*100).map(({segment,index}) => {
           const color = colors[Math.max(0,speakers.indexOf(segment.speaker || '')) % colors.length];
           return <article data-segment={index} key={index} className={`segment ${view === 'conversation' ? 'conversation-segment' : ''} ${time >= segment.start && time < segment.end ? 'playing' : ''}`} style={{borderLeftColor:color}}><div className="segment-header"><button className="timestamp" title="Seek to segment" onClick={() => seek(segment.start)}>{timestamps ? view === 'conversation' ? `[${duration(segment.start)}]` : `${duration(segment.start)}.${String(Math.floor(segment.start%1*1000)).padStart(3,'0')} — ${duration(segment.end)}` : `Segment ${index+1}`}</button><span className="segment-speaker" style={{color}}>{segment.speaker ? (data.speakers[segment.speaker] || segment.speaker) : (view === 'cards' ? 'Unassigned' : '')}{view === 'conversation' && segment.speaker ? ':' : ''}</span></div><textarea aria-label={`Transcript segment ${index+1}`} value={segment.text} rows={Math.max(2,Math.ceil(segment.text.length/120))} onChange={e => {const text=e.target.value;setData(previous => previous ? {...previous,segments:previous.segments.map((s,i) => i === index ? {...s,text,words:undefined,confidence:undefined,avg_logprob:undefined} : s)} : previous);setDirty(true);}}/></article>;
-        })}</div><div className="button-row"><span className="muted">{filtered.length} matching segments · Page {page+1} of {Math.max(1,Math.ceil(filtered.length/100))}</span><button disabled={page===0} onClick={() => {setFollow(false);setPage(p => p-1);}}>Previous</button><button disabled={(page+1)*100>=filtered.length} onClick={() => {setFollow(false);setPage(p => p+1);}}>Next</button></div><TranscriptAssistant key={job.id} state={state} jobId={job.id} title={job.media.name} beforeGenerate={async()=>{if(dirty)await save();}}/><div className="export-footer"><p>{dirty ? 'You have unsaved edits.' : 'Changes are stored locally.'} Export uses the formats selected in Transcribe or Settings.</p><button className="primary" onClick={() => void state.run(async () => { if(dirty) await save(); await window.desktop.jobAction(job.id,'export',exportSettings(job,state)); state.setNotice('Export queued using your selected formats. See Queue & history for generated files.'); })}><Download size={16}/>Export more formats</button></div>
+        })}</div><div className="button-row"><span className="muted">{filtered.length} matching segments · Page {page+1} of {Math.max(1,Math.ceil(filtered.length/100))}</span><button disabled={page===0} onClick={() => {setFollow(false);setPage(p => p-1);}}>Previous</button><button disabled={(page+1)*100>=filtered.length} onClick={() => {setFollow(false);setPage(p => p+1);}}>Next</button></div><TranscriptAssistant key={job.id} state={state} jobId={job.id} title={job.media.name} beforeGenerate={async()=>{if(dirty)await save();}}/><div className="export-footer"><p>{dirty ? 'You have unsaved edits.' : 'Changes are stored locally.'} Export uses the formats selected in Transcribe or Settings.</p><button className="primary" onClick={()=>setExporting(true)}><Download size={16}/>Export files</button></div>
       </>}
     </Card></div></div>
+    {deleting&&job&&<DeleteTranscript job={job} state={state} onClose={()=>setDeleting(false)} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}}/>}
+    {exporting&&job&&<ExportTranscript job={job} state={state} onClose={()=>setExporting(false)} beforeExport={async()=>{if(dirty)await save();}}/>}
     {manager && data && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-label="Speaker manager"><div className="card-heading"><h2>Speaker manager</h2><button onClick={() => setManager(false)}>Done</button></div><p className="muted">Names update every matching segment. Save edits to keep changes.</p>{!speakers.length && <p>No speakers detected. Enable diarization and retry from Queue & history.</p>}{speakers.map((raw,index) => {const segments=data.segments.filter(s => s.speaker === raw);return <div className="speaker-row" key={raw}><i style={{background:colors[index%colors.length]}}/><div><b>{raw}</b><small>{segments.length} segments · {duration(segments.reduce((sum,s) => sum+s.end-s.start,0))} speaking</small></div><input aria-label={`Name for ${raw}`} value={data.speakers[raw]} onChange={e => rename(raw,e.target.value)}/></div>;})}</div></div>}
   </>;
 }

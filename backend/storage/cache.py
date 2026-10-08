@@ -5,6 +5,7 @@ import re
 import tempfile
 from pathlib import Path
 from backend.core.settings import TRANSCRIPTION_KEYS
+from backend.storage import database
 
 def atomic_json(path, data):
     path = Path(path)
@@ -41,16 +42,26 @@ class Cache:
         self.path.mkdir(parents=True, exist_ok=True)
 
     def read(self, name):
+        if name == 'final':
+            stored = database.read(self.path.parent.parent, self.path.name)
+            if stored is not None:
+                return stored
         path = self.path / (name + '.json')
         if not path.exists():
             return None
         try:
-            return json.loads(path.read_text(encoding='utf-8'))
+            value = json.loads(path.read_text(encoding='utf-8'))
+            if name == 'final':
+                database.write(self.path.parent.parent, self.path.name, value)
+            return value
         except (OSError, ValueError):
             return None
 
     def write(self, name, data):
-        atomic_json(self.path / (name + '.json'), data)
+        if name == 'final':
+            database.write(self.path.parent.parent, self.path.name, data)
+        else:
+            atomic_json(self.path / (name + '.json'), data)
 
     def prune_intermediates(self):
         for name in ('transcription', 'aligned', 'diarization'):

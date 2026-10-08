@@ -19,12 +19,13 @@ export interface DesktopAPI extends WorkspaceAPI {
   clearCache(): Promise<boolean>;
   enqueue(paths: string[], settings: Settings): Promise<Job[]>;
   jobAction(id: string, action: 'cancel' | 'retry' | 'retryDiarization' | 'export' | 'remove', settings?: Settings): Promise<void>;
+  deleteJob(id:string,options:{deleteMedia:boolean;deleteTranscript:boolean}):Promise<void>;
   setJobTags(id:string,tags:string[]): Promise<void>;
   clearCompleted(): Promise<void>;
   transcript(id: string): Promise<Transcript>;
   saveTranscript(id: string, transcript: Transcript): Promise<void>;
   openPath(path: string, action: 'file' | 'folder' | 'copy'): Promise<void>;
   logs(action: 'clear' | 'copy' | 'save' | 'folder'): Promise<void>;
-  onUpdate(callback: (event: {jobs?: Job[]; log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
+  onUpdate(callback: (event: {jobs?: Job[]; log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;recordingsChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
 }
 declare global { interface Window { desktop: DesktopAPI } }

@@ -44,9 +44,10 @@ export class Queue {
       if (active.includes(job.state) || job.state === 'Queued') throw new Error('Job is already queued or processing.');
       if (action !== 'retry' && !job.cacheKey) throw new Error('No cached result is available yet. Retry the job first.');
       if (action === 'export' && !settings) throw new Error('Export settings are required.');
+      if(action==='export'&&!settings?.outputFormats.length)throw new Error('Select at least one output format.');
       if (settings) {
         if (action === 'retryDiarization' || action === 'export') {
-          const keys = ['outputDirectory', 'outputFormats', 'namingTemplate', 'overwrite', 'txt', 'subtitles', 'json', 'columns', ...(action === 'retryDiarization' ? ['diarizationModel', 'minSpeakers', 'maxSpeakers', 'exactSpeakers'] : [])];
+          const keys = ['outputDirectory', 'outputFormats', 'namingTemplate', 'overwrite', 'txt', 'subtitles', 'json', 'columns', ...(action === 'retryDiarization' ? ['exportAfterTranscription','diarizationModel', 'minSpeakers', 'maxSpeakers', 'exactSpeakers'] : [])];
           const merged = {...job.settings};
           for (const key of keys) (merged as any)[key] = structuredClone((settings as any)[key]);
           job.settings = merged;
@@ -60,6 +61,7 @@ export class Queue {
     }
     this.save(); void this.pump();
   }
+  remove(id:string){const next=this.jobs.filter(job=>job.id!==id);this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);}
   clearCompleted() { this.jobs = this.jobs.filter(j => j.state !== 'Completed'); this.save(); }
   shutdown() { this.shuttingDown = true; }
   async pump() {
