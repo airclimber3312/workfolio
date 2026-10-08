@@ -19,10 +19,7 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   await expect.poll(()=>page.locator('.overview-card').first().evaluate(e=>getComputedStyle(e).backgroundColor)).toBe('rgb(255, 255, 255)');
   await page.screenshot({path:path.join(root,'overview.png'),fullPage:true});
   const nav=page.getByRole('navigation');
-  await nav.getByRole('button',{name:'Mail',exact:true}).click();await expect(page.getByRole('heading',{name:'All your mail. One calm inbox.'})).toBeVisible();
-  await nav.getByRole('button',{name:'Calendar',exact:true}).click();await expect(page.locator('.calendar-cell')).toHaveCount(42);await page.screenshot({path:path.join(root,'calendar.png'),fullPage:true});
   await nav.getByRole('button',{name:'Notes',exact:true}).click();await page.getByRole('button',{name:'New note',exact:true}).click();await page.getByLabel('Note title').fill('Workspace smoke note');await page.getByLabel('Note body').fill('This persists locally.');await page.getByRole('button',{name:'Save',exact:true}).click();await expect(page.getByRole('button',{name:'Save',exact:true})).toBeDisabled();expect(JSON.parse(fs.readFileSync(path.join(root,'notes.json'),'utf8'))[0].body).toBe('This persists locally.');
-  await nav.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('button',{name:'Add account',exact:true}).click();await expect(page.getByText('This provider\u2019s OAuth application is not configured.',{exact:false})).toBeVisible();await page.getByLabel('Provider',{exact:true}).selectOption('yahoo');await expect(page.getByText('Yahoo mail and calendar scopes are restricted.',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'Connect account',exact:true})).toBeDisabled();await page.getByRole('button',{name:'Close account setup',exact:true}).click();
   await nav.getByRole('button',{name:'Recording studio',exact:true}).click();
   // Reproduce the user's order: heavy diagnostics imports finish before streaming starts.
   await nav.getByRole('button',{name:'System',exact:true}).click();
@@ -46,6 +43,6 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   if(ai){await expect(page.locator('.notes-preview .markdown-content')).toBeVisible();expect(await page.locator('.notes-preview .markdown-content').evaluate(e=>e.querySelectorAll('h1,h2,h3,strong,ul,ol').length)).toBeGreaterThan(0);await page.screenshot({path:path.join(root,'recording-notes.png'),fullPage:true});}
   await app.evaluate(()=>globalThis.captureFixture.destroy());
   expect(errors).toEqual([]);await expect(page.getByRole('alert')).toHaveCount(0);
-  console.log('PASS: new workspace, mail/calendar setup, durable notes, real AudioWorklet + fake microphone + two independent streaming recordings, fixture-window video capture, saved media and transcripts. Artifacts:',root);
+  console.log('PASS: personal workspace, durable notes, real AudioWorklet + fake microphone + two independent streaming recordings, fixture-window video capture, saved media and transcripts. Artifacts:',root);
  }finally{await app.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

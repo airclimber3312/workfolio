@@ -7,7 +7,6 @@ antlr4-python3-runtime==4.9.3
 asteroid-filterbanks==0.4.0
 attrs==26.1.0
 av==19.0.1
-caldav==2.2.6
 certifi==2026.7.22
 charset-normalizer==3.5.2
 click==8.5.0
@@ -30,8 +29,6 @@ googleapis-common-protos==1.75.5
 grpcio==1.84.0
 h11==0.16.0
 huggingface_hub==0.36.2
-icalendar==7.3.0
-icalendar-searcher==1.0.6
 idna==3.20
 jh2==5.0.15
 Jinja2==3.1.6
@@ -89,7 +86,6 @@ pytorch-metric-learning==2.9.0
 pywin32-ctypes==0.2.3
 PyYAML==6.0.3
 qh3==2.0.4
-recurring-ical-events==3.8.2
 regex==2026.9.29
 requests==2.34.2
 rich==15.0.0
@@ -120,5 +116,4 @@ urllib3==2.8.0
 urllib3-future==2.25.902
 wassima==2.1.4
 whisperx==3.8.6
-x-wr-timezone==2.0.1
 yarl==1.25.1

@@ -14,12 +14,21 @@ const { defaults } = require('../dist-electron/shared/schema.js');
   fs.writeFileSync(path.join(root,'settings.json'), JSON.stringify({...defaults,outputDirectory:''}));
   const fixture = path.resolve(process.env.TRANSCRIBER_TEST_MEDIA || 'test-results/sample.wav');
   if (!fs.existsSync(fixture)) throw new Error('Create test-results/sample.wav (any short WAV) before this integration test.');
+  // Deliberately invalid legacy account fixtures must remain untouched and unused.
+  const legacyFiles=['oauth-config.json','oauth-applications.enc','accounts.enc','communications.sqlite'];
+  for(const name of legacyFiles)fs.writeFileSync(path.join(root,name),'unused-legacy-test-fixture');
   const application = await electron.launch(launchOptions);
   let initialClosed=false;
   const page = await application.firstWindow();
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   try {
     await expect(page.getByRole('heading',{name:'Your work, a little more together.'})).toBeVisible();
+    await expect(page.getByRole('navigation').getByRole('button',{name:'Mail',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('navigation').getByRole('button',{name:'Calendar',exact:true})).toHaveCount(0);
+    expect(await page.evaluate(()=>Object.keys(window.desktop).filter(key=>/account|oauth|mail|calendar|profile/i.test(key)))).toEqual([]);
+    expect(await application.evaluate(({ipcMain})=>Array.from(ipcMain._invokeHandlers.keys()).filter(key=>/^(accounts$|account:|oauth:|mail:|calendar:|profiles$|profile:)/.test(key)))).toEqual([]);
+    for(const name of legacyFiles)expect(fs.readFileSync(path.join(root,name),'utf8')).toBe('unused-legacy-test-fixture');
+    expect(fs.existsSync(path.join(root,'account-credentials'))).toBe(false);
     await page.getByRole('button',{name:'Collapse sidebar',exact:true}).click();
     await expect(page.locator('.app-shell')).toHaveClass(/sidebar-collapsed/);
     await expect.poll(()=>page.locator('.sidebar').evaluate(e=>e.getBoundingClientRect().width)).toBe(76);
@@ -70,6 +79,8 @@ const { defaults } = require('../dist-electron/shared/schema.js');
     fs.writeFileSync(path.join(root,'cache',key,'final.json'),JSON.stringify(transcript));
     // Relaunch with a persisted completed TEST job; the shipping code is unchanged.
     await page.getByRole('navigation').getByRole('button',{name:'Settings',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Connected accounts',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('heading',{name:'OAuth applications',exact:true})).toHaveCount(0);
     await page.getByLabel('Appearance').selectOption('light');
     await page.screenshot({path:path.resolve('test-results/settings-light.png'),fullPage:true});
     await page.getByLabel('Appearance').selectOption('dark');
@@ -165,6 +176,6 @@ const { defaults } = require('../dist-electron/shared/schema.js');
       await expect(editor.getByRole('alert')).toHaveCount(0);
     } finally {await reopened.close();}
     expect(errors).toEqual([]);
-    console.log('Workfolio UI smoke passed: branding, native clipboard, immediate settings persistence, both transcript views with text-only editing, source path, range requests and media seek, video expansion/playback when supplied, encrypted token, speaker rename and cached re-export.');
+    console.log('Workfolio UI smoke passed: no email/calendar/OAuth UI or IPC, untouched legacy account data, branding, native clipboard, immediate settings persistence, both transcript views with text-only editing, source path, range requests and media seek, video expansion/playback when supplied, encrypted token, speaker rename and cached re-export.');
   } finally {if(!initialClosed)await application.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -108,8 +108,6 @@ def rpc(message, root):
         elif action == 'makeNotes':
             from backend.notes import assistant
             data = assistant(message, root)
-        elif action == 'yahoo':
-            raise ValueError('Yahoo OAuth requires approved developer permissions and is managed by Electron. Legacy app-password operations are disabled.')
         elif action == 'probe':
             from backend.media import probe
             data = probe(message['path'], settings.get('ffmpegPath', ''))

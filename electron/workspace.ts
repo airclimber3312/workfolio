@@ -7,7 +7,6 @@ import { atomicJSON } from './storage';
 import type { Backend } from './backend';
 import type { Settings } from '../shared/schema';
 import { captureOptions, type Recording, type Note, type LiveResult } from '../shared/workspace';
-import { registerCommunications } from './communications';
 import { registerNotes } from './notes';
 import {captureBridge} from './captureBridge';
 
@@ -102,6 +101,5 @@ export function registerWorkspace(handle:Handle,root:string,backend:Backend,sett
  handle('recording:open',async(value)=>{const r=get(value);const error=await shell.openPath(r.path);if(error)throw new Error(error);});
  handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording')throw new Error('Stop recording before file transcription.');await enqueue(r.path);});
  registerNotes(handle,root,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings,backend);
- const communications=registerCommunications(handle,root,backend,window);
- return {attach,addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{void communications.shutdown();bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
+ return {attach,addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
 }

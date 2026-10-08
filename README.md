@@ -1,8 +1,8 @@
 # Workfolio
 
-Workfolio brings recording, live transcription, notes, email and calendars into a redesigned personal desktop workspace. File transcription is one feature within that workspace. On **Transcribe**, the action sits directly below your uploaded files. Model, speaker, and export options are collapsed under **Transcription settings** by default; expand them only when needed. Career profiles, applications and resumes remain planned work.
+Workfolio brings recording, live transcription, and rich notes into a redesigned personal desktop workspace. File transcription is one feature within that workspace. On **Transcribe**, the action sits directly below your uploaded files. Model, speaker, and export options are collapsed under **Transcription settings** by default; expand them only when needed. Career profiles, applications and resumes remain planned work.
 
-The Electron app uses React + TypeScript + Vite. File transcription uses WhisperX; **live transcription uses stateful sherpa-onnx online Zipformer transducers**, with progressive partial hypotheses and endpoint finalization. It does not simulate streaming by rerunning Whisper on windows. Audio and AI notes are processed locally. Model downloads contact Hugging Face; connected mail/calendar accounts contact their providers.
+The Electron app uses React + TypeScript + Vite. File transcription uses WhisperX; **live transcription uses stateful sherpa-onnx online Zipformer transducers**, with progressive partial hypotheses and endpoint finalization. It does not simulate streaming by rerunning Whisper on windows. Audio and AI notes are processed locally. Model downloads contact Hugging Face.
 
 ## Recording, live transcription and notes
 
@@ -27,14 +27,6 @@ AI meeting notes use free local [Qwen 2.5 instruction models](https://huggingfac
 **Notes** includes a rich editor with headings, bold/italic, links, lists, checklists, quotes, and undo/redo. Add images and audio using **Add image or audio**; attachments are copied into the app's `note-assets` folder and remain available if the originals move. Images appear inline and audio has playback controls. Existing plain-text notes remain editable.
 
 The **Meeting assistant** can use current note text or a recording transcript—including screen recordings—to create minutes, extract tasks and decisions, draft follow-up emails, answer questions, or follow custom instructions. Results appear as drafts; add them to your notebook or copy them. Source transcripts remain available for review. Attached image pixels and audio files are not analyzed by this text model; recording actions use the spoken transcript. Review AI output, especially from the smaller model, against the source.
-
-## Unified email and calendar
-
-**Settings > Connected accounts** connects multiple Google and Microsoft identities using system-browser Authorization Code + PKCE. Credentials remain in the main process, with independent OS-encrypted storage for each account. Reconnect, Disconnect, Sync, status, and Last Synced are available per account. Yahoo remains behind an approval gate until its restricted mail/calendar grants and desktop OAuth requirements are confirmed; there is no app-password fallback.
-
-Mail and Calendar use an offline SQLite cache, account/profile filters, background synchronization, provider pagination, and rate-limit handling. Gmail inbox updates use history checkpoints; Microsoft uses Graph delta checkpoints. Reading online caches message bodies. Offline, inbox summaries and previously loaded bodies remain readable. Calendar caches rolling and requested ranges. Arbitrary mail folders, attachments, and event editing remain outside this implementation.
-
-Follow [the provider setup and testing guide](docs/account-setup.md) for registrations, scopes, exact redirect URIs, private main-process configuration, migration, and live testing. OAuth application registrations and real credentials are not bundled. Automated provider-contract fixtures validate protocol/storage behavior; live provider consent still requires your registered applications and sign-in.
 
 ## Use the desktop app
 
@@ -143,9 +135,9 @@ Preserve FFmpeg LGPL notices/source availability and replaceable DLLs, plus the 
 
 API references: [WhisperX](https://github.com/m-bain/whisperX), [Electron security](https://www.electronjs.org/docs/latest/tutorial/security), [TorchCodec compatibility](https://github.com/pytorch/torchcodec#compatibility-with-torch-versions). This implementation does not expose a mock transcription mode.
 
-## Workfolio 1.1.0
+## Personal workspace
 
-The workspace includes true streaming recording captions, meeting AI notes, a rich notebook, file transcription with flowing synchronized text, and a collapsible sidebar. Google/Microsoft OAuth application details can be configured, saved securely, checked, and tested through Settings. See [account setup](docs/account-setup.md). Yahoo remains gated pending approved permissions.
+The workspace includes true streaming recording captions, meeting AI notes, a rich notebook, file transcription with flowing synchronized text, and a collapsible sidebar. Email, calendar, and OAuth account connections have been removed; Workfolio focuses on recording, transcription, and local notes.
 
 GitHub release assets include the Windows installer, numbered payload parts, a manifest, and a PowerShell preparation script. Download all assets into one folder, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Prepare-Workfolio-1.1.0.ps1`. It verifies and joins the parts into the original adjacent `.7z` payload. Then run `Workfolio-1.1.0-Setup.exe`. The payload is split only for GitHub asset size limits; installed code and dependencies are complete. The build is unsigned.
 

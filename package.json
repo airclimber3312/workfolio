@@ -1,14 +1,14 @@
 {
   "name": "workfolio",
   "version": "1.1.0",
-  "description": "A local desktop workspace for career profiles, communications, meetings, and notes",
+  "description": "A personal desktop workspace for recording, transcription, and local AI notes",
   "author": "Workfolio contributors",
   "private": true,
   "license": "MIT",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev": "npm run build:electron && concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && node scripts/dev-electron.cjs\"",
-    "build:electron": "tsc -p tsconfig.electron.json && node scripts/preload.cjs",
+    "build:electron": "node scripts/build-electron.cjs",
     "build": "tsc --noEmit && vite build && npm run build:electron",
     "prestart": "npm run build",
     "start": "node scripts/start-electron.cjs",
