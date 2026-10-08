@@ -44,3 +44,9 @@ it('guards in-use media and preserves cached jobs when a recording moves',async(
  backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'c'.repeat(64),outputs:[]});await tick();expect(()=>queue.assertMediaMovable(media.path)).not.toThrow();
  const renamed='F:\\renamed.wav';queue.relocateMedia(media.path,renamed);expect(job.media.path).toBe(renamed);expect(queue.get(job.id).cacheKey).toBe('c'.repeat(64));await queue.action(job.id,'retry');await tick();expect(sent.at(-1).inputFile).toBe(renamed);
 });
+
+it('copies recording tags into jobs and persists edits independently of retry state',async()=>{
+ const {queue,backend,settings,media}=setup();const tags=['Work'];const [job]=queue.enqueue([media],settings,tags);tags.push('other');expect(job.tags).toEqual(['work']);
+ queue.setTags(job.id,['Interview','interview']);expect(queue.get(job.id).tags).toEqual(['interview']);expect(()=>queue.setTags(job.id,['bad tag'])).toThrow();expect(job.tags).toEqual(['interview']);
+ await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'d'.repeat(64),outputs:[]});await queue.action(job.id,'retry');expect(job.tags).toEqual(['interview']);
+});

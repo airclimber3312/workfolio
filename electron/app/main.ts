@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
+import {tagsSchema} from '../../shared/tags';
 import { Backend } from '../infrastructure/backend';
 import {LocalNoteRuntime} from '../features/notes/localRuntime';
 import {registerModelLibrary} from '../features/models/register';
@@ -189,6 +190,7 @@ app.whenReady().then(() => {
     if (parsed && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
     return queue.action(id, action, parsed);
   });
+  handle('jobs:tags',(id,tags)=>queue.setTags(idSchema.parse(id),tagsSchema.parse(tags)));
   handle('jobs:clear', () => queue.clearCompleted());
   handle('transcript:get', async id => { const job = queue.get(idSchema.parse(id)); if (!job.cacheKey) throw new Error('Transcript is not available yet.'); const transcript=await backend.request('transcript', {cacheKey: job.cacheKey});return {...transcript,file:job.media.path}; });
   handle('transcript:save', async (id, value) => {
@@ -241,9 +243,9 @@ app.whenReady().then(() => {
     return new Response(body,{status,headers});
   });
   nativeTheme.themeSource = settings.theme;
-  const workspace=registerWorkspace(handle,store.root,backend,()=>settings,()=>window,async file=>{
+  const workspace=registerWorkspace(handle,store.root,backend,()=>settings,()=>window,async (file,tags)=>{
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
-    const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory});
+    const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const createWindow = () => {
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});

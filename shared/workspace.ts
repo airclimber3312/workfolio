@@ -4,7 +4,7 @@ export type CaptureOptions=z.infer<typeof captureOptions>;
 export interface CaptureSource {id:string;name:string;thumbnail:string;kind:'screen'|'window'|'tab';audioScope?:'tab'|'window'|'none'}
 export interface LiveSegment {start:number;end:number;text:string}
 export interface LiveResult {segments:LiveSegment[];partial:string;provider:string}
-export interface Recording {id:string;name:string;path:string;createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
+export interface Recording {id:string;name:string;path:string;tags?:string[];createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
 export interface ModelDownload {id:string;name:string;received:number;total?:number;unit?:'bytes'|'percent';status:'downloading'|'completed'|'interrupted'}
 export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'custom';
@@ -28,6 +28,7 @@ export interface WorkspaceAPI {
  openRecordingFolder(id?:string):Promise<void>;
  transcribeRecording(id:string):Promise<void>;
  renameRecording(id:string,name:string):Promise<Recording>;
+ setRecordingTags(id:string,tags:string[]):Promise<string[]>;
  deleteRecording(id:string):Promise<void>;
  deleteRecordings(ids:string[],deleteFiles:boolean):Promise<void>;
  createTranscriptNote(jobId:string):Promise<Note>;

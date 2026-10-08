@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import {tagsSchema} from '../../../shared/tags';
 import type { BackendEvent, Job, MediaFile, Settings } from '../../../shared/schema';
 import type { Storage } from '../../infrastructure/storage';
 import type { Backend } from '../../infrastructure/backend';
@@ -25,8 +26,10 @@ export class Queue {
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
   save() { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);} this.notify(this.jobs); }
-  enqueue(media: MediaFile[], settings: Settings) {
-    const jobs = media.map(file => ({id: randomUUID(), media: file, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const}));
+  setTags(id:string,tags:string[]) {this.get(id).tags=tagsSchema.parse(tags);this.save();}
+  enqueue(media: MediaFile[], settings: Settings, tags:string[]=[]) {
+    const normalizedTags=tagsSchema.parse(tags);
+    const jobs = media.map(file => ({tags:[...normalizedTags], id: randomUUID(), media: file, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const}));
     this.jobs.push(...jobs); this.save(); void this.pump(); return jobs;
   }
   async action(id: string, action: string, settings?: Settings) {

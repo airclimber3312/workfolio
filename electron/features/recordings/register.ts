@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import {tagsSchema} from '../../../shared/tags';
 import { atomicJSON } from '../../infrastructure/storage';
 import type { Backend } from '../../infrastructure/backend';
 import type { Settings } from '../../../shared/schema';
@@ -12,7 +13,7 @@ import {registerCapture} from '../capture/register';
 import {recordingFiles,recordingMediaPath,renameRecordingFiles} from './files';
 
 type Handle=(channel:string,callback:(...args:any[])=>any)=>void;
-export function registerWorkspace(handle:Handle,root:string,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string)=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,lifecycle:{beforeRecording?:()=>void;beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
+export function registerWorkspace(handle:Handle,root:string,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string,tags:string[])=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,lifecycle:{beforeRecording?:()=>void;beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
  const read=<T,>(name:string,fallback:T):T=>{try{return JSON.parse(fs.readFileSync(path.join(root,name),'utf8'));}catch{return fallback;}};
  let recordings=read<Recording[]>('recordings.json',[]).map(r=>{if(r.options.sourceAudio===undefined)r.options={...r.options,sourceAudio:r.options.sourceId?.startsWith('browser:')?r.options.systemAudio:false,systemAudio:r.options.sourceId?.startsWith('browser:')?false:r.options.systemAudio};return r;}).map(r=>r.status==='recording'?{...r,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
  let notes=read<Note[]>('notes.json',[]);
@@ -37,6 +38,7 @@ export function registerWorkspace(handle:Handle,root:string,backend:Backend,sett
  handle('recording:folder',async value=>{const folder=value===undefined?settings().recordingDirectory:path.dirname(get(value).path);if(!folder)throw new Error('Choose a recording folder in Settings.');fs.mkdirSync(folder,{recursive:true});const error=await shell.openPath(folder);if(error)throw new Error(error);});
  const renameFiles=(r:Recording,name:string)=>{const oldPath=r.path;lifecycle.beforeRename(oldPath);r.path=renameRecordingFiles(r,name);r.managedPath=r.path;r.renamePending=false;if(r.error?.startsWith('Media saved. Filename update failed:')||r.error?.startsWith('Filename update failed:'))r.error=undefined;if(r.path!==oldPath)lifecycle.renamed(oldPath,r.path);};
  for(const r of recordings)if(r.renamePending&&r.status!=='recording'){try{renameFiles(r,r.name);}catch(error){r.error='Filename update failed: '+(error as Error).message;}save();}
+ handle('recording:tags',(value,tags)=>{const r=get(value);r.tags=tagsSchema.parse(tags);save();return r.tags;});
  handle('recording:rename',(value,name)=>{
   const r=get(value),next=z.string().trim().min(1).max(160).parse(name);
   if(finishing.has(r.id))throw new Error('Wait for recording saving and AI notes to finish before renaming.');
@@ -97,7 +99,7 @@ export function registerWorkspace(handle:Handle,root:string,backend:Backend,sett
   save();return r;}finally{finishing.delete(r.id);}
  });
  handle('recording:open',async(value)=>{const r=get(value);const error=await shell.openPath(r.path);if(error)throw new Error(error);});
- handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording')throw new Error('Stop recording before file transcription.');await enqueue(r.path);});
+ handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording')throw new Error('Stop recording before file transcription.');await enqueue(r.path,r.tags||[]);});
  registerNotes(handle,root,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings,backend);
  return {attach,addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
 }

@@ -19,6 +19,7 @@ export interface DesktopAPI extends WorkspaceAPI {
   clearCache(): Promise<boolean>;
   enqueue(paths: string[], settings: Settings): Promise<Job[]>;
   jobAction(id: string, action: 'cancel' | 'retry' | 'retryDiarization' | 'export' | 'remove', settings?: Settings): Promise<void>;
+  setJobTags(id:string,tags:string[]): Promise<void>;
   clearCompleted(): Promise<void>;
   transcript(id: string): Promise<Transcript>;
   saveTranscript(id: string, transcript: Transcript): Promise<void>;

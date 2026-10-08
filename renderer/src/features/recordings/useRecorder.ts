@@ -71,6 +71,7 @@ export function useRecorder(state:DesktopState){
    recorder.start(1000);if(options.screen)display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});else if(options.sourceAudio)display?.getAudioTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
   }catch(error){release?.();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));if(context&&context.state!=='closed')await context.close();if(recording){running.current.delete(recording.id);await window.desktop.finishRecording(recording.id);await refresh();}throw error;}finally{setStarting(false);}
  };
- return {recordings,partials,starting,finishing,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};
+ const setTags=async(id:string,tags:string[])=>{const saved=await window.desktop.setRecordingTags(id,tags);patch(id,{tags:saved});};
+ return {setTags,recordings,partials,starting,finishing,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};
 }
 export type RecorderState=ReturnType<typeof useRecorder>;

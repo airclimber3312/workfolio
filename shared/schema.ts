@@ -32,7 +32,8 @@ export const settingsSchema = z.object({
   columns: z.array(z.enum(columns)).min(1).default(['start', 'end', 'speakerName', 'text']),
   recordingDirectory: z.string().max(32768).default(''),
   recordMicrophone: z.boolean().default(true),
-  recordSystemAudio: z.boolean().default(false),
+  // Retained for settings-file compatibility; recording setup derives defaults from capture kind.
+  recordSystemAudio: z.boolean().default(true),
   recordSourceAudio: z.boolean().default(true),
   recordMicrophoneDeviceId: z.string().max(1024).default(''),
   recordScreen: z.boolean().default(true),
@@ -59,7 +60,7 @@ export const transcriptSchema = z.object({ file: z.string(), duration: z.number(
 export type Transcript = z.infer<typeof transcriptSchema>;
 export interface MediaFile { path: string; name: string; size: number; duration: number; mediaType: string; audioCodec: string; videoCodec?: string; resolution?: string }
 export type JobState = 'Queued' | 'Preparing' | 'Transcribing' | 'Aligning' | 'Diarizing' | 'Exporting' | 'Completed' | 'Failed' | 'Cancelled';
-export interface Job { id: string; media: MediaFile; settings: Settings; state: JobState; progress: number; stage: string; message: string; createdAt: number; startedAt?: number; endedAt?: number; outputs: string[]; cacheKey?: string; error?: string; action?: 'start' | 'retryDiarization' | 'export'; }
+export interface Job { tags?: string[]; id: string; media: MediaFile; settings: Settings; state: JobState; progress: number; stage: string; message: string; createdAt: number; startedAt?: number; endedAt?: number; outputs: string[]; cacheKey?: string; error?: string; action?: 'start' | 'retryDiarization' | 'export'; }
 export interface LogEntry { time: number; level: 'normal' | 'debug'; message: string; jobId?: string }
 export interface BackendEvent { type: string; jobId?: string; requestId?: string; stage?: string; progress?: number; message?: string; data?: unknown; outputs?: string[]; cacheKey?: string; error?: string; details?: string }
 export interface ModelInfo { name: string; cached: boolean; size: number; path: string; approximateSize: string; lastUsed?: number }

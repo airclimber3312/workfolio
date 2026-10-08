@@ -19,8 +19,8 @@ describe('IPC settings boundary', () => {
   });
 });
 
-it('defaults whole-system audio off and rejects mixing it with scoped audio',()=>{
- expect(defaults.recordSystemAudio).toBe(false);
+it('defaults whole-system audio on for general capture and rejects mixing it with scoped audio',()=>{
+ expect(defaults.recordSystemAudio).toBe(true);
  const base={name:'Meeting',screen:true,microphone:false,sourceId:'browser:fixture',transcribe:true,notes:false};
  expect(captureOptions.safeParse({...base,systemAudio:true,sourceAudio:true}).success).toBe(false);
  for(const choice of [{systemAudio:true,sourceAudio:false},{systemAudio:false,sourceAudio:true}])expect(captureOptions.safeParse({...base,...choice}).success).toBe(true);
