@@ -1,5 +1,6 @@
 import type { Job, LogEntry, MediaFile, ModelInfo, Settings, SystemInfo, Transcript } from './schema';
-export interface DesktopAPI {
+import type { WorkspaceAPI } from './workspace';
+export interface DesktopAPI extends WorkspaceAPI {
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
   selectFiles(): Promise<MediaFile[]>;
   addFiles(paths: string[]): Promise<MediaFile[]>;
@@ -20,6 +21,6 @@ export interface DesktopAPI {
   saveTranscript(id: string, transcript: Transcript): Promise<void>;
   openPath(path: string, action: 'file' | 'folder' | 'copy'): Promise<void>;
   logs(action: 'clear' | 'copy' | 'save' | 'folder'): Promise<void>;
-  onUpdate(callback: (event: {jobs?: Job[]; log?: LogEntry}) => void): () => void;
+  onUpdate(callback: (event: {jobs?: Job[]; log?: LogEntry;download?:import('./workspace').ModelDownload;accountsChanged?:boolean;communicationsChanged?:boolean;captureSourcesChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
 }
 declare global { interface Window { desktop: DesktopAPI } }

@@ -3,10 +3,18 @@ import importlib.metadata
 import os
 import subprocess
 import sys
+import threading
 from backend.media import executable, CREATE_NO_WINDOW
 from backend.errors import friendly_error
 
+_check_lock = threading.Lock()
+
 def check(settings):
+    # Concurrent imports of Torch/WhisperX native libraries can deadlock.
+    with _check_lock:
+        return _check(settings)
+
+def _check(settings):
     from backend.environment import configure_libraries
     configure_libraries(settings)
     result = {'python': sys.version.split()[0], 'ffmpeg': {'path': None}, 'packages': {}, 'cuda': False, 'computeTypes': {}, 'models': [], 'languages': {}, 'fixes': []}
@@ -17,7 +25,7 @@ def check(settings):
         result['ffmpeg'] = {'path': path, 'version': version}
     except Exception as error:
         result['fixes'].append(friendly_error(error))
-    for package, module in [('torch', 'torch'), ('whisperx', 'whisperx'), ('torchcodec', 'torchcodec'), ('pyannote.audio', 'pyannote.audio'), ('ctranslate2', 'ctranslate2')]:
+    for package, module in [('torch', 'torch'), ('whisperx', 'whisperx'), ('torchcodec', 'torchcodec'), ('pyannote.audio', 'pyannote.audio'), ('ctranslate2', 'ctranslate2'), ('sherpa-onnx', 'sherpa_onnx')]:
         item = {'version': None, 'working': False}
         try:
             item['version'] = importlib.metadata.version(package)

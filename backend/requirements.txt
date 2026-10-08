@@ -5,3 +5,5 @@ torchaudio==2.8.0
 pyannote.audio==4.0.4
 torchcodec==0.7.0
 pyinstaller==6.16.0
+# CPU baseline. For the CPU + NVIDIA build use the CUDA variant documented in README.
+sherpa-onnx==1.13.8

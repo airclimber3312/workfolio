@@ -1,8 +1,40 @@
 # Workfolio
 
-Workfolio is a personal workspace for career profiles, communications, meetings and notes. This release implements local transcription, alignment, speaker detection and transcript review. Planned expansion covers profile-specific job applications, resumes, job links and results; calendar management; email management; audio/video call recording with real-time transcription; and note taking.
+Workfolio brings recording, live transcription, notes, email and calendars into a redesigned personal desktop workspace. File transcription is one feature within that workspace. On **Transcribe**, the action sits directly below your uploaded files. Model, speaker, and export options are collapsed under **Transcription settings** by default; expand them only when needed. Career profiles, applications and resumes remain planned work.
 
-An Electron desktop application for local audio/video transcription, word alignment and speaker diarization. The renderer is React + TypeScript + Vite; the Python backend calls WhisperX APIs directly. No transcription service or audio upload is used. Initial model downloads and the optional token-access test contact Hugging Face.
+The Electron app uses React + TypeScript + Vite. File transcription uses WhisperX; **live transcription uses stateful sherpa-onnx online Zipformer transducers**, with progressive partial hypotheses and endpoint finalization. It does not simulate streaming by rerunning Whisper on windows. Audio and AI notes are processed locally. Model downloads contact Hugging Face; connected mail/calendar accounts contact their providers.
+
+## Recording, live transcription and notes
+
+Open **Recording studio ? New recording**. Select an entire screen, window, or **Chrome tab**, microphone and/or system audio independently. Tab capture opens a local sharing page in Chrome: choose a tab in the browser picker, enable its audio, then return to Workfolio and select its preview. Keep the sharing page open during recording. Sources transfer over authenticated loopback WebRTC; no extension is required. Window capture with audio uses the browser's window-audio option and requires browser/platform support. On the tested Windows/Chrome setup, window audio was unavailable; the app rejected it and offered turning audio off or using a Chrome tab. Unsupported scoped audio is rejected; a window/tab never falls back to desktop loopback. Entire-screen recordings can include desktop playback. Screen-only recording is supported when transcription/AI notes are off. Recordings can be renamed before or after stopping without moving the media file. Select a saved recording and use **Remove from history** to remove its history entry; media, transcript sidecars, and notebook notes are retained. Active recordings cannot be removed.
+
+Choose defaults and a save folder under **Settings → Recording & streaming**. The default is the Windows Videos folder's `Workfolio` subfolder. Up to eight independent recording sessions can run at once, subject to available compute. Each has its own MediaRecorder and online decoder stream. Encoded WebM chunks are written incrementally, avoiding whole-recording RAM buffering. Completed sessions produce a timestamped `.transcript.txt` sidecar and optional AI notes. Interrupted captures remain on disk. Saved media can also be queued for full file transcription.
+
+Three free streaming choices are included: full English Zipformer (default), lightweight English Zipformer 20M, and bilingual Chinese/English Zipformer. Model language is fixed by the selected model; Whisper's file-language setting does not change it. Models download before audio capture begins. A visible download panel shows transferred bytes and percentage when the server supplies a total, including streaming, file-transcription, and notes models. Streaming captions use sentence case and follow incoming speech; turn off Follow live captions to read older text. PCM is sent in approximately 256 ms frames, consumed once with retained decoder state. Partial hypotheses update in place; utterances finalize on detected endpoints or stop. Recognition that falls behind halts explicitly while media recording continues; retranscribe the saved file afterward. Model downloads and AI-note generation have separate request executors so they do not block existing streams.
+
+The standard requirements install CPU sherpa-onnx. For a Windows NVIDIA build supporting both CPU and GPU, install the official CUDA 12.8/cuDNN 9 wheel **after** the requirements:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --force-reinstall "sherpa-onnx==1.13.8+cuda12.cudnn9" -f https://k2-fsa.github.io/sherpa/onnx/cuda.html
+```
+
+Streaming GPU support is distinct from Whisper/PyTorch CUDA support. Auto uses CUDA only with a CUDA streaming wheel and available NVIDIA GPU; CPU otherwise. If GPU initialization fails in Auto mode, live transcription falls back to CPU and shows a notice. Explicit CUDA reports an actionable error. Streaming runs in a separate Python process so diagnostics, file transcription, and AI notes cannot load conflicting ONNX Runtime DLLs into it. Torch's bundled CUDA/cuDNN DLLs are added to the process-local library search path. The streaming implementation and available models follow the [sherpa-onnx online-transducer documentation](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-transducer/index.html).
+
+AI meeting notes use free local [Qwen 2.5 instruction models](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct): 1.5B by default, with a lighter 0.5B option. Choose model and CPU/GPU compute under **Settings → Recording & streaming**. A separate notes process avoids native-runtime conflicts and does not block live recognition. After a recording stops, automatic meeting minutes include topics, decisions, action items, and open questions from its timestamped transcript.
+
+**Transcript** has **Create AI meeting notes** for imported audio/video. The saved note stays linked to the original transcript, which is available as a source for all meeting-assistant actions. Transcript playback follows the current passage across pages in a bounded scrolling panel. Manual page navigation pauses following; seeking or enabling Follow playback resumes it. Recording and transcript AI previews render Markdown formatting.
+
+**Notes** includes a rich editor with headings, bold/italic, links, lists, checklists, quotes, and undo/redo. Add images and audio using **Add image or audio**; attachments are copied into the app's `note-assets` folder and remain available if the originals move. Images appear inline and audio has playback controls. Existing plain-text notes remain editable.
+
+The **Meeting assistant** can use current note text or a recording transcript—including screen recordings—to create minutes, extract tasks and decisions, draft follow-up emails, answer questions, or follow custom instructions. Results appear as drafts; add them to your notebook or copy them. Source transcripts remain available for review. Attached image pixels and audio files are not analyzed by this text model; recording actions use the spoken transcript. Review AI output, especially from the smaller model, against the source.
+
+## Unified email and calendar
+
+**Settings > Connected accounts** connects multiple Google and Microsoft identities using system-browser Authorization Code + PKCE. Credentials remain in the main process, with independent OS-encrypted storage for each account. Reconnect, Disconnect, Sync, status, and Last Synced are available per account. Yahoo remains behind an approval gate until its restricted mail/calendar grants and desktop OAuth requirements are confirmed; there is no app-password fallback.
+
+Mail and Calendar use an offline SQLite cache, account/profile filters, background synchronization, provider pagination, and rate-limit handling. Gmail inbox updates use history checkpoints; Microsoft uses Graph delta checkpoints. Reading online caches message bodies. Offline, inbox summaries and previously loaded bodies remain readable. Calendar caches rolling and requested ranges. Arbitrary mail folders, attachments, and event editing remain outside this implementation.
+
+Follow [the provider setup and testing guide](docs/account-setup.md) for registrations, scopes, exact redirect URIs, private main-process configuration, migration, and live testing. OAuth application registrations and real credentials are not bundled. Automated provider-contract fixtures validate protocol/storage behavior; live provider consent still requires your registered applications and sign-in.
 
 ## Use the desktop app
 
@@ -17,7 +49,7 @@ There is no account-registration or license-acceptance wizard. The token test re
 
 Source audio/video stays at its original selected path; the app does not copy or export a second video. Transcript files go to your chosen output directory. Reusable transcript results and model weights are stored in the application profile. Valid settings are saved immediately; the footer and Settings page show save confirmation or validation errors. Language, Whisper model and diarization model use selection-only dropdowns; Auto detect is available for language.
 
-Transcript review offers **Cards** and **Conversation** views. Conversation displays `[time] Speaker: text`, omitting the speaker when unavailable. Only transcript text is editable within either view; timestamps and speaker labels are fixed. Use the separate Speaker Manager to rename detected speakers. View selection is saved, and switching views retains unsaved text edits. Video playback is larger by default and has an **Expand video** control. The original source path appears above the player and can be copied.
+Transcript review defaults to **Flowing paragraphs**, placing clickable timestamps inline and grouping consecutive segments until a speaker change, natural pause or paragraph length break. Each segment's text remains editable without forcing a new row. Cards and Conversation rows remain optional. Only text is editable; timestamps and speaker labels are fixed. The Speaker Manager renames speakers globally. Switching layouts retains edits. Copy uses flowing paragraphs. Video playback supports expansion, seeking and copying the original source path. Existing profiles receive the new light appearance and paragraph layout on their first workspace upgrade while retaining their media/jobs/model settings.
 
 The application retains its previous storage folder, `%APPDATA%\meeting-transcriber`, and installer ID so upgrading to Workfolio preserves settings, jobs, model caches and the encrypted Hugging Face token. The GitHub repository is `airclimber3312/workfolio`; the existing local workspace folder can keep its original name.
 
@@ -41,10 +73,18 @@ Use a **shared FFmpeg 7.x build** for the pinned TorchCodec 0.7 / PyTorch 2.8 ba
 ```powershell
 npm run dev        # Vite + Electron, with hot reload in the renderer
 npm run build      # Type checking, renderer build and Electron build
-npm start          # Launch the built desktop application
+npm start          # Build current source, then launch/focus Workfolio
 npm test           # Settings/IPC and queue tests
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
 node scripts/ui-smoke.cjs # Electron integration checks; requires test-results/sample.wav
+.\.venv\Scripts\python.exe scripts/streaming-smoke.py cpu # Real speech + independent online streams; downloads a free test model
+.\.venv\Scripts\python.exe scripts/streaming-smoke.py cuda zipformer-en # Full model + NVIDIA runtime
+node scripts/workspace-smoke.cjs # Concurrent recording UI check with fake microphone; run streaming smoke first
+node scripts/capture-smoke.cjs # Real Chrome tab audio/video, isolation from another audible tab, rename and save
+node scripts/follow-smoke.cjs # Bounded scrolling, seek following and manual page navigation
+node scripts/notes-smoke.cjs # Rich notes, copied image/audio, playback, persistence and real meeting assistant
+$env:WORKFOLIO_COLD_START='1'; node scripts/workspace-smoke.cjs # Empty model cache, default English model, Auto device, diagnostics completed first
+$env:WORKFOLIO_MEETING_NOTES='1'; node scripts/workspace-smoke.cjs # Automatic notebooks from real mic and screen recordings
 ```
 
 Electron first searches `.venv`, then installed per-user Python interpreters, then PATH. Override with `TRANSCRIBER_PYTHON` or the advanced Python setting. `TRANSCRIBER_PROFILE` selects a separate development profile; it is ignored by packaged builds. Vite listens on loopback only. Electron main-process changes require restarting dev mode.
@@ -61,7 +101,7 @@ scripts/            Development launch, UI checks and release preparation
 resources/          Bundled backend, shared FFmpeg and license notices
 ```
 
-The Electron process owns the queue, native dialogs and trusted filesystem paths. A sandboxed renderer uses a narrow preload bridge; Node integration is disabled, context isolation is enabled, IPC senders/inputs are checked and no arbitrary shell API is exposed. Local media URLs resolve only known job IDs. New output directories require the native picker. Hugging Face tokens use Electron safeStorage (Windows DPAPI), are stored as encrypted bytes, passed to Python over stdin and redacted from both ordinary and debug logs. Tokens are never included in exported settings.
+The Electron process owns the queue, native dialogs and trusted filesystem paths. A sandboxed renderer uses a narrow preload bridge; Node integration is disabled, context isolation is enabled, IPC senders/inputs are checked and no arbitrary shell API is exposed. Local media URLs resolve only known job IDs. Transcripts default to Documents/Workfolio/Transcripts; other output directories require the native picker. Hugging Face tokens use Electron safeStorage (Windows DPAPI), are stored as encrypted bytes, passed to Python over stdin and redacted from both ordinary and debug logs. Tokens are never included in exported settings.
 
 Electron launches a persistent Python supervisor and communicates with newline-delimited JSON on stdin/stdout. Third-party Python prints go to stderr. Heavy jobs run in isolated subprocesses, so cancellation can terminate inference and active FFmpeg children. The supervisor handles lightweight requests asynchronously. Closing the app shuts down its worker tree. Jobs/settings survive relaunch; interrupted jobs can be retried.
 
@@ -102,3 +142,11 @@ Sign the application and installer using your organization’s electron-builder 
 Preserve FFmpeg LGPL notices/source availability and replaceable DLLs, plus the separate licenses of Electron, Python, PyTorch, CTranslate2, pyannote, WhisperX and their dependencies. The app's own source is MIT; third-party libraries retain their licenses. Secure token decryption is tied to the OS user profile; copying token.enc to another machine is not a supported migration path.
 
 API references: [WhisperX](https://github.com/m-bain/whisperX), [Electron security](https://www.electronjs.org/docs/latest/tutorial/security), [TorchCodec compatibility](https://github.com/pytorch/torchcodec#compatibility-with-torch-versions). This implementation does not expose a mock transcription mode.
+
+## Workfolio 1.1.0
+
+The workspace includes true streaming recording captions, meeting AI notes, a rich notebook, file transcription with flowing synchronized text, and a collapsible sidebar. Google/Microsoft OAuth application details can be configured, saved securely, checked, and tested through Settings. See [account setup](docs/account-setup.md). Yahoo remains gated pending approved permissions.
+
+GitHub release assets include the Windows installer, numbered payload parts, a manifest, and a PowerShell preparation script. Download all assets into one folder, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Prepare-Workfolio-1.1.0.ps1`. It verifies and joins the parts into the original adjacent `.7z` payload. Then run `Workfolio-1.1.0-Setup.exe`. The payload is split only for GitHub asset size limits; installed code and dependencies are complete. The build is unsigned.
+
+Release preparation after packaging: `node scripts/prepare-release-assets.cjs`. Test the preparation script and the packaged executable before publication.

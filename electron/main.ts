@@ -7,10 +7,12 @@ import { z } from 'zod';
 import { Backend } from './backend';
 import { Queue } from './queue';
 import { Storage } from './storage';
+import { registerWorkspace } from './workspace';
 import { formats, settingsSchema, transcriptSchema, type BackendEvent, type LogEntry, type MediaFile } from '../shared/schema';
 
-protocol.registerSchemesAsPrivileged([{scheme: 'media', privileges: {standard: true, secure: true, supportFetchAPI: true, stream: true}}]);
+protocol.registerSchemesAsPrivileged(['media','noteasset'].map(scheme=>({scheme,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}})));
 app.setName('Workfolio');
+app.setAppUserModelId('local.meetingtranscriber.desktop');
 if (!app.isPackaged && process.env.TRANSCRIBER_PROFILE) { const profile=path.resolve(process.env.TRANSCRIBER_PROFILE);fs.mkdirSync(profile,{recursive:true});app.setPath('userData',profile); }
 else if (!process.argv.some(argument => argument === '--user-data-dir' || argument.startsWith('--user-data-dir='))) {
   // Preserve existing jobs, encrypted tokens and models across the Workfolio rename.
@@ -20,18 +22,24 @@ let window: BrowserWindow | undefined;
 let shuttingDown = false;
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) app.quit();
-app.on('second-instance', () => { window?.show(); window?.focus(); });
+app.on('second-instance', () => { if(window?.isMinimized())window.restore();window?.show();window?.focus(); });
 
 app.whenReady().then(() => {
   if (!singleInstance) return;
   const store = new Storage(app.getPath('userData'));
   let settings = store.settings();
+  if (!settings.recordingDirectory || !settings.outputDirectory) settings = store.saveSettings({...settings, recordingDirectory: settings.recordingDirectory || path.join(app.getPath('videos'), 'Workfolio'), outputDirectory: settings.outputDirectory || path.join(app.getPath('documents'), 'Workfolio', 'Transcripts')});
   const backend = new Backend(store.root, () => settings);
+  // ONNX Runtime CUDA DLLs from diagnostics/file AI must not share a process
+  // with sherpa's bundled runtime. Keep streaming recognition isolated.
+  const streamingBackend = new Backend(store.root, () => settings, true);
+  const notesBackend = new Backend(store.root, () => settings, false, true);
   const update = (value: unknown) => { if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const queue = new Queue(store, backend, () => settings, jobs => update({jobs}), message => log(message));
   const selected = new Map<string, MediaFile>(queue.jobs.map(j => [j.media.path, j.media]));
   const directories = new Set<string>(queue.jobs.map(j => path.resolve(j.settings.outputDirectory)));
   if (settings.outputDirectory) directories.add(path.resolve(settings.outputDirectory));
+  directories.add(path.resolve(settings.recordingDirectory));
   let entries: LogEntry[] = [];
   const logDir = path.join(store.root, 'logs');
   fs.mkdirSync(logDir, {recursive: true});
@@ -47,12 +55,26 @@ app.whenReady().then(() => {
     update({log: entry});
   }
   backend.on('event', (event: BackendEvent) => {
+    if(event.type==='download')update({download:event.data});
     if (event.type === 'debug') log(event.message || event.details || '', 'debug', event.jobId);
     else if (event.message) log(event.message, 'normal', event.jobId);
     if (event.details) log(event.details, 'debug', event.jobId);
   });
   backend.on('exit', (error: Error) => { if (!shuttingDown) log(error.message); });
+  streamingBackend.on('event', (event: BackendEvent) => {
+    if(event.type==='download')update({download:event.data});
+    if (event.message || event.details) log(event.message || event.details || '', event.type === 'debug' ? 'debug' : 'normal');
+  });
+  streamingBackend.on('exit', (error: Error) => { if (!shuttingDown) log('Streaming runtime: ' + error.message); });
+  notesBackend.on('event', (event: BackendEvent) => { if(event.type==='download')update({download:event.data});if(event.message||event.details)log(event.message||event.details||'',event.type==='debug'?'debug':'normal'); });
+  notesBackend.on('exit', (error: Error) => { if(!shuttingDown)log('Notes runtime: '+error.message); });
   const idSchema = z.string().uuid();
+  handle('note:transcript',async value=>{
+    const job=queue.get(idSchema.parse(value));if(!job.cacheKey)throw new Error('Transcribe the file first.');
+    const transcript=await backend.request('transcript',{cacheKey:job.cacheKey});
+    const result=await notesBackend.request('makeNotes',{text:transcript.segments.map((s:any)=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:settings.notesModel,device:settings.notesDevice});
+    return workspace.addTranscriptNote(job.id,job.media.name,result.text);
+  });
   function handle(channel: string, callback: (...args: any[]) => any) {
     ipcMain.handle(channel, async (event, ...args) => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender.');
@@ -77,8 +99,10 @@ app.whenReady().then(() => {
   }
   function applySettings(value: unknown) {
     const next = settingsSchema.parse(value);
-    if (next.pythonPath !== settings.pythonPath && queue.busy()) throw new Error('Finish or cancel running jobs before changing the Python interpreter.');
+    if (!next.recordingDirectory)next.recordingDirectory=path.join(app.getPath('videos'),'Workfolio');
+    if (next.pythonPath !== settings.pythonPath && (queue.busy()||workspace.activeCount())) throw new Error('Finish running jobs and recordings before changing the Python interpreter.');
     if (next.outputDirectory && !directories.has(path.resolve(next.outputDirectory))) throw new Error('Choose the output folder using the folder picker.');
+    if (next.recordingDirectory && !directories.has(path.resolve(next.recordingDirectory))) throw new Error('Choose the recording folder using the folder picker.');
     for (const executable of [next.pythonPath, next.ffmpegPath]) if (executable) {
       if (!path.isAbsolute(executable)) throw new Error('Custom executable paths must be absolute.');
       if (!fs.existsSync(executable) || !fs.statSync(executable).isFile()) throw new Error('The configured executable was not found.');
@@ -86,7 +110,7 @@ app.whenReady().then(() => {
     }
     const restart = next.pythonPath !== settings.pythonPath;
     settings = store.saveSettings(next); nativeTheme.themeSource = settings.theme;
-    if (restart) backend.restart();
+    if (restart) { backend.restart(); streamingBackend.restart(); notesBackend.restart(); }
     void queue.pump(); return settings;
   }
   handle('bootstrap', () => ({settings, jobs: queue.jobs, logs: entries, tokenConfigured: store.tokenConfigured(), storagePath: store.root}));
@@ -118,6 +142,7 @@ app.whenReady().then(() => {
     const confirmed = await dialog.showMessageBox(window!, {type: 'question', buttons: ['Import', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Import these settings?', detail: `Python: ${imported.pythonPath || 'Auto'}\nFFmpeg: ${imported.ffmpegPath || 'Auto'}\nOutput: ${imported.outputDirectory || 'None'}`});
     if (confirmed.response !== 0) return null;
     if (imported.outputDirectory) directories.add(path.resolve(imported.outputDirectory));
+    if (imported.recordingDirectory) directories.add(path.resolve(imported.recordingDirectory));
     return applySettings(imported);
   });
   handle('token', async (value, token) => {
@@ -206,11 +231,18 @@ app.whenReady().then(() => {
     return new Response(body,{status,headers});
   });
   nativeTheme.themeSource = settings.theme;
+  const workspace=registerWorkspace(handle,store.root,backend,()=>settings,()=>window,async file=>{
+    const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
+    const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory});
+  },streamingBackend,notesBackend);
   const createWindow = () => {
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+    window.once('ready-to-show',()=>{window?.show();window?.focus();});
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    workspace.attach();
+    window.on('close',event=>{if(!shuttingDown&&workspace.activeCount()){event.preventDefault();void dialog.showMessageBox(window!,{type:'question',buttons:['Keep recording','Close and retain captured media'],defaultId:0,cancelId:0,message:'Recordings are still running.',detail:'Stop recordings in the studio to finalize transcripts and AI notes.'}).then(result=>{if(result.response===1){workspace.shutdown();app.quit();}});}});
     if (!app.isPackaged && process.env.TRANSCRIBER_DEV === '1') void window.loadURL('http://127.0.0.1:5173');
     else void window.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));
     window.on('closed', () => { window = undefined; });
@@ -220,14 +252,17 @@ app.whenReady().then(() => {
   app.on('before-quit', event => {
     if (shuttingDown) return;
     event.preventDefault(); shuttingDown = true; queue.shutdown();
-    const child = backend.stop();
-    if (!child) { app.quit(); return; }
+    workspace.shutdown();
+    const children = new Set([backend.stop(), streamingBackend.stop(),notesBackend.stop()].filter(child => child !== undefined));
+    if (!children.size) { app.quit(); return; }
     const timer = setTimeout(() => {
-      if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, shell: false});
-      else child.kill('SIGTERM');
+      for (const child of children) {
+        if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, shell: false});
+        else child.kill('SIGTERM');
+      }
       app.quit();
     }, 5000);
-    child.once('exit', () => { clearTimeout(timer); app.quit(); });
+    for (const child of children) child.once('exit', () => { children.delete(child); if (!children.size) { clearTimeout(timer); app.quit(); } });
   });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

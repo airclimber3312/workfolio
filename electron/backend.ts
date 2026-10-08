@@ -13,7 +13,8 @@ export class Backend extends EventEmitter {
   private pending = new Map<string, {resolve: (data: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout}>();
   private secrets = new Set<string>();
   private closed = false;
-  constructor(private root: string, private settings: () => Settings) { super(); }
+  constructor(private root: string, private settings: () => Settings, private streaming = false, private notes = false) { super(); }
+  protectSecret(value?:string){if(value)this.secrets.add(value);}
   redact(value: string) { for (const secret of this.secrets) value = value.split(secret).join('[REDACTED]'); return value.replace(/hf_[A-Za-z0-9]+/g, '[REDACTED]'); }
   async ready() {
     if (this.closed) throw new Error('Application is shutting down.');
@@ -23,6 +24,8 @@ export class Backend extends EventEmitter {
       const python = this.python();
       const command = app.isPackaged ? path.join(process.resourcesPath, 'backend', 'transcriber-backend.exe') : python;
       const args = app.isPackaged ? [] : ['-u', path.join(app.getAppPath(), 'backend', 'main.py')];
+      if (this.streaming) args.push('--streaming');
+      if (this.notes) args.push('--notes');
       const developmentFFmpeg=path.join(app.getAppPath(),'resources','ffmpeg');
       const ffmpegDir = app.isPackaged ? path.join(process.resourcesPath, 'ffmpeg') : fs.existsSync(path.join(developmentFFmpeg,'ffmpeg.exe')) ? developmentFFmpeg : undefined;
       const child = spawn(command, args, {shell: false, windowsHide: true, env: {...process.env, PYTHONIOENCODING: 'utf-8', TRANSCRIBER_DATA: this.root, ...(ffmpegDir ? {TRANSCRIBER_FFMPEG_DIR: ffmpegDir} : {})}});
@@ -71,6 +74,7 @@ export class Backend extends EventEmitter {
   }
   async send(message: Record<string, unknown>) {
     if (typeof message.token === 'string') this.secrets.add(message.token);
+    const account=message.account as {password?:string}|undefined;if(account?.password)this.secrets.add(account.password);
     await this.ready();
     this.child!.stdin.write(JSON.stringify(message) + '\n');
   }
@@ -78,7 +82,7 @@ export class Backend extends EventEmitter {
     await this.ready();
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('The backend request timed out. Check Diagnostics.')); }, 180000);
+      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('The backend request timed out. Check Diagnostics.')); }, type==='makeNotes'?3600000:type==='liveStart'?900000:180000);
       this.pending.set(requestId, {resolve, reject, timer});
       this.send({type, requestId, ...data}).catch(error => { clearTimeout(timer); this.pending.delete(requestId); reject(error); });
     });

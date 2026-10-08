@@ -3,6 +3,7 @@ export const formats = ['txt', 'json', 'srt', 'vtt', 'tsv', 'csv'] as const;
 export const columns = ['start', 'end', 'speaker', 'speakerName', 'text', 'confidence', 'language'] as const;
 const nullableCount = z.number().int().min(1).max(100).nullable();
 export const settingsSchema = z.object({
+  workspaceVersion: z.number().int().default(2),
   model: z.string().min(1).max(200).default('large-v3'),
   device: z.enum(['auto', 'cuda', 'cpu']).default('auto'),
   computeType: z.enum(['auto', 'float16', 'float32', 'int8', 'int8_float16', 'int8_float32', 'int8_bfloat16', 'int16', 'bfloat16']).default('auto'),
@@ -27,8 +28,17 @@ export const settingsSchema = z.object({
   subtitles: z.object({ speakers: z.boolean().default(true), maxChars: z.number().int().min(10).max(120).default(42), maxDuration: z.number().min(1).max(30).default(7), behavior: z.enum(['split', 'preserve', 'merge']).default('split'), precision: z.number().int().min(0).max(3).default(3) }).default({}),
   json: z.object({ words: z.boolean().default(true), rawSpeakers: z.boolean().default(true), names: z.boolean().default(true), confidence: z.boolean().default(true), model: z.boolean().default(true), language: z.boolean().default(true), settings: z.boolean().default(true) }).default({}),
   columns: z.array(z.enum(columns)).min(1).default(['start', 'end', 'speakerName', 'text']),
-  theme: z.enum(['dark', 'light', 'system']).default('dark'),
-  transcriptView: z.enum(['cards', 'conversation']).default('cards'),
+  recordingDirectory: z.string().max(32768).default(''),
+  recordMicrophone: z.boolean().default(true),
+  recordSystemAudio: z.boolean().default(true),
+  recordScreen: z.boolean().default(true),
+  liveModel: z.enum(['zipformer-en', 'zipformer-en-small', 'zipformer-zh-en']).default('zipformer-en'),
+  liveDevice: z.enum(['auto', 'cpu', 'cuda']).default('auto'),
+  autoNotes: z.boolean().default(true),
+  notesModel: z.enum(['qwen-1.5b','qwen-0.5b']).default('qwen-1.5b'),
+  notesDevice: z.enum(['auto','cpu','cuda']).default('auto'),
+  theme: z.enum(['dark', 'light', 'system']).default('light'),
+  transcriptView: z.enum(['cards', 'conversation', 'flow']).default('flow'),
   concurrency: z.number().int().min(1).max(4).default(1),
   ffmpegPath: z.string().max(32768).default(''),
   pythonPath: z.string().max(32768).default(''),

@@ -2,7 +2,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metada
 from pathlib import Path
 ROOT=Path(SPECPATH).parent
 datas, binaries, hiddenimports = [], [], ['backend.worker', 'backend.system_check', 'backend.models']
-for package in ['whisperx', 'faster_whisper', 'ctranslate2', 'pyannote.audio', 'torchcodec', 'transformers', 'huggingface_hub', 'lightning']:
+for package in ['whisperx', 'faster_whisper', 'sherpa_onnx', 'ctranslate2', 'pyannote.audio', 'torchcodec', 'transformers', 'huggingface_hub', 'lightning']:
     d, b, h = collect_all(package)
     datas += d
     binaries += b

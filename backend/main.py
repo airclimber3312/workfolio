@@ -20,6 +20,9 @@ reserve_stdout()
 _children = {}
 _guard = threading.Lock()
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+_live_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+_model_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+_notes_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
 def configure():
     import socket
@@ -34,6 +37,8 @@ def configure():
     ffmpeg = os.environ.get('TRANSCRIBER_FFMPEG_DIR')
     if ffmpeg:
         os.environ['PATH'] = ffmpeg + os.pathsep + os.environ.get('PATH', '')
+    from backend.download_progress import enable
+    enable()
     return root
 
 def command():
@@ -91,7 +96,21 @@ def rpc(message, root):
     try:
         action = message['type']
         settings = message.get('settings', {})
-        if action == 'probe':
+        if action in ('liveStart', 'liveFeed', 'liveFinish', 'liveAbort'):
+            from backend import live
+            if action == 'liveStart':
+                data = live.start(message, root)
+            elif action == 'liveAbort':
+                live.abort(message['sessionId'])
+                data = True
+            else:
+                data = live.feed(message, final=action == 'liveFinish')
+        elif action == 'makeNotes':
+            from backend.notes import assistant
+            data = assistant(message, root)
+        elif action == 'yahoo':
+            raise ValueError('Yahoo OAuth requires approved developer permissions and is managed by Electron. Legacy app-password operations are disabled.')
+        elif action == 'probe':
             from backend.media import probe
             data = probe(message['path'], settings.get('ffmpegPath', ''))
         elif action == 'system':
@@ -138,6 +157,17 @@ def main():
         except Exception as error:
             emit({'type': 'error', 'message': friendly_error(error), 'details': redact(traceback.format_exc())})
         return
+    if '--streaming' in sys.argv:
+        # Initialize native libraries on the main thread before waiting on IPC.
+        from backend.environment import configure_libraries
+        configure_libraries({})
+        import torch
+        import sherpa_onnx
+    if '--notes' in sys.argv:
+        from backend.environment import configure_libraries
+        configure_libraries({})
+        import torch
+        from transformers.models.qwen2 import modeling_qwen2
     emit({'type': 'ready', 'protocol': 1})
     try:
         for line in sys.stdin:
@@ -154,14 +184,22 @@ def main():
                     emit({'type': 'cancelled', 'jobId': message['jobId']})
                 elif action == 'shutdown':
                     break
+                elif action == 'system':
+                    # Windows BLAS DLL imports can stall on a background thread.
+                    # Streaming has its own process, so diagnostics cannot block it.
+                    rpc(message, root)
                 else:
-                    _executor.submit(rpc, message, root)
+                    executor = _live_executor if action in ('liveFeed', 'liveFinish', 'liveAbort') else _model_executor if action == 'liveStart' else _notes_executor if action == 'makeNotes' else _executor
+                    executor.submit(rpc, message, root)
             except Exception as error:
                 emit({'type': 'error', 'message': friendly_error(error), 'details': redact(traceback.format_exc())})
     finally:
         for child in list(_children.values()):
             terminate(child)
         _executor.shutdown(wait=True, cancel_futures=True)
+        _live_executor.shutdown(wait=True, cancel_futures=True)
+        _model_executor.shutdown(wait=True, cancel_futures=True)
+        _notes_executor.shutdown(wait=True, cancel_futures=True)
 
 if __name__ == '__main__':
     main()

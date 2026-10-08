@@ -1,6 +1,6 @@
 {
   "name": "workfolio",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "A local desktop workspace for career profiles, communications, meetings, and notes",
   "author": "Workfolio contributors",
   "private": true,
@@ -10,6 +10,7 @@
     "dev": "npm run build:electron && concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && node scripts/dev-electron.cjs\"",
     "build:electron": "tsc -p tsconfig.electron.json && node scripts/preload.cjs",
     "build": "tsc --noEmit && vite build && npm run build:electron",
+    "prestart": "npm run build",
     "start": "node scripts/start-electron.cjs",
     "test": "vitest run",
     "test:backend": "python -m unittest discover -s tests -p test_*.py -v",
@@ -18,9 +19,19 @@
     "package:dir": "npm run build && node scripts/check-resources.cjs && electron-builder --win --dir"
   },
   "dependencies": {
+    "@tiptap/extension-image": "^3.31.4",
+    "@tiptap/extension-placeholder": "^3.31.4",
+    "@tiptap/extension-table": "^3.31.4",
+    "@tiptap/extension-task-item": "^3.31.4",
+    "@tiptap/extension-task-list": "^3.31.4",
+    "@tiptap/react": "^3.31.4",
+    "@tiptap/starter-kit": "^3.31.4",
+    "dompurify": "^3.4.16",
     "lucide-react": "^0.468.0",
+    "marked": "^18.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "ws": "^8.22.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -28,6 +39,7 @@
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.2",
     "concurrently": "^9.2.1",
     "electron": "^44.6.0",
@@ -49,6 +61,10 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "resources/capture",
+        "to": "capture"
+      },
       {
         "from": "resources/icon.ico",
         "to": "icon.ico"

@@ -34,13 +34,15 @@ def _download(url, target, hash_prefix, report):
                     offset=0
                 total=offset+int(response.headers.get('Content-Length',0))
                 received=offset
+                from backend.download_progress import report_direct
+                report_direct(target.name,received,total)
                 last_report=0
                 with partial.open('ab' if offset else 'wb') as handle:
                     for block in response.iter_content(1024*256):
                         if not block:continue
                         handle.write(block);received+=len(block)
                         if total and time.monotonic()-last_report>.5:
-                            report(min(1,received/total));last_report=time.monotonic()
+                            report(min(1,received/total));report_direct(target.name,received,total);last_report=time.monotonic()
                     handle.flush();os.fsync(handle.fileno())
                 if total and received!=total:
                     raise IOError('Model download was incomplete.')
@@ -51,11 +53,13 @@ def _download(url, target, hash_prefix, report):
                 if not digest.hexdigest().startswith(hash_prefix):
                     partial.unlink(missing_ok=True)
                     raise IOError('Model download checksum did not match.')
-            os.replace(partial,target);report(1)
+            os.replace(partial,target);report(1);report_direct(target.name,received,total,'completed')
             return
         except (requests.RequestException,IOError) as error:
             last_error=error
             if attempt<4:time.sleep(min(2**attempt,8))
+    from backend.download_progress import report_direct
+    report_direct(target.name,partial.stat().st_size if partial.exists() else 0,None,'interrupted')
     raise IOError('Model download failed after retries. Check your network and retry; earlier transcription stages remain cached.') from last_error
 
 @contextmanager

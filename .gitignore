@@ -29,3 +29,11 @@ build/
 /logs/
 test-results/
 *.lnk
+
+oauth-config.json
+account-credentials/
+accounts.enc
+communications.sqlite*
+
+oauth-applications.enc
+oauth-applications.enc.tmp

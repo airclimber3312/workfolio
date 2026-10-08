@@ -8,6 +8,8 @@ from backend.protocol import emit, add_secret
 from backend.settings import validate
 
 def run(message):
+    from backend.download_progress import enable
+    enable(message['jobId'])
     settings = validate(message['settings'])
     from backend.environment import configure_libraries
     configure_libraries(settings)
