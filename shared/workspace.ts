@@ -11,6 +11,9 @@ export interface ModelDownload {id:string;name:string;received:number;total?:num
 export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'custom';
 export interface Note {id:string;title:string;body:string;tags?:string[];html?:string;markdown?:string;assets?:NoteAsset[];updatedAt:number;recordingId?:string;transcriptJobId?:string}
 export interface WorkspaceAPI {
+ mediaAvailability(kind:'job'|'recording',id:string):Promise<{available:boolean;message:string}>;
+ backupWorkspace():Promise<{path:string;missing:number}|null>;
+ restoreWorkspace():Promise<boolean>;
  captureSources():Promise<CaptureSource[]>;
  openBrowserCapture(kind:'tab'|'window',audio:boolean):Promise<string>;
  requestBrowserCapture(sourceId:string,sessionId:string):Promise<void>;

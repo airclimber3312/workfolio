@@ -1,3 +1,4 @@
+document.documentElement.dataset.theme=new URLSearchParams(location.search).get('theme')==='dark'?'dark':'light';
 const params=new URLSearchParams(location.search),kind=params.get('kind')==='window'?'window':'tab',audio=params.get('audio')==='true',token=location.hash.slice(1);
 history.replaceState(null,'',location.pathname+location.search);
 const choose=document.querySelector('#choose'),status=document.querySelector('#status'),sources=new Map(),peers=new Map();

@@ -1,4 +1,5 @@
-import {app,shell,type BrowserWindow} from 'electron';
+import {captureBrowserProfile} from './profile';
+import {app,shell,nativeTheme,type BrowserWindow} from 'electron';
 import {createServer,type Server} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
 import {randomBytes} from 'node:crypto';
@@ -42,12 +43,12 @@ export function captureBridge(window:()=>BrowserWindow|undefined){
   has:(id:string)=>shared.has(id),
   source:(id:string)=>shared.get(id)?.source,
   open:async(kind:'tab'|'window',audio:boolean)=>{
-   await start();const url=`http://127.0.0.1:${port}/?kind=${kind}&audio=${audio}#${token}`;
+   await start();const url=`http://127.0.0.1:${port}/?kind=${kind}&audio=${audio}&theme=${nativeTheme.shouldUseDarkColors?'dark':'light'}#${token}`;
    if(process.env.TRANSCRIBER_CAPTURE_TEST==='1')return url;
    const candidates=[path.join(process.env.ProgramFiles||'C:/Program Files','Google/Chrome/Application/chrome.exe'),path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Google/Chrome/Application/chrome.exe'),path.join(process.env.LOCALAPPDATA||'','Google/Chrome/Application/chrome.exe'),path.join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe'),path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')];
    const chrome=candidates.find(file=>fs.existsSync(file));
    const scopedWindow=kind==='window'&&process.platform==='win32';
-   const args=scopedWindow?['--lang=en-US','--no-first-run','--no-default-browser-check','--user-data-dir='+path.join(app.getPath('userData'),'capture-browser-en'),'--enable-features=ApplicationAudioCaptureWin,ScreenShareDefaultAudioOn','--app='+url]:[ '--lang=en-US',url];
+   const args=scopedWindow?['--lang=en-US',...(nativeTheme.shouldUseDarkColors?['--force-dark-mode']:[]),'--no-first-run','--no-default-browser-check','--user-data-dir='+captureBrowserProfile(app.getPath('userData'),nativeTheme.shouldUseDarkColors),'--enable-features=ApplicationAudioCaptureWin,ScreenShareDefaultAudioOn','--app='+url]:[ '--lang=en-US',url];
    if(chrome){const child=spawn(chrome,args,{windowsHide:false,shell:false,stdio:'ignore'});child.on('error',()=>void shell.openExternal(url));child.unref();}else await shell.openExternal(url);
    return url;
   },

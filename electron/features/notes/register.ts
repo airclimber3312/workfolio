@@ -72,4 +72,5 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   if(['custom','questions'].includes(input.action)&&!input.instruction.trim())throw new Error('Enter your question or instruction.');
   return backend.request('makeNotes',{...input,text});
  });
+ return {reload:()=>{assets=database.list<Asset>('assets');}};
 }

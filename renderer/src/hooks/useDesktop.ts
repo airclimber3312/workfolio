@@ -14,6 +14,7 @@ export function useDesktop() {
   const [storagePath, setStoragePath] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [backupProgress,setBackupProgress]=useState<{stage:string;done:number;total:number}|null>(null);
   const [loaded, setLoaded] = useState(false);
   const [downloads,setDownloads]=useState<ModelDownload[]>([]);
   const [modelLibrary,setModelLibrary]=useState<import('../../../shared/modelLibrary').LibraryModel[]>([]);
@@ -51,13 +52,13 @@ export function useDesktop() {
     if (!window.desktop) { setError('Open this application in Electron to access files and the local Python backend. Run npm start after building.'); return; }
     let alive = true;
     void run(async () => { const data = await window.desktop.bootstrap(); if (!alive) return; currentSettings.current=data.settings; updateSettings(data.settings); ready.current=true; setSettingsStatus('Settings saved.'); setJobs(data.jobs); setLogs(data.logs); setTokenConfigured(data.tokenConfigured); setStoragePath(data.storagePath); setLoaded(true); });
-    const unsubscribe = window.desktop.onUpdate(event => { if (event.jobs) setJobs(event.jobs); if (event.log) setLogs(previous => [...previous, event.log!].slice(-1500));if(event.download){const download=event.download;setDownloads(previous=>[download,...previous.filter(d=>d.id!==download.id)].slice(0,25));if(download.status==='completed')setTimeout(()=>setDownloads(previous=>previous.filter(d=>d.id!==download.id||d.status!=='completed')),5000);} });
+    const unsubscribe = window.desktop.onUpdate(event => {if(event.backupProgress!==undefined)setBackupProgress(event.backupProgress); if (event.jobs) setJobs(event.jobs); if (event.log) setLogs(previous => [...previous, event.log!].slice(-1500));if(event.download){const download=event.download;setDownloads(previous=>[download,...previous.filter(d=>d.id!==download.id)].slice(0,25));if(download.status==='completed')setTimeout(()=>setDownloads(previous=>previous.filter(d=>d.id!==download.id||d.status!=='completed')),5000);} });
     return () => { alive = false; unsubscribe(); };
   }, [run]);
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
   const refreshSystem = useCallback(() => run(async () => { const result = await window.desktop.system(); setSystem(result); return result; }),[run]);
   useEffect(()=>{if(loaded)void refreshModelLibrary().catch(error=>setError((error as Error).message));},[loaded,refreshModelLibrary]);
   useEffect(() => {if(loaded) void refreshSystem();},[loaded,refreshSystem]);
-  return {settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel,removeLibraryModel};
+  return {backupProgress,settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel,removeLibraryModel};
 }
 export type DesktopState = ReturnType<typeof useDesktop>;

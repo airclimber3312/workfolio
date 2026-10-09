@@ -1,3 +1,5 @@
+import {DateFilter} from '../../components/DateFilter';
+import {matchesDateRange} from '../../../../shared/dateRange';
 import {isCompletedTranscript} from './transcriptAvailability';
 import {DeleteTranscript} from './DeleteTranscript';
 import {TagEditor,TagChips} from '../../components/Tags';
@@ -13,19 +15,20 @@ export function exportSettings(job: Job, state: DesktopState) {
   return {...job.settings, exportAfterTranscription:true, outputDirectory: current.outputDirectory || job.settings.outputDirectory, outputFormats: current.outputFormats, namingTemplate: current.namingTemplate, overwrite: current.overwrite, txt: current.txt, subtitles: current.subtitles, json: current.json, columns: current.columns};
 }
 export function Jobs({state, openTranscript, visible=true}: {state: DesktopState; openTranscript: (id: string) => void; visible?:boolean}) {
+ const [from,setFrom]=useState(''),[to,setTo]=useState('');
   const [now,setNow]=useState(Date.now()),[query,setQuery]=useState(''),[filter,setFilter]=useState<HistoryFilter>('all'),[sort,setSort]=useState<HistorySort>('recent'),[page,setPage]=useState(1),[size,setSize]=useState(20),[expanded,setExpanded]=useState<Set<string>>(()=>new Set());
   const [deleting,setDeleting]=useState<Job>(),[clearing,setClearing]=useState<Job[]>(),[checked,setChecked]=useState<string[]>([]),[bulk,setBulk]=useState<Job[]>();
   const jobs=state.jobs;
   const completed=jobs.filter(j=>j.state==='Completed').length;
   const processing=jobs.filter(j=>isProcessing(j)).length;
   useEffect(()=>{if(!visible||!processing)return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[visible,processing]);
-  const history=useMemo(()=>jobHistory(jobs,{query,filter,sort,page,size}),[jobs,query,filter,sort,page,size]);
+  const history=useMemo(()=>jobHistory(jobs.filter(job=>matchesDateRange(job.createdAt,from,to)),{query,filter,sort,page,size}),[jobs,query,filter,sort,page,size,from,to]);
   useEffect(()=>{if(page!==history.page)setPage(history.page);},[history.page,page]);
   const changeFilter=(value:HistoryFilter)=>{setFilter(value);setPage(1);};
   return <><Card title="Queue & history" description={`Up to ${state.settings.concurrency} heavy job${state.settings.concurrency===1?'':'s'} at a time. Successful stages stay cached.`} actions={<button onClick={()=>setClearing(jobs.filter(job=>job.state==='Completed'))} disabled={!completed}>Clear history</button>}>
     <div className="button-row"><button disabled={!history.items.some(job=>!isProcessing(job)&&job.state!=='Queued')} onClick={()=>{const ids=history.items.filter(job=>!isProcessing(job)&&job.state!=='Queued').map(job=>job.id);setChecked(previous=>ids.every(id=>previous.includes(id))?previous.filter(id=>!ids.includes(id)):[...new Set([...previous,...ids])]);}}>Select shown</button><button disabled={!jobs.some(job=>checked.includes(job.id)&&!isProcessing(job)&&job.state!=='Queued')} onClick={()=>setBulk(jobs.filter(job=>checked.includes(job.id)&&!isProcessing(job)&&job.state!=='Queued'))}><Trash2 size={14}/>Delete selected ({jobs.filter(job=>checked.includes(job.id)&&!isProcessing(job)&&job.state!=='Queued').length})</button></div><div className="queue-counts"><span>{jobs.filter(j=>j.state==='Queued').length} queued</span><span>{processing} processing</span><span>{completed} completed</span><span>{jobs.filter(j=>j.state==='Failed').length} failed</span></div>
     <div className="history-toolbar"><label className="search-box"><Search size={16}/><input aria-label="Search transcription history" placeholder="Search names, status or #tags..." value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/></label><select aria-label="Filter transcription history" value={filter} onChange={e=>changeFilter(e.target.value as HistoryFilter)}><option value="all">All jobs</option><option value="active">Queued & processing</option><option value="Completed">Completed</option><option value="Failed">Failed</option><option value="Cancelled">Cancelled</option></select><select aria-label="Sort transcription history" value={sort} onChange={e=>{setSort(e.target.value as HistorySort);setPage(1);}}><option value="recent">Newest first</option><option value="oldest">Oldest first</option><option value="name">File name</option></select></div>
-    {!history.total&&<div className="empty-state"><FileText size={30}/><h3>{jobs.length?'No matching jobs':'Your queue is empty'}</h3><p>{jobs.length?'Try a different search or filter.':'Add audio or video in New transcription.'}</p>{jobs.length>0&&<button onClick={()=>{setQuery('');changeFilter('all');}}>Reset search & filter</button>}</div>}
+    <DateFilter from={from} to={to} onChange={(start,end)=>{setFrom(start);setTo(end);setPage(1);}}/>{!history.total&&<div className="empty-state"><FileText size={30}/><h3>{jobs.length?'No matching jobs':'Your queue is empty'}</h3><p>{jobs.length?'Try a different search or filter.':'Add audio or video in New transcription.'}</p>{jobs.length>0&&<button onClick={()=>{setQuery('');setFrom('');setTo('');changeFilter('all');}}>Reset search & filter</button>}</div>}
       <div className="jobs-list">{history.items.map(job => {
         const active = isProcessing(job);
         const open=expanded.has(job.id);

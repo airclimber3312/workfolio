@@ -1,3 +1,4 @@
+import {registerBackup} from '../features/backup/register';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -87,14 +88,17 @@ app.whenReady().then(() => {
     const result=await notesBackend.request('makeNotes',{text:transcript.segments.map((s:any)=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:settings.notesModel,device:settings.notesDevice});
     return workspace.addTranscriptNote(job.id,job.media.name,result.text);
   });
+  let backupBusy=false,pendingIPC=0;
   function handle(channel: string, callback: (...args: any[]) => any) {
     ipcMain.handle(channel, async (event, ...args) => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender.');
+      if(backupBusy)throw new Error('Wait for workspace backup/restore to finish.');
+      pendingIPC++;
       try { return await callback(...args); } catch (error) {
         const message = error instanceof z.ZodError ? error.issues.map(issue => issue.message).join('; ') : (error as Error).message;
         log(`${channel}: ${message}`);
         throw new Error(backend.redact(message));
-      }
+      }finally{pendingIPC--;}
     });
   }
   async function addFiles(value: unknown) {
@@ -272,6 +276,21 @@ app.whenReady().then(() => {
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
+  const assertIdle=()=>{if(queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
+  handle('media:availability',(kind,value)=>{
+    const type=z.enum(['job','recording']).parse(kind),id=idSchema.parse(value);
+    const file=type==='job'?queue.get(id).media.path:store.database.list<import('../../shared/workspace').Recording>('recordings').find(r=>r.id===id)?.path;
+    if(!file)throw new Error('Media history entry not found.');
+    try{if(fs.statSync(file).isFile())return {available:true,message:''};}catch{}
+    return {available:false,message:'The original video/audio file could not be found. It may have been deleted, moved, or its drive may be disconnected. Your saved transcript and notes are still available.'};
+  });
+  registerBackup(handle,{database:store.database,window:()=>window!,assertIdle,lock:value=>{backupBusy=value;},notify:value=>update({backupProgress:value}),restored:next=>{
+    settings=next;nativeTheme.themeSource=settings.theme;
+    directories.add(path.resolve(settings.recordingDirectory));directories.add(path.resolve(settings.outputDirectory));
+    queue.jobs=store.jobs();workspace.reload();selected.clear();for(const job of queue.jobs)selected.set(job.media.path,job.media);
+    backend.restart();streamingBackend.restart();notesBackend.restart();
+    window!.webContents.once('will-prevent-unload',event=>event.preventDefault());window!.webContents.reload();
+  }});
   const createWindow = () => {
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
@@ -279,7 +298,7 @@ app.whenReady().then(() => {
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
     workspace.attach();
-    window.on('close',event=>{if(!shuttingDown&&workspace.activeCount()){event.preventDefault();void dialog.showMessageBox(window!,{type:'question',buttons:['Keep recording','Close and retain captured media'],defaultId:0,cancelId:0,message:'Recordings are still running.',detail:'Stop recordings in the studio to finalize transcripts and AI notes.'}).then(result=>{if(result.response===1){workspace.shutdown();app.quit();}});}});
+    window.on('close',event=>{if(backupBusy){event.preventDefault();return;}if(!shuttingDown&&workspace.activeCount()){event.preventDefault();void dialog.showMessageBox(window!,{type:'question',buttons:['Keep recording','Close and retain captured media'],defaultId:0,cancelId:0,message:'Recordings are still running.',detail:'Stop recordings in the studio to finalize transcripts and AI notes.'}).then(result=>{if(result.response===1){workspace.shutdown();app.quit();}});}});
     if (!app.isPackaged && process.env.TRANSCRIBER_DEV === '1') void window.loadURL('http://127.0.0.1:5173');
     else void window.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));
     window.on('closed', () => { window = undefined; });
@@ -287,6 +306,7 @@ app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => { if (!window) createWindow(); });
   app.on('before-quit', event => {
+    if(backupBusy){event.preventDefault();return;}
     if (shuttingDown) return;
     event.preventDefault(); shuttingDown = true; queue.shutdown();
     workspace.shutdown();

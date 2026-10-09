@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DesktopAPI } from '../../shared/api';
 
 const api: DesktopAPI = {
+  mediaAvailability:(kind,id)=>ipcRenderer.invoke('media:availability',kind,id),
+  backupWorkspace:()=>ipcRenderer.invoke('workspace:backup'),
+  restoreWorkspace:()=>ipcRenderer.invoke('workspace:restore'),
   captureSources: () => ipcRenderer.invoke('capture:sources'),
   openBrowserCapture: (kind,audio) => ipcRenderer.invoke('capture:browser:open',kind,audio),
   requestBrowserCapture: (source,id) => ipcRenderer.invoke('capture:browser:request',source,id),
