@@ -31,7 +31,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   if(selected.some(r=>active.has(r.id)||finishing.has(r.id)))throw new Error('Stop selected recordings and wait for saving and AI notes before deleting.');
   const paths=selected.map(r=>{
    if(options.deleteMedia)lifecycle.beforeMediaDelete?.(r.path);
-   const files=[...(options.deleteMedia?recordingFiles(r,'media'):[]),...(options.deleteTranscript?recordingFiles(r,'transcript'):[]),...(options.deleteTranscript?r.liveExports||[]:[])];
+   const files=options.deleteMedia?recordingFiles(r,'media'):[];
    for(const file of files){
     if(!path.isAbsolute(file)||recordings.some(other=>!ids.includes(other.id)&&(mediaIdentity(other.path)===mediaIdentity(file)||other.liveExports?.some(output=>mediaIdentity(output)===mediaIdentity(file)))))throw new Error('Another recording references this file.');
     if(fs.existsSync(file)&&(!fs.lstatSync(file).isFile()||fs.lstatSync(file).isSymbolicLink()))throw new Error('Refusing to delete a linked or non-regular recording export.');

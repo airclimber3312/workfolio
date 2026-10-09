@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {formats,type Job} from '../../../shared/schema';
+import {type Job} from '../../../shared/schema';
 import type {WorkspaceDatabase} from '../../infrastructure/database';
 
 export interface DeleteTranscriptOptions {deleteMedia:boolean;deleteTranscript:boolean}
@@ -30,10 +30,6 @@ export function planTranscriptDeletion(root:string,database:WorkspaceDatabase,jo
  const deletesMedia=options.deleteMedia&&!referenced(job.media.path);
  const files:string[]=[];
  if(deletesMedia)files.push(job.media.path);
- if(options.deleteTranscript)for(const file of job.outputs){
-  if(!formats.includes(path.extname(file).slice(1) as typeof formats[number])||identity(file)===identity(job.media.path))throw new Error('Invalid registered transcript output.');
-  if(!referenced(file))files.push(file);
- }
  const unique=[...new Set(files)];
  for(const file of unique){
   regular(file);
