@@ -9,4 +9,12 @@
 
 .media-source{display:flex;align-items:center;gap:8px;margin:0 0 12px}.media-source>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.media-source small{font-size:9px;letter-spacing:.6px}.media-source span{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.media-player:not(.audio-player){height:clamp(360px,52vw,720px);max-height:72vh;object-fit:contain}.media-player.expanded-video:not(.audio-player){height:80vh;max-height:none}.segment-speaker{font-size:12px}.conversation-view{gap:0}.conversation-segment{display:grid;grid-template-columns:minmax(120px,220px) minmax(0,1fr);gap:12px;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:15px 12px;background:transparent}.conversation-segment .segment-header{justify-content:flex-start;align-items:flex-start;gap:8px;margin:0;padding-top:5px;flex-wrap:wrap}.conversation-segment .timestamp{font-size:12px;line-height:1.6}.conversation-segment .segment-speaker{line-height:1.6}.conversation-segment textarea{min-height:32px;resize:none;overflow:hidden;margin:0;line-height:1.8}.media-source button{font-size:10px}@media(max-width:1200px){.conversation-segment{grid-template-columns:minmax(110px,160px) minmax(0,1fr)}.media-source{flex-wrap:wrap}}
 
-.date-filter{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:8px 0}.date-filter label{font-size:11px;color:var(--muted);flex:1;min-width:110px}.date-filter input{font-size:12px;padding:6px;margin-top:4px}.date-filter button{padding:6px 8px;font-size:11px}
+.section-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.date-filter{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:400;line-height:1.4;color:var(--muted)}
+.date-picker-icon{display:inline-flex;align-items:center;justify-content:center;position:relative;width:28px;height:28px;border:1px solid transparent;border-radius:6px;flex-shrink:0}
+.date-picker-icon:hover{background:var(--hover);color:var(--text)}.date-picker-icon:focus-within{border-color:var(--accent)}
+.date-picker-icon>svg{pointer-events:none}
+.date-picker-icon input{position:absolute;inset:0;opacity:0;width:100%;height:100%;padding:0;cursor:pointer}
+.date-picker-icon input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer}
+.date-filter-label{white-space:nowrap;font-size:11px;font-weight:400}
+.date-filter .date-filter-clear{padding:3px;width:22px;height:22px;border:0;font-size:11px;color:var(--muted)}

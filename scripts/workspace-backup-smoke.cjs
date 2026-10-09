@@ -34,7 +34,7 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   expect((await page.evaluate(()=>window.desktop.recordings()))[0].path).toBe(video);expect(fs.existsSync(video)).toBe(false);
   const restored=(await page.evaluate(()=>window.desktop.notes()))[0];expect(restored.tags).toEqual(['work']);expect(restored.assets).toHaveLength(1);
   await nav('Notes');await page.locator('.note-list button').filter({hasText:'Backup meeting'}).click();await expect(page.getByRole('textbox',{name:'Note body'}).locator('img')).toBeVisible();
-  await page.locator('input[aria-label="From date"]:visible').fill('2099-01-01');await expect(page.locator('.note-list button')).toHaveCount(0);await page.getByRole('button',{name:'Clear dates',exact:true}).click();await expect(page.locator('.note-list button')).toHaveCount(1);
+  await page.getByLabel('Filter notes by date',{exact:true}).fill('2099-01-01');await expect(page.locator('.note-list button')).toHaveCount(0);await page.getByRole('button',{name:'Clear notes date filter',exact:true}).click();await expect(page.locator('.note-list button')).toHaveCount(1);
   console.log('PASS: missing-media warnings preserve saved text, picker light/dark theme, compressed path-only backup, restore preview/confirmation, safety backup, attachment restore and note date filtering.');
  }finally{await browser?.close();await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(w=>w.destroy()));await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
