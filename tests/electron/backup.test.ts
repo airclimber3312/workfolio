@@ -32,6 +32,7 @@ it('round-trips SQLite content/tags and note attachments, preserves media paths 
   // Valid gzip with changed attachment data must still fail SHA verification.
   const payload=gunzipSync(fs.readFileSync(archive));payload[payload.length-1]^=1;const corrupt=path.join(root,'corrupt.gz');fs.writeFileSync(corrupt,gzipSync(payload));
   await expect(inspectBackup(corrupt,root)).rejects.toThrow('checksum');expect(db.list<any>('notes')[0].title).toBe('Meeting');expect(fs.readdirSync(root).filter(name=>name.startsWith('restore-'))).toEqual([]);
+  const clean=gunzipSync(fs.readFileSync(archive)),length=clean.readUInt32BE(),manifest=JSON.parse(clean.subarray(4,4+length).toString('utf8'));manifest.assets[0].file=assetId+'.exe';manifest.assets[0].mime='application/octet-stream';const json=Buffer.from(JSON.stringify(manifest)),header=Buffer.alloc(4);header.writeUInt32BE(json.length);const unsafe=path.join(root,'unsafe.gz');fs.writeFileSync(unsafe,gzipSync(Buffer.concat([header,json,clean.subarray(4+length)])));await expect(inspectBackup(unsafe,root)).rejects.toThrow('Unsupported or invalid');
   const truncated=path.join(root,'truncated.gz');fs.writeFileSync(truncated,fs.readFileSync(archive).subarray(0,20));await expect(inspectBackup(truncated,root)).rejects.toThrow();
  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
 });

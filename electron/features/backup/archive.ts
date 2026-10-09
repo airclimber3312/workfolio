@@ -10,12 +10,13 @@ import {WorkspaceDatabase} from '../../infrastructure/database';
 
 const uuid=z.string().uuid(),key=z.string().regex(/^[a-f0-9]{64}$/),tags=z.array(z.string().max(40)).max(100).optional();
 const row=z.object({id:uuid}).passthrough();
+const attachmentTypes:Record<string,[string,string]>={'.png':['image','image/png'],'.jpg':['image','image/jpeg'],'.jpeg':['image','image/jpeg'],'.webp':['image','image/webp'],'.gif':['image','image/gif'],'.wav':['audio','audio/wav'],'.mp3':['audio','audio/mpeg'],'.m4a':['audio','audio/mp4'],'.ogg':['audio','audio/ogg'],'.webm':['audio','audio/webm'],'.flac':['audio','audio/flac']};
 const manifestSchema=z.object({format:z.literal('workfolio-backup'),version:z.literal(1),createdAt:z.number(),
  settings:settingsSchema,
  jobs:z.array(row.extend({createdAt:z.number(),state:z.string(),media:z.object({path:z.string(),name:z.string(),size:z.number(),duration:z.number()}).passthrough(),settings:settingsSchema,cacheKey:key.optional(),tags})),
  recordings:z.array(row.extend({name:z.string(),path:z.string(),createdAt:z.number(),status:z.enum(['recording','completed','interrupted']),options:z.object({name:z.string(),screen:z.boolean(),microphone:z.boolean(),systemAudio:z.boolean(),transcribe:z.boolean(),notes:z.boolean()}).passthrough(),segments:z.array(z.object({start:z.number(),end:z.number(),text:z.string()})),notes:z.string(),tags})),
  notes:z.array(row.extend({title:z.string(),body:z.string(),updatedAt:z.number(),html:z.string().optional(),markdown:z.string().optional(),assets:z.array(row.extend({url:z.string(),name:z.string(),kind:z.enum(['image','audio'])})).optional(),tags})),
- assets:z.array(row.extend({noteId:uuid,file:z.string(),mime:z.string(),url:z.string(),name:z.string(),kind:z.enum(['image','audio'])})),
+ assets:z.array(row.extend({noteId:uuid,file:z.string(),mime:z.string(),url:z.string(),name:z.string(),kind:z.enum(['image','audio'])}).refine(a=>{const ext=path.extname(a.file).toLowerCase(),type=attachmentTypes[ext];return a.file===a.id+ext&&!!type&&a.kind===type[0]&&a.mime===type[1];},'Unsupported or invalid note attachment.')),
  transcripts:z.array(z.object({key,data:transcriptSchema})),
  files:z.array(z.object({id:uuid,source:z.string(),name:z.string().max(300),size:z.number().int().min(0).max(1024**4),sha256:key,assetId:uuid})).max(100000),missing:z.array(z.string())
 });
