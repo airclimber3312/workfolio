@@ -63,3 +63,11 @@ npm run clean:artifacts
 ```
 
 The guard verifies current checksums before deleting old generated versions and test results. It preserves folders used by running Workfolio processes. Close older versions and run cleanup again to remove their generated folders. Installed profile data is separate. This cleanup is local only: it must not delete GitHub releases or tags.
+
+## Publish the historical 1.3.1?1.3.8 series
+
+```powershell
+node scripts/release-range.cjs
+```
+
+This publishes the verified current 1.3.8 build first, then builds 1.3.1?1.3.7 in isolated snapshots from their matching commits and locked npm dependencies. The unchanged Python source/runtime is shared through temporary junctions; cleanup removes the junctions themselves. Each historical build passes its unit tests, packaged startup, archive integrity, and checksum checks before upload. Release tags point to the matching commits, and only 1.3.8 is marked Latest. Downloads support both Setup and extracted app workflows. Progress is saved in `release/workfolio/range-status.json`; failed uploads remain drafts and can be resumed. Old local staging/build assets are removed only after the matching remote assets and source tag are verified. Existing GitHub releases are retained.

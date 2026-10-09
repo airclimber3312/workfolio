@@ -2,6 +2,10 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync,spawn}=require('node:child_process');
 const {version,assetsRoot,root}=require('./release-paths.cjs');
 const verifyOnly=process.argv.includes('--verify-only');
+const option=name=>{const index=process.argv.indexOf(name);return index<0?undefined:process.argv[index+1];};
+const target=option('--target')||'main',notesFile=option('--notes-file')||'docs/releases/'+version+'.md';
+if(target!=='main'&&!/^[a-f0-9]{40}$/.test(target))throw new Error('Release target must be main or a full commit SHA.');
+const latest=!process.argv.includes('--not-latest');
 // HTTP/1 avoids observed stalled large uploads through the local connection.
 const gh=args=>execFileSync('gh',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:4*1024*1024,timeout:args[1]==='upload'?60*60*1000:60000,env:{...process.env,...args[1]==='upload'?{GODEBUG:[process.env.GODEBUG,'http2client=0'].filter(Boolean).join(',')}:{}}});
 async function uploadAsset(tag,asset){
@@ -46,7 +50,7 @@ async function sha(file){const hash=crypto.createHash('sha256');for await(const 
  const tag='v'+version;
  let remote;
  try{remote=JSON.parse(gh(['release','view',tag,'--json','assets,isDraft']));}catch{
-  gh(['release','create',tag,'--draft','--target','main','--title','Workfolio '+version,'--notes-file','docs/releases/'+version+'.md']);remote={isDraft:true,assets:[]};
+  gh(['release','create',tag,'--draft','--target',target,'--title','Workfolio '+version,'--notes-file',notesFile]);remote={isDraft:true,assets:[]};
  }
  if(!remote.isDraft)throw new Error('This version is already published. Create a new version instead of replacing published binaries.');
  const pending=[];
@@ -60,6 +64,6 @@ async function sha(file){const hash=crypto.createHash('sha256');for await(const 
  const failure=workers.find(result=>result.status==='rejected');if(failure)throw failure.reason;
  remote=JSON.parse(gh(['release','view',tag,'--json','assets,isDraft']));
  for(const asset of local){const uploaded=remote.assets.find(item=>item.name===asset.name);if(!uploaded||uploaded.size!==asset.size||uploaded.digest!=='sha256:'+asset.hash)throw new Error('Remote asset verification failed: '+asset.name+'. Release remains a draft. Retry this command.');}
- gh(['release','edit',tag,'--notes-file','docs/releases/'+version+'.md','--draft=false','--latest']);
+ gh(['release','edit',tag,'--notes-file',notesFile,'--draft=false',latest?'--latest':'--latest=false']);
  console.log('Published verified release: https://github.com/airclimber3312/workfolio/releases/tag/'+tag);
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
