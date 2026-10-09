@@ -10,10 +10,17 @@ const {readProfile}=require('./test-profile.cjs');
  fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify(settings));
  fs.mkdirSync(path.join(root,'cache',key),{recursive:true});fs.writeFileSync(path.join(root,'cache',key,'final.json'),JSON.stringify({file:original,duration:6,model:'tiny',language:'en',speakers:{A:'Speaker'},segments:[{start:0,end:3,text:'Opening caption',speaker:'A'},{start:3,end:6,text:'Second caption'}]}));
  fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify([{id,cacheKey:key,media:{path:original,name:'Original.webm',mediaType:'video',size:fs.statSync(original).size,duration:6},settings,state:'Completed',createdAt:Date.now(),endedAt:Date.now(),outputs:[],tags:['meeting'],progress:1,stage:'Done',message:'Done'}]));
+ const fixtures=JSON.parse(fs.readFileSync(path.join(root,'jobs.json'),'utf8'));
+ for(const [index,name,content] of [[1,'Empty.webm',''],[2,'Unplayable.webm','invalid video bytes']]){
+  const source=path.join(root,name),fixtureKey=String(index+1).repeat(64);fs.writeFileSync(source,content);fs.mkdirSync(path.join(root,'cache',fixtureKey),{recursive:true});
+  fs.writeFileSync(path.join(root,'cache',fixtureKey,'final.json'),JSON.stringify({file:source,duration:6,model:'tiny',language:'en',speakers:{},segments:[{start:0,end:6,text:'Saved text remains available'}]}));
+  fixtures.push({...fixtures[0],id:`82000000-0000-4000-8000-${String(index).padStart(12,'0')}`,cacheKey:fixtureKey,media:{...fixtures[0].media,path:source,name}});
+ }
+ fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify(fixtures));
  const env={...process.env,TRANSCRIBER_PROFILE:root};delete env.ELECTRON_RUN_AS_NODE;const exe=process.env.TRANSCRIBER_TEST_EXECUTABLE;
  const app=await electron.launch({...exe?{executablePath:exe,args:['--user-data-dir='+root]}:{args:['.']},env});
  try{
-  const page=await app.firstWindow();await page.getByRole('navigation').getByRole('button',{name:'Transcript',exact:true}).click();await page.locator('.transcript-job-list [role=option]').click();
+  const page=await app.firstWindow();await page.getByRole('navigation').getByRole('button',{name:'Transcript',exact:true}).click();await page.locator('.transcript-job-list [role=option]').first().click();
   const video=page.locator('video');await expect.poll(()=>video.evaluate(node=>node.readyState)).toBeGreaterThanOrEqual(2);
   await video.evaluate(async node=>{await node.play();node.pause();node.currentTime=0;});
   const compact=await video.boundingBox();expect(compact.width).toBeLessThanOrEqual(480);expect(compact.height).toBeLessThanOrEqual(270);
@@ -23,16 +30,30 @@ const {readProfile}=require('./test-profile.cjs');
   await expect.poll(()=>app.windows().length).toBe(2);await expect(overlay().locator('#caption')).toHaveText('Speaker: Opening caption');
   expect(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(window=>window.getTitle()==='Transcript captions').isAlwaysOnTop())).toBe(true);
   await video.evaluate(node=>{node.currentTime=4;node.dispatchEvent(new Event('timeupdate'));});await expect(overlay().locator('#caption')).toHaveText('Second caption');
+  const long=await page.evaluate(id=>window.desktop.transcript(id),id);long.segments[1].text=('A longer caption should remain readable without scrolling. ').repeat(35);
+  await page.evaluate(async({id,long,settings})=>{await window.desktop.saveTranscript(id,long);await window.desktop.saveSettings({...settings,captionFontSize:32});},{id,long,settings});
+  await expect.poll(()=>app.windows().length).toBe(2);await expect(overlay().locator('#caption')).not.toBeEmpty();
+  const firstPage=await overlay().locator('#caption').textContent();expect(firstPage.length).toBeLessThan(long.segments[1].text.length);
+  const geometry=await overlay().locator('#caption').evaluate(node=>({scroll:node.scrollHeight,client:node.clientHeight,width:node.scrollWidth,box:node.clientWidth,body:document.body.scrollHeight,height:innerHeight,background:getComputedStyle(node).backgroundColor}));
+  expect(geometry.scroll).toBeLessThanOrEqual(geometry.client);expect(geometry.width).toBeLessThanOrEqual(geometry.box);expect(geometry.body).toBeLessThanOrEqual(geometry.height);expect(Number(geometry.background.match(/([\d.]+)\)$/)[1])).toBeLessThan(.55);
+  await video.evaluate(node=>{node.currentTime=5;node.dispatchEvent(new Event('timeupdate'));});await expect.poll(()=>overlay().locator('#caption').textContent()).not.toBe(firstPage);
   await overlay().screenshot({path:path.join(root,'captions.png')});
+
   await page.evaluate(()=>document.exitFullscreen());await expect.poll(()=>app.windows().length).toBe(1);
   await page.evaluate(settings=>window.desktop.saveSettings(settings),{...settings,fullscreenCaptions:false});await page.getByRole('button',{name:'Fullscreen video',exact:true}).click();await expect.poll(()=>page.evaluate(()=>!!document.fullscreenElement)).toBe(true);expect(app.windows()).toHaveLength(1);await page.evaluate(()=>document.exitFullscreen());
   // The dialog selects a renamed source; transcript identity/text/tags remain unchanged.
-  fs.renameSync(original,moved);await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},moved);
+  fs.renameSync(original,moved);await page.getByRole('navigation').getByRole('button',{name:'Overview',exact:true}).click();await page.getByRole('navigation').getByRole('button',{name:'Transcript',exact:true}).click();await expect(video).toHaveCount(0);await expect(page.getByRole('alert').filter({hasText:'could not be found'})).toBeVisible();await expect(page.getByRole('button',{name:'Fullscreen video',exact:true})).toHaveCount(0);await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},moved);
   await page.getByRole('button',{name:'Locate media',exact:true}).click();await expect(page.locator('.media-source span')).toHaveText(moved,{timeout:60000});await expect.poll(()=>video.evaluate(node=>node.readyState),{timeout:60000}).toBeGreaterThanOrEqual(2);
   await video.evaluate(async node=>{await node.play();node.pause();});
   const saved=readProfile(root,'jobs')[0];expect(saved.id).toBe(id);expect(saved.media.path).toBe(moved);expect(saved.tags).toEqual(['meeting']);expect((await page.evaluate(id=>window.desktop.transcript(id),id)).segments[0].text).toBe('Opening caption');
   await page.getByRole('textbox',{name:'Transcript segment 1'}).fill('Edited after relink');await page.getByRole('button',{name:'Save edits',exact:true}).click();expect((await page.evaluate(id=>window.desktop.transcript(id),id)).segments[0].text).toBe('Edited after relink');
   const persisted=readProfile(root,'jobs')[0];expect(persisted.media.path).toBe(moved);await page.locator('.transcript-editor').screenshot({path:path.join(root,'compact-player.png')});
+  for(const name of ['Empty.webm','Unplayable.webm']){
+   await page.locator('.transcript-job-list [role=option]').filter({hasText:name}).click();await expect(video).toHaveCount(0);
+   await expect(page.getByRole('alert').filter({hasText:name==='Empty.webm'?'file is empty':'could not be played'})).toBeVisible();
+   await expect(page.getByRole('textbox',{name:'Transcript segment 1'})).toHaveText('Saved text remains available');
+   await expect(page.getByRole('button',{name:'Fullscreen video',exact:true})).toHaveCount(0);
+  }
   console.log('PASS: compact/expanded video, actual HTML fullscreen, topmost captions and seek synchronization, overlay cleanup/setting, relink persistence, retained identity/text/tags and editable transcript after relink. '+root);
  }finally{await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(window=>window.destroy()));await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

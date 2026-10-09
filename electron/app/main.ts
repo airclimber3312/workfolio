@@ -286,7 +286,7 @@ app.whenReady().then(() => {
     const type=z.enum(['job','recording']).parse(kind),id=idSchema.parse(value);
     const file=type==='job'?queue.get(id).media.path:store.database.list<import('../../shared/workspace').Recording>('recordings').find(r=>r.id===id)?.path;
     if(!file)throw new Error('Media history entry not found.');
-    try{if(fs.statSync(file).isFile())return {available:true,message:''};}catch{}
+    try{const stat=fs.statSync(file);if(stat.isFile()){if(!stat.size)return {available:false,message:'The video/audio file is empty and cannot be played. Your saved transcript and notes are still available.'};return {available:true,message:''};}}catch{}
     return {available:false,message:'The original video/audio file could not be found. It may have been deleted, moved, or its drive may be disconnected. Your saved transcript and notes are still available.'};
   });
   registerBackup(handle,{database:store.database,window:()=>window!,assertIdle,lock:value=>{backupBusy=value;},notify:value=>update({backupProgress:value}),restored:next=>{

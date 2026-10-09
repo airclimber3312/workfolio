@@ -1,3 +1,4 @@
+import {captionPages} from '../../../shared/captions';
 import {BrowserWindow,screen,nativeTheme} from 'electron';
 import {z} from 'zod';
 import type {Settings,Transcript} from '../../../shared/schema';
@@ -13,8 +14,9 @@ export function registerTranscriptPlayback(handle:Handle,settings:()=>Settings,r
   if(!overlay||overlay.isDestroyed()||!loaded)return;
   const segment=transcript?.segments.find(segment=>current&&segment.start<=current.time&&current.time<segment.end);
   const text=segment?(segment.speaker?`${transcript?.speakers[segment.speaker]||segment.speaker}: `:'')+segment.text:'';
-  if(text===last)return;last=text;
-  void overlay.webContents.executeJavaScript(`document.getElementById('caption').textContent=${JSON.stringify(text)}`).catch(()=>{});
+  const progress=segment?Math.max(0,Math.min(.999999,(current!.time-segment.start)/Math.max(.001,segment.end-segment.start))):0;
+  const key=text+'|'+progress;if(key===last)return;last=key;
+  void overlay.webContents.executeJavaScript(`(()=>{const node=document.getElementById('caption'),context=document.createElement('canvas').getContext('2d');context.font=getComputedStyle(node).font;const pages=(${captionPages.toString()})(${JSON.stringify(text)},value=>context.measureText(value).width,window.innerWidth-50);node.textContent=pages[Math.min(pages.length-1,Math.floor(${progress}*pages.length))]||'';})()`).catch(()=>{});
  };
  const refresh=()=>{
   const config=settings();
@@ -25,7 +27,7 @@ export function registerTranscriptPlayback(handle:Handle,settings:()=>Settings,r
    overlay.setAlwaysOnTop(true,'screen-saver');overlay.setIgnoreMouseEvents(true);
    overlay.webContents.setWindowOpenHandler(()=>({action:'deny'}));overlay.webContents.on('will-navigate',event=>event.preventDefault());
    const dark=config.theme==='dark'||config.theme==='system'&&nativeTheme.shouldUseDarkColors;
-   const html=`<!doctype html><html lang="en"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;background:transparent;font-family:Segoe UI,sans-serif}#caption{box-sizing:border-box;margin:5px;padding:16px 22px;border-radius:14px;background:${dark?'#171a27ef':'#fffffff2'};color:${dark?'#f1f2f8':'#24263e'};font-size:${config.captionFontSize}px;line-height:1.45;text-align:center;max-height:120px;overflow:auto;box-shadow:0 3px 15px #0004}#caption:empty{display:none}</style><div id="caption" role="status"></div></html>`;
+   const html=`<!doctype html><html lang="en"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;background:transparent;font-family:Segoe UI,sans-serif}#caption{box-sizing:border-box;margin:5px;padding:12px 20px;border-radius:14px;background:${dark?'#171a2780':'#ffffff80'};color:${dark?'#f1f2f8':'#24263e'};font-size:${config.captionFontSize}px;line-height:1.35;text-align:center;white-space:pre-line;overflow:hidden;text-shadow:0 1px 2px #0004;box-shadow:0 3px 15px #0004}#caption:empty{display:none}</style><div id="caption" role="status"></div></html>`;
    const created=overlay;created.webContents.once('did-finish-load',()=>{if(overlay===created){loaded=true;paint();created.showInactive();}});
    void created.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html)).catch(()=>{if(overlay===created)close();});
   }
