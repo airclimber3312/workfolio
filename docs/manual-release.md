@@ -25,7 +25,7 @@ For only an extracted app, use `npm run package:dir` instead.
 npm run release:prepare
 ```
 
-This writes SHA256 checksums, Setup, extraction tools and numbered payload parts in `release/workfolio/v1.3.0`. The large runtime payload is split to fit GitHub's per-file limit. Download recipients should keep all assets together and run `Prepare-Workfolio-1.3.0.ps1`; add `-Extract` for an extracted app instead of Setup. The local extracted build above already works without this extra extraction step.
+This writes SHA256 checksums, Setup, extraction tools and numbered payload parts in `release/workfolio/v1.3.0`. New preparations split the large runtime payload into parts of at most 500 MB to reduce upload retries. Already published packages retain their original part sizes. Download recipients should keep all assets together and run `Prepare-Workfolio-1.3.0.ps1`; add `-Extract` for an extracted app instead of Setup. The local extracted build above already works without this extra extraction step.
 
 ## Push source for every version
 
@@ -62,4 +62,4 @@ npm run clean:artifacts -- --dry-run
 npm run clean:artifacts
 ```
 
-The guard verifies current checksums before deleting old generated versions and test results. It preserves folders used by running Workfolio processes. Close older versions and run cleanup again to remove their generated folders. Installed profile data is separate.
+The guard verifies current checksums before deleting old generated versions and test results. It preserves folders used by running Workfolio processes. Close older versions and run cleanup again to remove their generated folders. Installed profile data is separate. This cleanup is local only: it must not delete GitHub releases or tags.

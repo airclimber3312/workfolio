@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {version,installerRoot,assetsRoot}=require('./release-paths.cjs');
 (async()=>{
  const source=installerRoot,target=assetsRoot;fs.mkdirSync(target,{recursive:true});
- const payload=`workfolio-${version}-x64.nsis.7z`,installer=`Workfolio-${version}-Setup.exe`,pieceSize=1000000000;
+ const payload=`workfolio-${version}-x64.nsis.7z`,installer=`Workfolio-${version}-Setup.exe`,pieceSize=500000000;
  fs.copyFileSync(path.join(source,installer),path.join(target,installer));
  const whole=crypto.createHash('sha256'),parts=[];let index=0,written=0,handle,partHash;
  for await(const block of fs.createReadStream(path.join(source,payload),{highWaterMark:8*1024*1024})){
