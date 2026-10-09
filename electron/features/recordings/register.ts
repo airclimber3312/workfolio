@@ -16,7 +16,7 @@ import {exportLiveCaption} from './transcript';
 const mediaIdentity=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
 type Handle=(channel:string,callback:(...args:any[])=>any)=>void;
 export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDatabase,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string,tags:string[])=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,lifecycle:{beforeMediaDelete?:(file:string)=>void;mediaDeleted?:(file:string)=>void;beforeRecording?:()=>void;beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
- let recordings=database.list<Recording>('recordings').map(r=>{if(r.options.sourceAudio===undefined)r.options={...r.options,sourceAudio:r.options.sourceId?.startsWith('browser:')?r.options.systemAudio:false,systemAudio:r.options.sourceId?.startsWith('browser:')?false:r.options.systemAudio};return r;}).map(r=>r.status==='recording'?{...r,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
+ let recordings=database.list<Recording>('recordings').map(r=>{if(r.options.sourceAudio===undefined)r.options={...r.options,sourceAudio:r.options.sourceId?.startsWith('browser:')?r.options.systemAudio:false,systemAudio:r.options.sourceId?.startsWith('browser:')?false:r.options.systemAudio};return r;}).map(r=>r.status==='recording'?{...r,endedAt:r.pausedAt??r.endedAt,pausedAt:undefined,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
  let notes=database.list<Note>('notes');
  const save=()=>database.replace('recordings',recordings);
  const saveNotes=()=>database.replace('notes',notes);
@@ -88,6 +88,13 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
    active.set(recordingId,{fd,bytes:0,config,liveFailed:false});recordings.unshift(r);save();return r;
   }catch(error){if(options.transcribe)void streamingBackend.request('liveAbort',{sessionId:recordingId});throw error;}
  });
+ handle('recording:paused',(value,paused)=>{
+  const r=get(value);if(!active.has(r.id)||finishing.has(r.id))throw new Error('Recording is no longer active.');
+  const next=z.boolean().parse(paused),now=Date.now();
+  if(next&&r.pausedAt===undefined)r.pausedAt=now;
+  else if(!next&&r.pausedAt!==undefined){r.pausedDuration=(r.pausedDuration||0)+now-r.pausedAt;r.pausedAt=undefined;}
+  save();return r;
+ });
  handle('recording:append',(value,bytes)=>{
   const r=get(value),session=active.get(r.id);if(!session)throw new Error('Recording has stopped.');
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>16*1024*1024)throw new Error('Invalid recording chunk.');
@@ -107,7 +114,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   const r=get(value),session=active.get(r.id);if(!session)return r;
   finishing.add(r.id);try{
   fs.fsyncSync(session.fd);fs.closeSync(session.fd);active.delete(r.id);
-  r.status='completed';r.endedAt=Date.now();
+  r.status='completed';r.endedAt=Date.now();if(r.pausedAt!==undefined){r.pausedDuration=(r.pausedDuration||0)+r.endedAt-r.pausedAt;r.pausedAt=undefined;}
   if(r.renamePending)try{renameFiles(r,r.name);}catch(error){r.error='Media saved. Filename update failed: '+(error as Error).message;}
   save();
   if(r.options.transcribe){try{
@@ -124,5 +131,5 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  handle('recording:open',async(value)=>{const r=get(value);const error=await shell.openPath(r.path);if(error)throw new Error(error);});
  handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording')throw new Error('Stop recording before file transcription.');await enqueue(r.path,r.tags||[]);});
  registerNotes(handle,root,database,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings);
- return {attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)&&!r.segments.length).map(r=>r.id));for(const r of recordings)if(mediaIdentity(r.path)===mediaIdentity(file)){r.mediaDeleted=true;r.renamePending=false;}recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
+ return {attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)&&!r.segments.length).map(r=>r.id));for(const r of recordings)if(mediaIdentity(r.path)===mediaIdentity(file)){r.mediaDeleted=true;r.renamePending=false;}recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording'){r.status='interrupted';r.endedAt=r.pausedAt??Date.now();r.pausedAt=undefined;}save();}};
 }

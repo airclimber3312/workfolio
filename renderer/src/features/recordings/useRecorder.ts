@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CaptureOptions, Recording } from '../../../../shared/workspace';
 import type { DesktopState } from '../../hooks/useDesktop';
 
-interface Running {recorder:MediaRecorder;streams:MediaStream[];context:AudioContext;node?:AudioWorkletNode;disk:Promise<void>;live:Promise<void>;pending:number;liveStopped:boolean;stopping:boolean;flush?:()=>void;release?:()=>void}
+interface Running {recorder:MediaRecorder;streams:MediaStream[];context:AudioContext;node?:AudioWorkletNode;disk:Promise<void>;live:Promise<void>;pending:number;liveStopped:boolean;stopping:boolean;changingPause:boolean;flush?:()=>void;release?:()=>void}
 async function browserStream(sourceId:string,id:string):Promise<{stream:MediaStream;release:()=>void}>{
  // Chromium needs a media sink to pull remote audio into Web Audio; keep it muted.
  const peer=new RTCPeerConnection({iceServers:[]}),stream=new MediaStream(),sink=new Audio();sink.muted=true;sink.srcObject=stream;let unsubscribe=()=>{};
@@ -16,7 +16,7 @@ async function browserStream(sourceId:string,id:string):Promise<{stream:MediaStr
  });if(stream.getAudioTracks().length)await sink.play();return {stream,release};}catch(error){release();throw error;}
 }
 export function useRecorder(state:DesktopState){
- const [recordings,setRecordings]=useState<Recording[]>([]),[partials,setPartials]=useState<Record<string,string>>({}),[starting,setStarting]=useState(false),[finishing,setFinishing]=useState<string[]>([]);
+ const [recordings,setRecordings]=useState<Recording[]>([]),[partials,setPartials]=useState<Record<string,string>>({}),[starting,setStarting]=useState(false),[finishing,setFinishing]=useState<string[]>([]),[changingPause,setChangingPause]=useState<string[]>([]);
  const running=useRef(new Map<string,Running>());
  const refresh=async()=>{const incoming=await window.desktop.recordings();setRecordings(previous=>incoming.map(row=>{const live=previous.find(item=>item.id===row.id&&item.status==='recording');return live&&row.status==='recording'&&live.segments.length>row.segments.length?{...row,segments:live.segments}:row;}));};
  useEffect(()=>window.desktop.onUpdate(event=>{if(event.recordingsChanged)void state.run(refresh);}),[state.run]);
@@ -32,6 +32,22 @@ export function useRecorder(state:DesktopState){
    const result=await window.desktop.finishRecording(id);patch(id,result);setPartials(p=>({...p,[id]:''}));
    if(result.error)state.setError(result.error);else state.setNotice('Recording, transcript and notes saved.');
   }finally{session.release?.();running.current.delete(id);setFinishing(ids=>ids.filter(v=>v!==id));}
+ };
+ const setPaused=async(id:string,paused:boolean)=>{
+  const session=running.current.get(id);if(!session||session.stopping||session.changingPause)return;
+  session.changingPause=true;setChangingPause(ids=>[...ids,id]);
+  try{
+   if(paused&&session.recorder.state==='recording'){
+    session.recorder.pause();
+    if(session.node)await new Promise<void>(resolve=>{session.flush=resolve;session.node!.port.postMessage('pause');setTimeout(resolve,2000);});
+   }else if(!paused&&session.recorder.state==='paused'){
+    session.node?.port.postMessage('resume');session.recorder.resume();
+   }
+   patch(id,await window.desktop.setRecordingPaused(id,paused));
+  }catch(error){
+   // A failed persistence update must not leave the UI and capture in different states.
+   await stop(id);throw error;
+  }finally{session.changingPause=false;setChangingPause(ids=>ids.filter(value=>value!==id));}
  };
  const start=async(options:CaptureOptions)=>{
   setStarting(true);let recording:Recording|undefined;const streams:MediaStream[]=[];let context:AudioContext|undefined;let release:(()=>void)|undefined;
@@ -54,7 +70,7 @@ export function useRecorder(state:DesktopState){
    const preferred=options.screen?'video/webm;codecs=vp9,opus':'audio/webm;codecs=opus';const mimeType=[preferred,options.screen?'video/webm;codecs=vp8,opus':'audio/webm',options.screen?'video/webm':'audio/webm;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type));if(!mimeType)throw new Error('This runtime does not support the selected recording format.');
    if(!options.screen&&output.getVideoTracks().length)throw new Error('Audio-only capture must not contain video tracks.');
    const recorder=new MediaRecorder(output,{mimeType,...(options.screen?{videoBitsPerSecond:4000000}:{audioBitsPerSecond:128000})});
-   const session:Running={recorder,streams,context,release,disk:Promise.resolve(),live:Promise.resolve(),pending:0,liveStopped:false,stopping:false};running.current.set(id,session);
+   const session:Running={recorder,streams,context,release,disk:Promise.resolve(),live:Promise.resolve(),pending:0,liveStopped:false,stopping:false,changingPause:false};running.current.set(id,session);
    recorder.ondataavailable=e=>{if(e.data.size)session.disk=session.disk.then(async()=>{await window.desktop.appendRecording(id,new Uint8Array(await e.data.arrayBuffer()));}).catch(error=>{state.setError('Recording could not be saved: '+error.message);void state.run(()=>stop(id));});};
    recorder.onerror=()=>{state.setError('Media recording failed. Captured data will be retained.');void state.run(()=>stop(id));};
    if(options.transcribe&&hasAudio){
@@ -73,6 +89,6 @@ export function useRecorder(state:DesktopState){
   }catch(error){release?.();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));if(context&&context.state!=='closed')await context.close();if(recording){running.current.delete(recording.id);await window.desktop.finishRecording(recording.id);await refresh();}throw error;}finally{setStarting(false);}
  };
  const setTags=async(id:string,tags:string[])=>{const saved=await window.desktop.setRecordingTags(id,tags);patch(id,{tags:saved});};
- return {setTags,recordings,partials,starting,finishing,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};
+ return {setPaused,setTags,recordings,partials,starting,finishing,changingPause,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};
 }
 export type RecorderState=ReturnType<typeof useRecorder>;

@@ -11,6 +11,27 @@ vi.mock('electron',()=>({shell:{},dialog:{}}));
 vi.mock('../../electron/features/capture/register',()=>({registerCapture:()=>({attach:()=>{},bridge:{shutdown:()=>{}}})}));
 vi.mock('../../electron/features/notes/register',()=>({registerNotes:()=>{}}));
 
+it('persists independent pause clocks, validates changes, and finalizes a recording stopped while paused',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-pause-')),db=new WorkspaceDatabase(root);
+ const clock=vi.spyOn(Date,'now');
+ try{
+  const handlers=new Map<string,Function>();
+  const workspace=registerWorkspace((channel,fn)=>handlers.set(channel,fn),root,db,{} as any,()=>({...defaults,recordingDirectory:root}),()=>undefined,async()=>{},{} as any,{} as any);
+  const options={name:'Pause test',screen:false,microphone:true,systemAudio:false,transcribe:false,notes:false};
+  clock.mockReturnValue(1000);const a=await handlers.get('recording:begin')!(options),b=await handlers.get('recording:begin')!(options);
+  const pause=handlers.get('recording:paused')!;
+  clock.mockReturnValue(2000);pause(a.id,true);expect(db.list<any>('recordings').find(r=>r.id===a.id).pausedAt).toBe(2000);
+  clock.mockReturnValue(3000);pause(a.id,true);expect(a.pausedAt).toBe(2000);expect(b.pausedAt).toBeUndefined();
+  expect(()=>pause(a.id,'true')).toThrow();expect(()=>pause('invalid',true)).toThrow();
+  clock.mockReturnValue(5000);pause(a.id,false);pause(a.id,false);expect(a.pausedDuration).toBe(3000);
+  clock.mockReturnValue(6000);pause(a.id,true);clock.mockReturnValue(9000);await handlers.get('recording:finish')!(a.id);
+  expect(a.pausedAt).toBeUndefined();expect(a.pausedDuration).toBe(6000);expect(a.endedAt-a.createdAt-a.pausedDuration).toBe(2000);
+  expect(()=>pause(a.id,false)).toThrow('no longer active');
+  pause(b.id,true);clock.mockReturnValue(10000);workspace.shutdown();
+  const interrupted=db.list<any>('recordings').find(r=>r.id===b.id);expect(interrupted.status).toBe('interrupted');expect(interrupted.pausedAt).toBeUndefined();expect(interrupted.endedAt).toBe(9000);
+ }finally{clock.mockRestore();db.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
 it('saves final streaming captions only in SQLite and retains them after media deletion and restart',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-live-db-'));
  let db=new WorkspaceDatabase(root);

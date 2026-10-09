@@ -47,7 +47,7 @@ export function captureBridge(window:()=>BrowserWindow|undefined){
    const candidates=[path.join(process.env.ProgramFiles||'C:/Program Files','Google/Chrome/Application/chrome.exe'),path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Google/Chrome/Application/chrome.exe'),path.join(process.env.LOCALAPPDATA||'','Google/Chrome/Application/chrome.exe'),path.join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe'),path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')];
    const chrome=candidates.find(file=>fs.existsSync(file));
    const scopedWindow=kind==='window'&&process.platform==='win32';
-   const args=scopedWindow?['--user-data-dir='+path.join(app.getPath('userData'),'capture-browser'),'--enable-features=ApplicationAudioCaptureWin,ScreenShareDefaultAudioOn','--app='+url]:[url];
+   const args=scopedWindow?['--lang=en-US','--no-first-run','--no-default-browser-check','--user-data-dir='+path.join(app.getPath('userData'),'capture-browser-en'),'--enable-features=ApplicationAudioCaptureWin,ScreenShareDefaultAudioOn','--app='+url]:[ '--lang=en-US',url];
    if(chrome){const child=spawn(chrome,args,{windowsHide:false,shell:false,stdio:'ignore'});child.on('error',()=>void shell.openExternal(url));child.unref();}else await shell.openExternal(url);
    return url;
   },

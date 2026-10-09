@@ -4,7 +4,7 @@ export type CaptureOptions=z.infer<typeof captureOptions>;
 export interface CaptureSource {id:string;name:string;thumbnail:string;kind:'screen'|'window'|'tab';audioScope?:'tab'|'window'|'none'}
 export interface LiveSegment {start:number;end:number;text:string}
 export interface LiveResult {segments:LiveSegment[];partial:string;provider:string}
-export interface Recording {id:string;name:string;path:string;mediaDeleted?:boolean;liveExports?:string[];tags?:string[];createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
+export interface Recording {id:string;name:string;path:string;mediaDeleted?:boolean;liveExports?:string[];tags?:string[];createdAt:number;endedAt?:number;pausedAt?:number;pausedDuration?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
 export interface DeletionOptions {deleteMedia:boolean;deleteTranscript:boolean}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
 export interface ModelDownload {id:string;name:string;received:number;total?:number;unit?:'bytes'|'percent';status:'downloading'|'completed'|'interrupted'}
@@ -23,6 +23,7 @@ export interface WorkspaceAPI {
  appendRecording(id:string,bytes:Uint8Array):Promise<void>;
  liveTranscribe(id:string,samples:Float32Array):Promise<LiveResult>;
  haltLive(id:string,reason:string):Promise<void>;
+ setRecordingPaused(id:string,paused:boolean):Promise<Recording>;
  finishRecording(id:string):Promise<Recording>;
  recordings():Promise<Recording[]>;
  openRecording(id:string):Promise<void>;

@@ -15,6 +15,7 @@ import { registerWorkspace } from '../features/recordings/register';
 import { formats, settingsSchema, transcriptSchema, type Job, type BackendEvent, type LogEntry, type MediaFile } from '../../shared/schema';
 
 protocol.registerSchemesAsPrivileged(['media','noteasset'].map(scheme=>({scheme,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}})));
+app.commandLine.appendSwitch('lang','en-US');
 app.setName('Workfolio');
 app.setAppUserModelId('local.meetingtranscriber.desktop');
 if (!app.isPackaged && process.env.TRANSCRIBER_PROFILE) { const profile=path.resolve(process.env.TRANSCRIBER_PROFILE);fs.mkdirSync(profile,{recursive:true});app.setPath('userData',profile); }

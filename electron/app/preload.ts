@@ -14,6 +14,7 @@ const api: DesktopAPI = {
   appendRecording: (id,bytes) => ipcRenderer.invoke('recording:append',id,bytes),
   liveTranscribe: (id,samples) => ipcRenderer.invoke('recording:live',id,samples),
   haltLive: (id,reason) => ipcRenderer.invoke('recording:halt',id,reason),
+  setRecordingPaused: (id,paused) => ipcRenderer.invoke('recording:paused',id,paused),
   finishRecording: id => ipcRenderer.invoke('recording:finish',id),
   recordings: () => ipcRenderer.invoke('recordings'),
   openRecording: id => ipcRenderer.invoke('recording:open',id),

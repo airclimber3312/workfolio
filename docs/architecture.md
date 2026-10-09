@@ -93,3 +93,9 @@ Deletion removes the selected history and owned transcript resources while prote
 ## Completed transcript review
 
 The renderer uses `isCompletedTranscript` to gate the Transcript list, selected editor, Queue review actions and overview routing. A processing cache key is allocated before inference and is not evidence of a completed document. The editor loads only completed entries, observes completion/cache identity changes, and resets loading state when a selected job becomes unavailable. Explicit Review requests refresh the same selected entry through a request revision; pending unsaved edits are preserved when reopening that entry. Queue & history retains all job states.
+
+## Recording pause and interface locale
+
+Workfolio forces its Chromium UI locale to en-US before startup. The isolated Windows capture-browser profile also starts with --lang=en-US, without altering the user's normal Chrome/Edge profile. Tab selection stays in the normal browser to retain access to existing tabs; an already running browser controls its own native picker language. Interface dates use explicit en-US formatting. Speech-recognition language remains an independent setting.
+
+Each active recording has its own MediaRecorder pause state. The PCM worklet flushes pre-pause samples and discards audio while paused, preserving contiguous recognizer sample timestamps. Captured tracks remain connected so resuming does not require another picker. SQLite stores pausedAt and accumulated pausedDuration through validated main-process IPC. Finish accounts for an open pause; shutdown/recovery clears paused state and retains the interrupted recording. Timers exclude paused time.
