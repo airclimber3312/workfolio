@@ -1,3 +1,4 @@
+import {newTranscriptKey,mediaFingerprint} from './ownership';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {tagsSchema} from '../../../shared/tags';
@@ -30,7 +31,7 @@ export class Queue {
   setTags(id:string,tags:string[]) {this.get(id).tags=tagsSchema.parse(tags);this.save();}
   enqueue(media: MediaFile[], settings: Settings, tags:string[]=[]) {
     const normalizedTags=tagsSchema.parse(tags);
-    const jobs = media.map(file => ({tags:[...normalizedTags], id: randomUUID(), media: file, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const}));
+    const jobs = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const};});
     this.jobs.push(...jobs); this.save(); void this.pump(); return jobs;
   }
   async action(id: string, action: string, settings?: Settings) {
@@ -47,6 +48,7 @@ export class Queue {
       if (action !== 'retry' && !job.cacheKey) throw new Error('No cached result is available yet. Retry the job first.');
       if (action === 'export' && !settings) throw new Error('Export settings are required.');
       if(action==='export'&&!settings?.outputFormats.length)throw new Error('Select at least one output format.');
+      const previousSettings=job.settings;
       if (settings) {
         if (action === 'retryDiarization' || action === 'export') {
           const keys = ['outputDirectory', 'outputFormats', 'namingTemplate', 'overwrite', 'txt', 'subtitles', 'json', 'columns', ...(action === 'retryDiarization' ? ['exportAfterTranscription','diarizationModel', 'minSpeakers', 'maxSpeakers', 'exactSpeakers'] : [])];
@@ -56,8 +58,9 @@ export class Queue {
         } else job.settings = structuredClone(settings);
       }
       if (action === 'retryDiarization') job.settings.diarize = true;
-      // A full retry recalculates the cache identity; diarization/export preserve earlier stages.
-      if (action === 'retry') job.cacheKey = undefined;
+      // Reuse only this job's stages when inference settings are unchanged.
+      const inferenceKeys=['model','device','computeType','language','batchSize','beamSize','temperature','vadMethod','vadOnset','vadOffset','chunkSize','initialPrompt'];
+      if (action === 'retry') {const input=mediaFingerprint(job.media.path);if(input!==job.cacheInputIdentity||inferenceKeys.some(key=>(previousSettings as any)[key]!==(job.settings as any)[key]))job.cacheKey=newTranscriptKey();job.cacheOwnerId=job.id;job.cacheInputIdentity=input;}
       job.action = action === 'retryDiarization' ? 'retryDiarization' : action === 'export' ? 'export' : 'start';
       job.state = 'Queued'; job.progress = 0; job.error = undefined; job.startedAt = undefined; job.endedAt = undefined; job.message = 'Waiting in queue';
     }
@@ -73,6 +76,7 @@ export class Queue {
       while (this.jobs.filter(j => active.includes(j.state)).length < this.settings().concurrency) {
         const job = this.jobs.find(j => j.state === 'Queued');
         if (!job) break;
+        if(!job.cacheKey){job.cacheKey=newTranscriptKey();job.cacheOwnerId=job.id;}
         job.state = 'Preparing'; job.startedAt = Date.now(); job.endedAt = undefined; this.save();
         try {
           await this.backend.send({type: job.action || 'start', jobId: job.id, inputFile: job.media.path, settings: job.settings, cacheKey: job.cacheKey, token: job.settings.diarize ? this.store.token() : undefined});

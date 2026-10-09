@@ -81,3 +81,10 @@ Transcript viewing, editing and source-text lookup read/write SQLite directly in
 ## Note editing and Markdown
 
 Notes open read-only and use an explicit Edit checkbox. Formatted and raw Markdown views share one Tiptap document and a bounded scrolling region. The local `@tiptap/markdown` extension serializes rich changes and parses direct Markdown edits. Exact user-edited Markdown is an optional note payload field in SQLite; rendered HTML preserves rich document structure and plain text supports search and AI context. Legacy notes retain their stored HTML and derive Markdown only for viewing until content is edited. Changing views or editability does not mark a note dirty. Save remains explicit, including when Edit is turned off with pending changes.
+
+
+## Transcript ownership
+
+History identity is the job UUID, never the source video path. Each job owns a random 64-hex processing key (`cacheKey`, with `cacheOwnerId` persisted in its job payload). Queue creation supplies it to the worker, so identical videos do not merge transcripts or intermediate stages. Final documents in SQLite remain keyed by this now job-owned key. Retries reuse only their own stages when the source fingerprint and inference settings match. `ownership.ts` forks legacy documents/stages and registered shared exports before exposing history, retaining original data as migration backups. Links in notes continue to address the original job UUID. Recording captions and note documents already have independent UUID-based owners. Assistant source lists retain every valid source, including multiple transcripts of one media file.
+
+Deletion removes the selected history and owned transcript resources while protecting video/audio still referenced by another job. Shared legacy exports/cache references are defensively retained if encountered. Processing model weights are independent of history ownership and remain shared across jobs.

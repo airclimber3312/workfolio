@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {isolateTranscriptHistory} from '../features/transcription/ownership';
 import {WorkspaceDatabase} from './database';
 import { safeStorage } from 'electron';
 import { defaults, settingsSchema, type Job, type Settings } from '../../shared/schema';
@@ -12,7 +13,7 @@ export class Storage {
   jobs(): Job[] {
     const value = this.database.list<Job>('jobs');
     if (!Array.isArray(value)) return [];
-    return value.filter((j): j is Job => !!j && typeof j.id === 'string' && typeof j.media?.path === 'string' && settingsSchema.safeParse(j.settings).success).map(j=>({...j,settings:settingsSchema.parse(j.settings)})).map(j => ['Queued', 'Completed', 'Failed', 'Cancelled'].includes(j.state) ? j : {...j, state: 'Cancelled', message: 'Interrupted when the application closed; retry to resume cached stages.', endedAt: Date.now()});
+    return isolateTranscriptHistory(this.root,this.database,value.filter((j): j is Job => !!j && typeof j.id === 'string' && typeof j.media?.path === 'string' && settingsSchema.safeParse(j.settings).success).map(j=>({...j,settings:settingsSchema.parse(j.settings)})).map(j => ['Queued', 'Completed', 'Failed', 'Cancelled'].includes(j.state) ? j : {...j, state: 'Cancelled', message: 'Interrupted when the application closed; retry to resume cached stages.', endedAt: Date.now()}));
   }
   saveJobs(jobs: Job[]) { this.database.replace('jobs',jobs); }
   tokenConfigured() { return fs.existsSync(path.join(this.root, 'token.enc')); }

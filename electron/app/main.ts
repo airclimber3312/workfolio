@@ -201,14 +201,14 @@ app.whenReady().then(() => {
     const options=z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict().parse(value);
     if(jobs.some(job=>!['Completed','Failed','Cancelled'].includes(job.state)))throw new Error('Cancel jobs and wait for processing to stop before deleting.');
     const ids=new Set(jobs.map(job=>job.id)),outside=queue.jobs.filter(job=>!ids.has(job.id));
-    const plans=jobs.map(job=>{if(options.deleteMedia)workspace.assertMediaRemovable(job.media.path);return planTranscriptDeletion(store.root,store.database,job,[job,...outside],options);});
+    const plans=jobs.map(job=>{const plan=planTranscriptDeletion(store.root,store.database,job,[job,...outside],options);if(plan.deletesMedia)workspace.assertMediaRemovable(job.media.path);return plan;});
     for(let index=0;index<jobs.length;index++){
-      const job=jobs[index];plans[index]();
+      const job=jobs[index],plan=plans[index];plan.execute();
       store.database.transaction(()=>{
-        if(options.deleteMedia){workspace.forgetMedia(job.media.path);queue.markMediaDeleted(job.media.path);}
+        if(plan.deletesMedia){workspace.forgetMedia(job.media.path);queue.markMediaDeleted(job.media.path);}
         if(!retainTranscriptHistory(store.database,job,options)){workspace.detachTranscript(job.id);queue.remove(job.id);}
       });
-      if(options.deleteMedia)selected.delete(job.media.path);
+      if(plan.deletesMedia)selected.delete(job.media.path);
     }
     if(options.deleteMedia)update({recordingsChanged:true});
   };

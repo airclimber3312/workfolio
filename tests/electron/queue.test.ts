@@ -27,8 +27,8 @@ describe('job orchestration', () => {
     await queue.action(job.id,'export',{...settings,outputFormats:['json']}); await tick();
     expect(sent[1]).toMatchObject({type:'export',cacheKey:'b'.repeat(64)});
     backend.emit('event',{type:'error',jobId:job.id,message:'Export failed'});
-    await queue.action(job.id,'retry'); await tick();
-    expect(sent[2].cacheKey).toBeUndefined();
+    await queue.action(job.id,'retry',{...settings,model:'base'}); await tick();
+    expect(sent[2].cacheKey).toMatch(/^[a-f0-9]{64}$/);expect(sent[2].cacheKey).not.toBe('b'.repeat(64));
   });
   it('waits for cancellation acknowledgement before starting another GPU job', async () => {
     const {queue,backend,settings,media,sent} = setup();
@@ -55,4 +55,13 @@ it('manual export validates formats before changing a job and does not enable fu
  const {queue,backend,settings,media}=setup();const [job]=queue.enqueue([media],settings);await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'e'.repeat(64),outputs:[]});const original=structuredClone(job.settings);
  await expect(queue.action(job.id,'export',{...settings,outputFormats:[]})).rejects.toThrow('at least one');expect(job.settings).toEqual(original);
  await queue.action(job.id,'export',{...settings,exportAfterTranscription:true,outputFormats:['json']});expect(job.settings.outputFormats).toEqual(['json']);expect(job.settings.exportAfterTranscription).toBe(false);
+});
+
+it('allocates independent transcript identities and media objects for repeated input',async()=>{
+ const {queue,settings,media,sent}=setup(2);const [one,two]=queue.enqueue([media,media],settings);await tick();expect(one.id).not.toBe(two.id);expect(one.cacheKey).not.toBe(two.cacheKey);expect(one.cacheOwnerId).toBe(one.id);expect(two.cacheOwnerId).toBe(two.id);expect(one.media.path).toBe(two.media.path);expect(one.media).not.toBe(two.media);expect(sent.map(m=>m.cacheKey)).toEqual([one.cacheKey,two.cacheKey]);
+});
+
+it('keeps retry stages within one job when unchanged and replaces them after source content changes',async()=>{
+ const fs=await import('node:fs'),os=await import('node:os'),path=await import('node:path');const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-retry-'));
+ try{const {queue,backend,settings,media}=setup();const file=path.join(root,'source.wav');fs.writeFileSync(file,'first');const [job]=queue.enqueue([{...media,path:file}],settings);await tick();const key=job.cacheKey;backend.emit('event',{type:'complete',jobId:job.id,outputs:[]});await queue.action(job.id,'retry');expect(job.cacheKey).toBe(key);await tick();backend.emit('event',{type:'complete',jobId:job.id,outputs:[]});fs.writeFileSync(file,'replacement audio');await queue.action(job.id,'retry');expect(job.cacheKey).not.toBe(key);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });

@@ -6,7 +6,7 @@ import {availableNoteSources,sourceTitle} from '../../electron/features/notes/so
 import type {Recording} from '../../shared/workspace';
 
 describe('assistant media sources',()=>{
- it('includes only actual transcripts, deduplicates recordings, and cleans historical filenames',()=>{
+ it('includes only actual transcripts, keeps each transcript source distinct, and cleans historical filenames',()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-sources-'));
   try{
    const a='a'.repeat(64),b='b'.repeat(64),c='c'.repeat(64);
@@ -16,7 +16,7 @@ describe('assistant media sources',()=>{
    fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify(jobs));
    for(const key of [a,b,c]){fs.mkdirSync(path.join(root,'cache',key),{recursive:true});fs.writeFileSync(path.join(root,'cache',key,'final.json'),JSON.stringify({segments:key===c?[]:[{text:'speech'}]}));}
    const recordings=[{id:'recording',name:'Recorded meeting',path:path.join(root,'recorded.webm'),segments:[{text:'speech'}]},{id:'silent',name:'Silent',path:path.join(root,'silent.webm'),segments:[]} ] as Recording[];
-   expect(availableNoteSources(recordings,jobs,key=>JSON.parse(fs.readFileSync(path.join(root,'cache',key,'final.json'),'utf8')))).toEqual([{id:'recording',title:'Recorded meeting'},{id:'job:uploaded',title:'Kinaxis'}]);
+   expect(availableNoteSources(recordings,jobs,key=>JSON.parse(fs.readFileSync(path.join(root,'cache',key,'final.json'),'utf8')))).toEqual([{id:'recording',title:'Recorded meeting (live captions)'},{id:'job:duplicate',title:'recorded (transcript uplicate)'},{id:'job:uploaded',title:'Kinaxis (transcript uploaded)'}]);
    expect(sourceTitle('My-project-daily-Z.mp4')).toBe('My-project-daily-Z');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
  });

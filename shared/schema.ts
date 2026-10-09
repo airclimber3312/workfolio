@@ -63,7 +63,7 @@ export const transcriptSchema = z.object({ file: z.string(), duration: z.number(
 export type Transcript = z.infer<typeof transcriptSchema>;
 export interface MediaFile { path: string; name: string; size: number; duration: number; mediaType: string; audioCodec: string; videoCodec?: string; resolution?: string }
 export type JobState = 'Queued' | 'Preparing' | 'Transcribing' | 'Aligning' | 'Diarizing' | 'Exporting' | 'Completed' | 'Failed' | 'Cancelled';
-export interface Job { mediaDeleted?: boolean; tags?: string[]; id: string; media: MediaFile; settings: Settings; state: JobState; progress: number; stage: string; message: string; createdAt: number; startedAt?: number; endedAt?: number; outputs: string[]; cacheKey?: string; error?: string; action?: 'start' | 'retryDiarization' | 'export'; }
+export interface Job { mediaDeleted?: boolean; tags?: string[]; id: string; media: MediaFile; settings: Settings; state: JobState; progress: number; stage: string; message: string; createdAt: number; startedAt?: number; endedAt?: number; outputs: string[]; cacheKey?: string; cacheOwnerId?: string; cacheInputIdentity?: string; error?: string; action?: 'start' | 'retryDiarization' | 'export'; }
 export interface LogEntry { time: number; level: 'normal' | 'debug'; message: string; jobId?: string }
 export interface BackendEvent { type: string; jobId?: string; requestId?: string; stage?: string; progress?: number; message?: string; data?: unknown; outputs?: string[]; cacheKey?: string; error?: string; details?: string }
 export interface ModelInfo { name: string; cached: boolean; size: number; path: string; approximateSize: string; lastUsed?: number }
