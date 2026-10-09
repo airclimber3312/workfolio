@@ -14,7 +14,8 @@ const {readProfile}=require('./test-profile.cjs');
  const app=await electron.launch({...exe?{executablePath:exe,args:['--user-data-dir='+root]}:{args:['.']},env});
  try{
   const page=await app.firstWindow();await page.getByRole('navigation').getByRole('button',{name:'Transcript',exact:true}).click();await page.locator('.transcript-job-list [role=option]').click();
-  const video=page.locator('video');await expect.poll(()=>video.evaluate(node=>node.readyState)).toBeGreaterThanOrEqual(1);
+  const video=page.locator('video');await expect.poll(()=>video.evaluate(node=>node.readyState)).toBeGreaterThanOrEqual(2);
+  await video.evaluate(async node=>{await node.play();node.pause();node.currentTime=0;});
   const compact=await video.boundingBox();expect(compact.width).toBeLessThanOrEqual(480);expect(compact.height).toBeLessThanOrEqual(270);
   await page.getByRole('button',{name:'Expand video',exact:true}).click();expect((await video.boundingBox()).height).toBeGreaterThan(compact.height);await page.getByRole('button',{name:'Small video',exact:true}).click();
   await page.getByRole('button',{name:'Fullscreen video',exact:true}).click();await expect.poll(()=>page.evaluate(()=>!!document.fullscreenElement)).toBe(true);
@@ -27,7 +28,8 @@ const {readProfile}=require('./test-profile.cjs');
   await page.evaluate(settings=>window.desktop.saveSettings(settings),{...settings,fullscreenCaptions:false});await page.getByRole('button',{name:'Fullscreen video',exact:true}).click();await expect.poll(()=>page.evaluate(()=>!!document.fullscreenElement)).toBe(true);expect(app.windows()).toHaveLength(1);await page.evaluate(()=>document.exitFullscreen());
   // The dialog selects a renamed source; transcript identity/text/tags remain unchanged.
   fs.renameSync(original,moved);await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},moved);
-  await page.getByRole('button',{name:'Locate media',exact:true}).click();await expect(page.locator('.media-source span')).toHaveText(moved,{timeout:60000});await expect.poll(()=>video.evaluate(node=>node.readyState),{timeout:60000}).toBeGreaterThanOrEqual(1);
+  await page.getByRole('button',{name:'Locate media',exact:true}).click();await expect(page.locator('.media-source span')).toHaveText(moved,{timeout:60000});await expect.poll(()=>video.evaluate(node=>node.readyState),{timeout:60000}).toBeGreaterThanOrEqual(2);
+  await video.evaluate(async node=>{await node.play();node.pause();});
   const saved=readProfile(root,'jobs')[0];expect(saved.id).toBe(id);expect(saved.media.path).toBe(moved);expect(saved.tags).toEqual(['meeting']);expect((await page.evaluate(id=>window.desktop.transcript(id),id)).segments[0].text).toBe('Opening caption');
   await page.getByRole('textbox',{name:'Transcript segment 1'}).fill('Edited after relink');await page.getByRole('button',{name:'Save edits',exact:true}).click();expect((await page.evaluate(id=>window.desktop.transcript(id),id)).segments[0].text).toBe('Edited after relink');
   const persisted=readProfile(root,'jobs')[0];expect(persisted.media.path).toBe(moved);await page.locator('.transcript-editor').screenshot({path:path.join(root,'compact-player.png')});
