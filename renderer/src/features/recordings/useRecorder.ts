@@ -37,7 +37,7 @@ export function useRecorder(state:DesktopState){
   setStarting(true);let recording:Recording|undefined;const streams:MediaStream[]=[];let context:AudioContext|undefined;let release:(()=>void)|undefined;
   try{
    // Prepare the recognizer before accepting audio; each stream retains its decoder state.
-   recording=await window.desktop.beginRecording(options);const id=recording.id;setRecordings(list=>[recording!,...list]);
+   await window.desktop.saveSettings(state.settings);recording=await window.desktop.beginRecording(options);const id=recording.id;setRecordings(list=>[recording!,...list]);
    if(recording.warning)state.setNotice(recording.warning);
    let display:MediaStream|undefined,microphone:MediaStream|undefined,system:MediaStream|undefined;
    if(options.screen||options.sourceAudio){if(!options.sourceId)throw new Error('Choose a screen, window or Chrome tab.');if(options.sourceId.startsWith('browser:')){const connection=await browserStream(options.sourceId,id);display=connection.stream;release=connection.release;}else{await window.desktop.prepareCapture(options.sourceId,options.systemAudio);display=await navigator.mediaDevices.getDisplayMedia({video:true,audio:options.systemAudio});}streams.push(display);if((options.sourceAudio||(!options.sourceId.startsWith('browser:')&&options.systemAudio))&&!display.getAudioTracks().length)throw new Error('Audio is unavailable for this source. Choose it again with audio enabled.');}

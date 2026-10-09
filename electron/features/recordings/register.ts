@@ -116,7 +116,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   }catch(error){r.error=(error as Error).message;}}
   save(); // Finalized transcript survives closing during a first-use AI model download.
   if(r.options.notes){try{
-   const generated=await notesBackend.request('makeNotes',{text:r.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:session.config.notesModel,device:session.config.notesDevice});r.notes=generated.text;
+   const generated=await notesBackend.request('makeNotes',{text:r.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',instruction:session.config.recordingNotesPrompt,model:session.config.notesModel,device:session.config.notesDevice});r.notes=generated.text;
    notes.unshift({id:randomUUID(),title:r.name,body:r.notes,updatedAt:Date.now(),recordingId:r.id});saveNotes();
   }catch(error){r.error='Media saved. AI notes failed: '+(error as Error).message;}}
   save();return r;}finally{finishing.delete(r.id);}

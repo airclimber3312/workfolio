@@ -22,13 +22,18 @@ export class WorkspaceDatabase {
  }
  private migrate(){
   const version=Number(this.connection.prepare('PRAGMA user_version').get()?.user_version);
-  if(version>1)throw new Error('This database was created by a newer version of Workfolio.');
-  if(version===1)return;
+  if(version>2)throw new Error('This database was created by a newer version of Workfolio.');
+  if(version===2)return;
+  if(version===1){this.transaction(()=>{
+   this.connection.exec('CREATE TABLE notes_tags (owner_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE, tag TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(owner_id,tag)); CREATE INDEX notes_tag_lookup ON notes_tags(tag);');
+   const notes=this.connection.prepare('SELECT data FROM notes ORDER BY position').all().map(row=>JSON.parse(String(row.data)));
+   this.replace('notes',notes);this.connection.exec('PRAGMA user_version=2');
+  });return;}
   this.transaction(()=>{
    this.connection.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
     CREATE TABLE IF NOT EXISTS transcripts (cache_key TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));`);
    for(const name of collections)this.connection.exec(`CREATE TABLE ${name} (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));`);
-   for(const name of ['jobs','recordings'])this.connection.exec(`CREATE TABLE ${name}_tags (owner_id TEXT NOT NULL REFERENCES ${name}(id) ON DELETE CASCADE, tag TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(owner_id,tag)); CREATE INDEX ${name}_tag_lookup ON ${name}_tags(tag);`);
+   for(const name of ['jobs','recordings','notes'])this.connection.exec(`CREATE TABLE ${name}_tags (owner_id TEXT NOT NULL REFERENCES ${name}(id) ON DELETE CASCADE, tag TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(owner_id,tag)); CREATE INDEX ${name}_tag_lookup ON ${name}_tags(tag);`);
    const legacy=(file:string)=>{const target=path.join(this.root,file);return fs.existsSync(target)?JSON.parse(fs.readFileSync(target,'utf8')):undefined;};
    const settings=legacy('settings.json');if(settings)this.setSettings(settings);
    for(const name of collections){const data=legacy(name==='assets'?'note-assets/assets.json':name+'.json');if(data!==undefined){if(!Array.isArray(data))throw new Error(name+'.json is not an array.');this.replace(name,data);}}
@@ -38,15 +43,15 @@ export class WorkspaceDatabase {
     const file=path.join(cacheRoot,entry.name,'final.json');
     if(fs.existsSync(file)){if(fs.lstatSync(file).isSymbolicLink())throw new Error('Linked transcript cache cannot be migrated.');this.putTranscript(entry.name,JSON.parse(fs.readFileSync(file,'utf8')));}
    }
-   this.connection.exec('PRAGMA user_version=1');
+   this.connection.exec('PRAGMA user_version=2');
   });
  }
  list<T>(name:Collection):T[]{
   if(!collections.includes(name))throw new Error('Unknown collection.');
   const rows=this.connection.prepare(`SELECT id,data FROM ${name} ORDER BY position`).all();
-  const tagged=name==='jobs'||name==='recordings';
+  const tagged=name==='jobs'||name==='recordings'||name==='notes';
   const tags=tagged?this.connection.prepare(`SELECT tag FROM ${name}_tags WHERE owner_id=? ORDER BY position`):undefined;
-  return rows.map(row=>({...JSON.parse(String(row.data)),...(tags?{tags:tags.all(row.id).map(item=>String(item.tag))}:{})}));
+  return rows.map(row=>{const value=JSON.parse(String(row.data)),values=tags?.all(row.id).map(item=>String(item.tag));return {...value,...(values&&(name!=='notes'||values.length)?{tags:values}:{})};});
  }
  replace(name:Collection,items:{id:string;tags?:string[];[key:string]:any}[]){
   if(!collections.includes(name))throw new Error('Unknown collection.');
@@ -55,7 +60,7 @@ export class WorkspaceDatabase {
    if(ids.size!==items.length||items.some(item=>typeof item.id!=='string'||!item.id))throw new Error('Invalid or duplicate '+name+' IDs.');
    for(const row of this.connection.prepare(`SELECT id FROM ${name}`).all())if(!ids.has(String(row.id)))this.connection.prepare(`DELETE FROM ${name} WHERE id=?`).run(row.id);
    const upsert=this.connection.prepare(`INSERT INTO ${name}(id,position,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET position=excluded.position,data=excluded.data WHERE position!=excluded.position OR data!=excluded.data`);
-   const tagged=name==='jobs'||name==='recordings';
+   const tagged=name==='jobs'||name==='recordings'||name==='notes';
    items.forEach((item,index)=>{
     const {tags,...value}=item;upsert.run(item.id,index,JSON.stringify(tagged?value:item));
     if(tagged){const current=this.connection.prepare(`SELECT tag FROM ${name}_tags WHERE owner_id=? ORDER BY position`).all(item.id).map(row=>String(row.tag));const next=[...new Set(tags||[])];

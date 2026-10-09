@@ -20,6 +20,7 @@ export interface DesktopAPI extends WorkspaceAPI {
   enqueue(paths: string[], settings: Settings): Promise<Job[]>;
   jobAction(id: string, action: 'cancel' | 'retry' | 'retryDiarization' | 'export' | 'remove', settings?: Settings): Promise<void>;
   deleteJob(id:string,options:{deleteMedia:boolean;deleteTranscript:boolean}):Promise<void>;
+  deleteJobs(ids:string[],options:import('./workspace').DeletionOptions):Promise<void>;
   setJobTags(id:string,tags:string[]): Promise<void>;
   clearCompleted(options:import('./workspace').DeletionOptions,ids:string[]): Promise<void>;
   transcript(id: string): Promise<Transcript>;

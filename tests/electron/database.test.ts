@@ -5,6 +5,19 @@ import {describe,it,expect} from 'vitest';
 import {WorkspaceDatabase} from '../../electron/infrastructure/database';
 
 describe('SQLite workspace migration and persistence',()=>{
+ it('upgrades version 1 notes to indexed tags while preserving content and attachments',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-note-tags-'));let db=new WorkspaceDatabase(root);
+  try{
+   db.replace('notes',[{id:'tagged',body:'Original',assets:[{id:'image'}]}]);
+   db.connection.exec('DROP TABLE notes_tags; PRAGMA user_version=1;');
+   db.connection.prepare('UPDATE notes SET data=? WHERE id=?').run(JSON.stringify({id:'tagged',body:'Original',assets:[{id:'image'}],tags:['work']}),'tagged');
+   db.close();db=new WorkspaceDatabase(root);
+   expect(db.connection.prepare('PRAGMA user_version').get()?.user_version).toBe(2);
+   expect(db.list('notes')).toEqual([{id:'tagged',body:'Original',assets:[{id:'image'}],tags:['work']}]);
+   expect(db.connection.prepare('SELECT tag FROM notes_tags').get()?.tag).toBe('work');
+   db.replace('notes',[]);expect(db.connection.prepare('SELECT count(*) AS n FROM notes_tags').get()?.n).toBe(0);
+  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
+ });
  it('migrates notes, attachments, histories, tags and final transcripts once without modifying originals',()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-db-'));
   let db:WorkspaceDatabase|undefined;

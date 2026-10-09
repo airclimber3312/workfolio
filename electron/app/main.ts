@@ -213,6 +213,7 @@ app.whenReady().then(() => {
     if(options.deleteMedia)update({recordingsChanged:true});
   };
   handle('jobs:delete',(id,value)=>deleteJobs([queue.get(idSchema.parse(id))],value));
+  handle('jobs:deleteMany',(ids,value)=>deleteJobs([...new Set(z.array(idSchema).min(1).max(10000).parse(ids))].map(id=>queue.get(id)),value));
   handle('jobs:tags',(id,tags)=>queue.setTags(idSchema.parse(id),tagsSchema.parse(tags)));
   handle('jobs:clear', (value,ids)=>{const jobs=[...new Set(z.array(idSchema).max(10000).parse(ids))].map(id=>queue.get(id));if(jobs.some(job=>job.state!=='Completed'))throw new Error('The selected completed history changed. Reopen the confirmation dialog.');deleteJobs(jobs,value);});
   handle('transcript:get',id=>readTranscript(idSchema.parse(id)));

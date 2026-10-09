@@ -1,3 +1,4 @@
+import {tagsSchema} from '../../../shared/tags';
 import {dialog,protocol,shell,type BrowserWindow} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +18,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
  const publicAsset=({id,name,kind,url}:Asset):NoteAsset=>({id,name,kind,url});
  const types:Record<string,[NoteAsset['kind'],string]>={'.png':['image','image/png'],'.jpg':['image','image/jpeg'],'.jpeg':['image','image/jpeg'],'.webp':['image','image/webp'],'.gif':['image','image/gif'],'.wav':['audio','audio/wav'],'.mp3':['audio','audio/mpeg'],'.m4a':['audio','audio/mp4'],'.ogg':['audio','audio/ogg'],'.webm':['audio','audio/webm'],'.flac':['audio','audio/flac']};
  const assetSchema=z.object({id:uuid,name:z.string().max(300),kind:z.enum(['image','audio']),url:z.string().max(200)});
- const schema=z.object({id:uuid,title:z.string().max(200),body:z.string().max(1000000),html:z.string().max(2000000).optional(),assets:z.array(assetSchema).max(100).optional(),updatedAt:z.number(),recordingId:uuid.optional(),transcriptJobId:uuid.optional()});
+ const schema=z.object({id:uuid,title:z.string().max(200),body:z.string().max(1000000),tags:tagsSchema.optional(),html:z.string().max(2000000).optional(),assets:z.array(assetSchema).max(100).optional(),updatedAt:z.number(),recordingId:uuid.optional(),transcriptJobId:uuid.optional()});
  handle('notes',getNotes);
  handle('notes:sources',()=>availableNoteSources(getRecordings(),database.list('jobs'),key=>database.transcript(key)));
  handle('notes:modelStatus',value=>backend.request('noteModelStatus',{model:noteModelSchema.parse(value)}));

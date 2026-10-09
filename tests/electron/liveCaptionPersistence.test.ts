@@ -16,13 +16,15 @@ it('saves final streaming captions only in SQLite and retains them after media d
  let db=new WorkspaceDatabase(root);
  try{
   const handlers=new Map<string,Function>(),register=(channel:string,fn:Function)=>handlers.set(channel,fn);
-  const config={...defaults,recordingDirectory:root};
+  const config={...defaults,recordingDirectory:root,recordingNotesPrompt:'Highlight decisions and owners.'};
   const streaming={request:async(type:string)=>type==='liveStart'?{provider:'test streaming'}:{segments:[{start:0,end:1,text:'Private saved speech'}]}};
   const connect=()=>registerWorkspace(register,root,db,{} as any,()=>config,()=>undefined,async()=>{},streaming as any,{} as any);
-  connect();
-  const r=await handlers.get('recording:begin')!({name:'Meeting',screen:false,microphone:true,systemAudio:false,sourceAudio:false,transcribe:true,notes:false});
+  const notesRequest=vi.fn(async()=>({text:'Generated meeting notes'}));
+  registerWorkspace(register,root,db,{} as any,()=>config,()=>undefined,async()=>{},streaming as any,{request:notesRequest} as any);
+  const r=await handlers.get('recording:begin')!({name:'Meeting',screen:false,microphone:true,systemAudio:false,sourceAudio:false,transcribe:true,notes:true});
   handlers.get('recording:append')!(r.id,new Uint8Array([1,2,3]));
   await handlers.get('recording:finish')!(r.id);
+  expect(notesRequest).toHaveBeenCalledWith('makeNotes',expect.objectContaining({instruction:'Highlight decisions and owners.'}));
   expect(fs.existsSync(r.path.replace('.webm','.transcript.txt'))).toBe(false);
   expect(db.list<any>('recordings')[0].segments[0].text).toBe('Private saved speech');
   handlers.get('recording:tags')!(r.id,['work']);

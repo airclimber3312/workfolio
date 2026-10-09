@@ -43,6 +43,7 @@ export const settingsSchema = z.object({
   autoNotes: z.boolean().default(true),
   notesModel: noteModelSchema.default('qwen-1.5b'),
   notesDevice: z.enum(['auto','cpu','cuda']).default('auto'),
+  recordingNotesPrompt: z.string().max(4000).default(''),
   theme: z.enum(['dark', 'light', 'system']).default('light'),
   transcriptView: z.enum(['cards', 'conversation', 'flow']).default('flow'),
   concurrency: z.number().int().min(1).max(4).default(1),
