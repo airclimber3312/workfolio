@@ -29,4 +29,4 @@
 
 .recording-list{margin-top:16px;padding-top:2px}.recording-row b{font-size:13px;font-weight:500;line-height:1.5}.recording-row small{font-size:10px}.transcript-job-list b{font-size:13px;font-weight:500;line-height:1.5}.transcript-job-list small{font-size:10px}.transcript-job-list button{font-weight:400}
 
-.note-list b,.job-expand b{font-size:13px;font-weight:500;line-height:1.5}.note-list small{font-size:10px}.job-expand b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.note-list b,.job-expand b,.recent-job b{font-size:13px;font-weight:500;line-height:1.5}.note-list small{font-size:10px}.job-expand b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
