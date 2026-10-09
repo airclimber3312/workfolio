@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {it,expect} from 'vitest';
 import {WorkspaceDatabase} from '../../electron/infrastructure/database';
-import {deleteTranscriptFiles} from '../../electron/features/transcription/deletion';
+import {deleteTranscriptFiles,planTranscriptDeletion,retainTranscriptHistory} from '../../electron/features/transcription/deletion';
 import {defaults,type Job} from '../../shared/schema';
 
 function fixture(run:(root:string,db:WorkspaceDatabase,job:Job)=>void){
@@ -14,6 +14,7 @@ function fixture(run:(root:string,db:WorkspaceDatabase,job:Job)=>void){
 }
 it('history-only deletion preserves original media, exports and cached transcript',()=>fixture((root,db,job)=>{
  deleteTranscriptFiles(root,db,job,[job],{deleteMedia:false,deleteTranscript:false});expect(fs.existsSync(job.media.path)).toBe(true);expect(fs.existsSync(job.outputs[0])).toBe(true);expect(db.transcript(job.cacheKey!)).toBeTruthy();
+ expect(retainTranscriptHistory(db,job,{deleteMedia:false,deleteTranscript:false})).toBe(true);
 }));
 it('deletes transcript data and exports independently of original media',()=>fixture((root,db,job)=>{
  deleteTranscriptFiles(root,db,job,[job],{deleteMedia:false,deleteTranscript:true});expect(fs.existsSync(job.media.path)).toBe(true);expect(fs.existsSync(job.outputs[0])).toBe(false);expect(db.transcript(job.cacheKey!)).toBeUndefined();expect(fs.existsSync(path.join(root,'cache',job.cacheKey!))).toBe(false);
@@ -24,6 +25,13 @@ it('preflights shared files before deleting anything',()=>fixture((root,db,job)=
 it('deletes media independently and rejects unsafe output paths',()=>fixture((root,db,job)=>{
  expect(()=>deleteTranscriptFiles(root,db,{...job,outputs:[root]},[job],{deleteMedia:true,deleteTranscript:true})).toThrow('Invalid registered');expect(fs.existsSync(job.media.path)).toBe(true);
  deleteTranscriptFiles(root,db,job,[job],{deleteMedia:true,deleteTranscript:false});expect(fs.existsSync(job.media.path)).toBe(false);expect(fs.existsSync(job.outputs[0])).toBe(true);expect(db.transcript(job.cacheKey!)).toBeTruthy();
+ expect(retainTranscriptHistory(db,job,{deleteMedia:true,deleteTranscript:false})).toBe(true);
+}));
+it('batch preflight does not mutate an earlier valid job when a later file is unsafe',()=>fixture((root,db,job)=>{
+ const execute=planTranscriptDeletion(root,db,job,[job],{deleteMedia:true,deleteTranscript:true});
+ expect(()=>planTranscriptDeletion(root,db,{...job,id:'bad',outputs:[root]},[{...job,id:'bad'}],{deleteMedia:true,deleteTranscript:true})).toThrow();
+ expect(fs.existsSync(job.media.path)).toBe(true);expect(db.transcript(job.cacheKey!)).toBeTruthy();
+ execute();expect(retainTranscriptHistory(db,job,{deleteMedia:true,deleteTranscript:true})).toBe(false);
 }));
 
 it('rejects linked cache content before deleting registered exports or source files',()=>fixture((root,db,job)=>{

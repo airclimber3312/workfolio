@@ -13,7 +13,7 @@ export function exportSettings(job: Job, state: DesktopState) {
 }
 export function Jobs({state, openTranscript, visible=true}: {state: DesktopState; openTranscript: (id: string) => void; visible?:boolean}) {
   const [now,setNow]=useState(Date.now()),[query,setQuery]=useState(''),[filter,setFilter]=useState<HistoryFilter>('all'),[sort,setSort]=useState<HistorySort>('recent'),[page,setPage]=useState(1),[size,setSize]=useState(20),[expanded,setExpanded]=useState<Set<string>>(()=>new Set());
-  const [deleting,setDeleting]=useState<Job>();
+  const [deleting,setDeleting]=useState<Job>(),[clearing,setClearing]=useState<Job[]>();
   const jobs=state.jobs;
   const completed=jobs.filter(j=>j.state==='Completed').length;
   const processing=jobs.filter(j=>isProcessing(j)).length;
@@ -21,7 +21,7 @@ export function Jobs({state, openTranscript, visible=true}: {state: DesktopState
   const history=useMemo(()=>jobHistory(jobs,{query,filter,sort,page,size}),[jobs,query,filter,sort,page,size]);
   useEffect(()=>{if(page!==history.page)setPage(history.page);},[history.page,page]);
   const changeFilter=(value:HistoryFilter)=>{setFilter(value);setPage(1);};
-  return <><Card title="Queue & history" description={`Up to ${state.settings.concurrency} heavy job${state.settings.concurrency===1?'':'s'} at a time. Successful stages stay cached.`} actions={<button onClick={()=>void state.run(()=>window.desktop.clearCompleted())} disabled={!completed}>Clear completed</button>}>
+  return <><Card title="Queue & history" description={`Up to ${state.settings.concurrency} heavy job${state.settings.concurrency===1?'':'s'} at a time. Successful stages stay cached.`} actions={<button onClick={()=>setClearing(jobs.filter(job=>job.state==='Completed'))} disabled={!completed}>Clear history</button>}>
     <div className="queue-counts"><span>{jobs.filter(j=>j.state==='Queued').length} queued</span><span>{processing} processing</span><span>{completed} completed</span><span>{jobs.filter(j=>j.state==='Failed').length} failed</span></div>
     <div className="history-toolbar"><label className="search-box"><Search size={16}/><input aria-label="Search transcription history" placeholder="Search names, status or #tags..." value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/></label><select aria-label="Filter transcription history" value={filter} onChange={e=>changeFilter(e.target.value as HistoryFilter)}><option value="all">All jobs</option><option value="active">Queued & processing</option><option value="Completed">Completed</option><option value="Failed">Failed</option><option value="Cancelled">Cancelled</option></select><select aria-label="Sort transcription history" value={sort} onChange={e=>{setSort(e.target.value as HistorySort);setPage(1);}}><option value="recent">Newest first</option><option value="oldest">Oldest first</option><option value="name">File name</option></select></div>
     {!history.total&&<div className="empty-state"><FileText size={30}/><h3>{jobs.length?'No matching jobs':'Your queue is empty'}</h3><p>{jobs.length?'Try a different search or filter.':'Add audio or video in New transcription.'}</p>{jobs.length>0&&<button onClick={()=>{setQuery('');changeFilter('all');}}>Reset search & filter</button>}</div>}
@@ -46,5 +46,5 @@ export function Jobs({state, openTranscript, visible=true}: {state: DesktopState
         </article>;
       })}</div>
     <div className="history-pagination"><small role="status">{history.total?`${(history.page-1)*size+1}-${Math.min(history.page*size,history.total)} of ${history.total} jobs`:'0 jobs'}{query||filter!=='all'?` (of ${jobs.length} total)`:''}</small><label>Rows<select aria-label="Jobs per page" value={size} onChange={e=>{setSize(Number(e.target.value));setPage(1);}}>{[20,50,100].map(value=><option key={value} value={value}>{value}</option>)}</select></label><button aria-label="Previous history page" disabled={history.page<=1} onClick={()=>setPage(history.page-1)}>Previous</button><span>Page {history.page} of {history.pages}</span><button aria-label="Next history page" disabled={history.page>=history.pages} onClick={()=>setPage(history.page+1)}>Next</button></div>
-    </Card>{deleting&&<DeleteTranscript job={deleting} state={state} onClose={()=>setDeleting(undefined)}/>}</>;
+    </Card>{clearing&&<DeleteTranscript jobs={clearing} state={state} onClose={()=>setClearing(undefined)}/>}{deleting&&<DeleteTranscript job={deleting} state={state} onClose={()=>setDeleting(undefined)}/>}</>;
 }

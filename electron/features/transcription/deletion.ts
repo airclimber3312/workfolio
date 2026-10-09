@@ -23,7 +23,7 @@ function safeCache(root:string,key:string){
 }
 
 /** Preflight all exact registered paths before any irreversible file operation. */
-export function deleteTranscriptFiles(root:string,database:WorkspaceDatabase,job:Job,jobs:Job[],options:DeleteTranscriptOptions){
+export function planTranscriptDeletion(root:string,database:WorkspaceDatabase,job:Job,jobs:Job[],options:DeleteTranscriptOptions){
  const others=jobs.filter(other=>other.id!==job.id);
  if(options.deleteTranscript&&job.cacheKey&&others.some(other=>other.cacheKey===job.cacheKey||(identity(other.media.path)===identity(job.media.path)&&['Queued','Preparing','Transcribing','Aligning','Diarizing','Exporting'].includes(other.state))))throw new Error('Another job uses this transcript cache. Delete history only, or keep transcript data.');
  const files:string[]=[];
@@ -38,7 +38,11 @@ export function deleteTranscriptFiles(root:string,database:WorkspaceDatabase,job
   regular(file);
  }
  const cache=options.deleteTranscript&&job.cacheKey?safeCache(root,job.cacheKey):undefined;
- for(const file of unique){regular(file);try{fs.unlinkSync(file);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}}
- if(cache&&fs.existsSync(cache))fs.rmSync(cache,{recursive:true});
- if(options.deleteTranscript&&job.cacheKey)database.deleteTranscript(job.cacheKey);
+ return ()=>{
+  for(const file of unique){regular(file);try{fs.unlinkSync(file);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}}
+  if(cache&&fs.existsSync(cache))fs.rmSync(cache,{recursive:true});
+  if(options.deleteTranscript&&job.cacheKey)database.deleteTranscript(job.cacheKey);
+ };
 }
+export function deleteTranscriptFiles(root:string,database:WorkspaceDatabase,job:Job,jobs:Job[],options:DeleteTranscriptOptions){planTranscriptDeletion(root,database,job,jobs,options)();}
+export function retainTranscriptHistory(database:WorkspaceDatabase,job:Job,options:DeleteTranscriptOptions){return !options.deleteTranscript&&!!job.cacheKey&&!!database.transcript(job.cacheKey);}

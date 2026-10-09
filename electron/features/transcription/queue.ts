@@ -23,6 +23,7 @@ export class Queue {
     for(const job of this.jobs)if(path.resolve(job.media.path)===path.resolve(oldPath))job.media={...job.media,path:newPath,name:path.basename(newPath)};
     this.save();
   }
+  markMediaDeleted(file:string){for(const job of this.jobs)if(path.resolve(job.media.path).toLowerCase()===path.resolve(file).toLowerCase())job.mediaDeleted=true;this.save();}
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
   save() { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);} this.notify(this.jobs); }
@@ -39,6 +40,7 @@ export class Queue {
       else if (active.includes(job.state)) { job.message = 'Cancelling…'; await this.backend.send({type: 'cancel', jobId: id}); }
     } else if (action === 'remove') {
       if (active.includes(job.state)) throw new Error('Cancel this job before removing it.');
+      if(job.cacheKey&&this.store.database.transcript(job.cacheKey))throw new Error('Use Delete and explicitly select transcript deletion. Retained transcripts must stay in history.');
       this.jobs = this.jobs.filter(j => j.id !== id);
     } else {
       if (active.includes(job.state) || job.state === 'Queued') throw new Error('Job is already queued or processing.');
@@ -62,7 +64,7 @@ export class Queue {
     this.save(); void this.pump();
   }
   remove(id:string){const next=this.jobs.filter(job=>job.id!==id);this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);}
-  clearCompleted() { this.jobs = this.jobs.filter(j => j.state !== 'Completed'); this.save(); }
+  clearCompleted() { this.jobs = this.jobs.filter(j => j.state !== 'Completed'||!!j.cacheKey&&!!this.store.database.transcript(j.cacheKey)); this.save(); }
   shutdown() { this.shuttingDown = true; }
   async pump() {
     if (this.pumping || this.shuttingDown) return;

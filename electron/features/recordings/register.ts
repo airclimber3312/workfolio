@@ -1,4 +1,4 @@
-import { shell, type BrowserWindow } from 'electron';
+import { dialog, shell, type BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -11,10 +11,11 @@ import { captureOptions, type Recording, type Note, type LiveResult } from '../.
 import { registerNotes } from '../notes/register';
 import {registerCapture} from '../capture/register';
 import {recordingFiles,recordingMediaPath,renameRecordingFiles} from './files';
+import {exportLiveCaption} from './transcript';
 
 const mediaIdentity=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
 type Handle=(channel:string,callback:(...args:any[])=>any)=>void;
-export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDatabase,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string,tags:string[])=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,lifecycle:{beforeRecording?:()=>void;beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
+export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDatabase,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow|undefined,enqueue:(file:string,tags:string[])=>Promise<void>,streamingBackend:Backend,notesBackend:Backend,lifecycle:{beforeMediaDelete?:(file:string)=>void;mediaDeleted?:(file:string)=>void;beforeRecording?:()=>void;beforeRename:(file:string)=>void;renamed:(oldPath:string,newPath:string)=>void}={beforeRename:()=>{},renamed:()=>{}}) {
  let recordings=database.list<Recording>('recordings').map(r=>{if(r.options.sourceAudio===undefined)r.options={...r.options,sourceAudio:r.options.sourceId?.startsWith('browser:')?r.options.systemAudio:false,systemAudio:r.options.sourceId?.startsWith('browser:')?false:r.options.systemAudio};return r;}).map(r=>r.status==='recording'?{...r,status:'interrupted' as const,error:'Recording interrupted when the app closed. The captured media is retained.'}:r);
  let notes=database.list<Note>('notes');
  const save=()=>database.replace('recordings',recordings);
@@ -25,15 +26,38 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  const get=(value:unknown)=>{const r=recordings.find(r=>r.id===id.parse(value));if(!r)throw new Error('Recording not found.');return r;};
  const {attach,bridge}=registerCapture(handle,window);
  handle('recordings',()=>recordings);
- handle('recording:delete',value=>{const r=get(value);if(active.has(r.id)||finishing.has(r.id))throw new Error('Stop recording and wait for saving and AI notes to finish before removing it.');recordings=recordings.filter(item=>item.id!==r.id);notes=notes.map(note=>{if(note.recordingId!==r.id)return note;const {recordingId,...detached}=note;return detached;});save();saveNotes();});
- handle('recordings:delete',(values,removeFiles)=>{
-  const ids=[...new Set(z.array(id).min(1).max(1000).parse(values))],files=z.boolean().parse(removeFiles),selected=ids.map(get);
+ const deleteRecordings=(values:unknown,value:unknown)=>{
+  const ids=[...new Set(z.array(id).min(1).max(1000).parse(values))],options=z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict().parse(value),selected=ids.map(get);
   if(selected.some(r=>active.has(r.id)||finishing.has(r.id)))throw new Error('Stop selected recordings and wait for saving and AI notes before deleting.');
-  const paths=files?selected.map(r=>recordingFiles(r)):selected.map(()=>[]);
+  const paths=selected.map(r=>{
+   if(options.deleteMedia)lifecycle.beforeMediaDelete?.(r.path);
+   const files=[...(options.deleteMedia?recordingFiles(r,'media'):[]),...(options.deleteTranscript?recordingFiles(r,'transcript'):[]),...(options.deleteTranscript?r.liveExports||[]:[])];
+   for(const file of files){
+    if(!path.isAbsolute(file)||recordings.some(other=>!ids.includes(other.id)&&(mediaIdentity(other.path)===mediaIdentity(file)||other.liveExports?.some(output=>mediaIdentity(output)===mediaIdentity(file)))))throw new Error('Another recording references this file.');
+    if(fs.existsSync(file)&&(!fs.lstatSync(file).isFile()||fs.lstatSync(file).isSymbolicLink()))throw new Error('Refusing to delete a linked or non-regular recording export.');
+    if(fs.existsSync(path.dirname(file))&&fs.realpathSync(path.dirname(file)).toLowerCase()!==path.resolve(path.dirname(file)).toLowerCase())throw new Error('Refusing deletion through a linked recording folder.');
+   }
+   return files;
+  });
   for(let index=0;index<selected.length;index++){
     for(const file of paths[index])try{fs.unlinkSync(file);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
-    const r=selected[index];recordings=recordings.filter(item=>item.id!==r.id);notes=notes.map(note=>{if(note.recordingId!==r.id)return note;const {recordingId,...detached}=note;return detached;});save();saveNotes();
+    const r=selected[index];if(options.deleteMedia){r.mediaDeleted=true;lifecycle.mediaDeleted?.(r.path);}
+    if(options.deleteTranscript){r.segments=[];r.liveExports=[];}
+    if(!r.segments.length){recordings=recordings.filter(item=>item.id!==r.id);notes=notes.map(note=>{if(note.recordingId!==r.id)return note;const {recordingId,...detached}=note;return detached;});}
+    save();saveNotes();
   }
+ };
+ handle('recording:delete',value=>deleteRecordings([value],{deleteMedia:false,deleteTranscript:false}));
+ handle('recordings:delete',deleteRecordings);
+ handle('recording:export',async(value,type)=>{
+  const r=get(value),format=z.enum(['txt','srt','json']).parse(type);
+  if(active.has(r.id)||finishing.has(r.id))throw new Error('Stop recording and wait for saving before exporting.');
+  if(!r.segments.length)throw new Error('No live transcript is available.');
+  const result=await dialog.showSaveDialog(window()!,{title:'Export live transcript',defaultPath:path.join(path.dirname(r.path),path.basename(r.path,'.webm')+'.transcript.'+format),filters:[{name:format.toUpperCase(),extensions:[format]}]});
+  if(result.canceled||!result.filePath)return null;
+  if(path.extname(result.filePath).toLowerCase()!=='.'+format)throw new Error('Choose a file with the selected transcript extension.');
+  if(recordings.some(other=>mediaIdentity(other.path)===mediaIdentity(result.filePath!)))throw new Error('Cannot overwrite recorded media.');
+  fs.writeFileSync(result.filePath,exportLiveCaption(r.segments,format),'utf8');r.liveExports=[...new Set([...(r.liveExports||[]),result.filePath])];save();return result.filePath;
  });
  handle('recording:folder',async value=>{const folder=value===undefined?settings().recordingDirectory:path.dirname(get(value).path);if(!folder)throw new Error('Choose a recording folder in Settings.');fs.mkdirSync(folder,{recursive:true});const error=await shell.openPath(folder);if(error)throw new Error(error);});
  const renameFiles=(r:Recording,name:string)=>{const oldPath=r.path;lifecycle.beforeRename(oldPath);r.path=renameRecordingFiles(r,name);r.managedPath=r.path;r.renamePending=false;if(r.error?.startsWith('Media saved. Filename update failed:')||r.error?.startsWith('Filename update failed:'))r.error=undefined;if(r.path!==oldPath)lifecycle.renamed(oldPath,r.path);};
@@ -43,7 +67,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   const r=get(value),next=z.string().trim().min(1).max(160).parse(name);
   if(finishing.has(r.id))throw new Error('Wait for recording saving and AI notes to finish before renaming.');
   if(active.has(r.id))r.renamePending=r.renamePending||next!==r.name||!r.managedPath;
-  else renameFiles(r,next);
+  else if(!r.mediaDeleted)renameFiles(r,next);
   r.name=next;r.options.name=next;for(const note of notes)if(note.recordingId===r.id)note.title=next;save();saveNotes();return r;
  });
  handle('recording:begin',async(value)=>{
@@ -90,7 +114,6 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
    if(session.liveFailed)await streamingBackend.request('liveAbort',{sessionId:r.id});
    else {const result:LiveResult=await streamingBackend.request('liveFinish',{sessionId:r.id});r.segments.push(...result.segments);}
   }catch(error){r.error=(error as Error).message;}}
-  fs.writeFileSync(r.path.replace(/\.webm$/,'.transcript.txt'),r.segments.map(s=>`(${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}) ${s.text}`).join(' '),'utf8');
   save(); // Finalized transcript survives closing during a first-use AI model download.
   if(r.options.notes){try{
    const generated=await notesBackend.request('makeNotes',{text:r.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:session.config.notesModel,device:session.config.notesDevice});r.notes=generated.text;
@@ -101,5 +124,5 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  handle('recording:open',async(value)=>{const r=get(value);const error=await shell.openPath(r.path);if(error)throw new Error(error);});
  handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording')throw new Error('Stop recording before file transcription.');await enqueue(r.path,r.tags||[]);});
  registerNotes(handle,root,database,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings);
- return {attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)).map(r=>r.id));recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
+ return {attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)&&!r.segments.length).map(r=>r.id));for(const r of recordings)if(mediaIdentity(r.path)===mediaIdentity(file)){r.mediaDeleted=true;r.renamePending=false;}recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording')r.status='interrupted';save();}};
 }

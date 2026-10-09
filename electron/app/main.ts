@@ -8,11 +8,11 @@ import {tagsSchema} from '../../shared/tags';
 import { Backend } from '../infrastructure/backend';
 import {LocalNoteRuntime} from '../features/notes/localRuntime';
 import {registerModelLibrary} from '../features/models/register';
-import {deleteTranscriptFiles} from '../features/transcription/deletion';
+import {planTranscriptDeletion,retainTranscriptHistory} from '../features/transcription/deletion';
 import { Queue } from '../features/transcription/queue';
 import { Storage } from '../infrastructure/storage';
 import { registerWorkspace } from '../features/recordings/register';
-import { formats, settingsSchema, transcriptSchema, type BackendEvent, type LogEntry, type MediaFile } from '../../shared/schema';
+import { formats, settingsSchema, transcriptSchema, type Job, type BackendEvent, type LogEntry, type MediaFile } from '../../shared/schema';
 
 protocol.registerSchemesAsPrivileged(['media','noteasset'].map(scheme=>({scheme,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}})));
 app.setName('Workfolio');
@@ -197,16 +197,24 @@ app.whenReady().then(() => {
     if (parsed && (action==='export'||parsed.exportAfterTranscription) && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
     return queue.action(id, action, parsed);
   });
-  handle('jobs:delete',(id,value)=>{
-    const job=queue.get(idSchema.parse(id)),options=z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict().parse(value);
-    if(!['Completed','Failed','Cancelled'].includes(job.state))throw new Error('Cancel this job and wait for processing to stop before deleting.');
-    if(options.deleteMedia)workspace.assertMediaRemovable(job.media.path);
-    deleteTranscriptFiles(store.root,store.database,job,queue.jobs,options);
-    store.database.transaction(()=>{workspace.detachTranscript(job.id);if(options.deleteMedia)workspace.forgetMedia(job.media.path);queue.remove(job.id);});
-    if(options.deleteMedia){selected.delete(job.media.path);update({recordingsChanged:true});}
-  });
+  const deleteJobs=(jobs:Job[],value:unknown)=>{
+    const options=z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict().parse(value);
+    if(jobs.some(job=>!['Completed','Failed','Cancelled'].includes(job.state)))throw new Error('Cancel jobs and wait for processing to stop before deleting.');
+    const ids=new Set(jobs.map(job=>job.id)),outside=queue.jobs.filter(job=>!ids.has(job.id));
+    const plans=jobs.map(job=>{if(options.deleteMedia)workspace.assertMediaRemovable(job.media.path);return planTranscriptDeletion(store.root,store.database,job,[job,...outside],options);});
+    for(let index=0;index<jobs.length;index++){
+      const job=jobs[index];plans[index]();
+      store.database.transaction(()=>{
+        if(options.deleteMedia){workspace.forgetMedia(job.media.path);queue.markMediaDeleted(job.media.path);}
+        if(!retainTranscriptHistory(store.database,job,options)){workspace.detachTranscript(job.id);queue.remove(job.id);}
+      });
+      if(options.deleteMedia)selected.delete(job.media.path);
+    }
+    if(options.deleteMedia)update({recordingsChanged:true});
+  };
+  handle('jobs:delete',(id,value)=>deleteJobs([queue.get(idSchema.parse(id))],value));
   handle('jobs:tags',(id,tags)=>queue.setTags(idSchema.parse(id),tagsSchema.parse(tags)));
-  handle('jobs:clear', () => store.database.transaction(()=>{for(const job of queue.jobs.filter(job=>job.state==='Completed'))workspace.detachTranscript(job.id);queue.clearCompleted();}));
+  handle('jobs:clear', (value,ids)=>{const jobs=[...new Set(z.array(idSchema).max(10000).parse(ids))].map(id=>queue.get(id));if(jobs.some(job=>job.state!=='Completed'))throw new Error('The selected completed history changed. Reopen the confirmation dialog.');deleteJobs(jobs,value);});
   handle('transcript:get',id=>readTranscript(idSchema.parse(id)));
   handle('transcript:save', async (id, value) => {
     const job = queue.get(idSchema.parse(id)); const transcript = transcriptSchema.parse(value);
@@ -261,7 +269,7 @@ app.whenReady().then(() => {
   const workspace=registerWorkspace(handle,store.root,store.database,backend,()=>settings,()=>window,async (file,tags)=>{
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
-  },streamingBackend,notesBackend,{beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
+  },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const createWindow = () => {
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));

@@ -3,11 +3,11 @@ import path from 'node:path';
 import type {Recording} from '../../../shared/workspace';
 
 /** Only recorder-created media and its exact live-transcript sidecar are removable. */
-export function recordingFiles(recording:Recording):string[] {
+export function recordingFiles(recording:Recording,part:'all'|'media'|'transcript'='all'):string[] {
   const media=path.resolve(recording.path);
   if(!path.isAbsolute(recording.path)||(!path.basename(media).endsWith('-'+recording.id+'.webm')&&(recording.managedPath!==recording.path||path.extname(media)!=='.webm')))throw new Error('This recording path cannot be safely deleted. Remove it from history and manage the file manually.');
   const folder=path.dirname(media);
-  const files=[media,media.replace(/\.webm$/,'.transcript.txt')];
+  const files=part==='media'?[media]:part==='transcript'?[media.replace(/\.webm$/,'.transcript.txt')]:[media,media.replace(/\.webm$/,'.transcript.txt')];
   for(const file of files){
     if(path.dirname(file)!==folder)throw new Error('Invalid recording file path.');
     if(fs.existsSync(file)){

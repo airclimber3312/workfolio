@@ -4,7 +4,8 @@ export type CaptureOptions=z.infer<typeof captureOptions>;
 export interface CaptureSource {id:string;name:string;thumbnail:string;kind:'screen'|'window'|'tab';audioScope?:'tab'|'window'|'none'}
 export interface LiveSegment {start:number;end:number;text:string}
 export interface LiveResult {segments:LiveSegment[];partial:string;provider:string}
-export interface Recording {id:string;name:string;path:string;tags?:string[];createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
+export interface Recording {id:string;name:string;path:string;mediaDeleted?:boolean;liveExports?:string[];tags?:string[];createdAt:number;endedAt?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
+export interface DeletionOptions {deleteMedia:boolean;deleteTranscript:boolean}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
 export interface ModelDownload {id:string;name:string;received:number;total?:number;unit?:'bytes'|'percent';status:'downloading'|'completed'|'interrupted'}
 export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'custom';
@@ -30,7 +31,8 @@ export interface WorkspaceAPI {
  renameRecording(id:string,name:string):Promise<Recording>;
  setRecordingTags(id:string,tags:string[]):Promise<string[]>;
  deleteRecording(id:string):Promise<void>;
- deleteRecordings(ids:string[],deleteFiles:boolean):Promise<void>;
+ deleteRecordings(ids:string[],options:DeletionOptions):Promise<void>;
+ exportLiveTranscript(id:string,format:'txt'|'srt'|'json'):Promise<string|null>;
  createTranscriptNote(jobId:string):Promise<Note>;
  noteSources():Promise<{id:string;title:string}[]>;
  noteModelStatus(model:string):Promise<{installed:boolean;message:string}>;
