@@ -74,3 +74,10 @@ it('keeps the saved transcript revision stable across export states and failures
  backend.emit('event',{type:'error',jobId:job.id,message:'Destination is read-only'});expect(job.state).toBe('Failed');expect(job.transcriptCompletedAt).toBe(revision);
  await queue.action(job.id,'export',settings);await tick();backend.emit('event',{type:'complete',jobId:job.id,outputs:['out.txt']});expect(job.transcriptCompletedAt).toBe(revision);
 });
+
+it('relinks one transcript source without changing other histories sharing the original media',async()=>{
+ const {queue,backend,settings,media}=setup(2);const [one,two]=queue.enqueue([media,media],settings);await tick();
+ for(const job of [one,two])backend.emit('event',{type:'complete',jobId:job.id,outputs:[]});
+ const identity=one.cacheKey;queue.relinkMedia(one.id,{...media,path:'F:\\moved.wav',name:'moved.wav'});
+ expect(queue.get(one.id).media.path).toBe('F:\\moved.wav');expect(queue.get(one.id).cacheKey).toBe(identity);expect(queue.get(two.id).media.path).toBe(media.path);expect(queue.get(two.id).id).toBe(two.id);
+});

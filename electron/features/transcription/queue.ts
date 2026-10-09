@@ -27,6 +27,10 @@ export class Queue {
     for(const job of this.jobs)if(path.resolve(job.media.path)===path.resolve(oldPath))job.media={...job.media,path:newPath,name:path.basename(newPath)};
     this.save();
   }
+  relinkMedia(id:string,media:MediaFile){
+    const next=this.jobs.map(job=>job.id===id?{...job,media:{...media},mediaDeleted:false}:job);
+    this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
+  }
   markMediaDeleted(file:string){for(const job of this.jobs)if(path.resolve(job.media.path).toLowerCase()===path.resolve(file).toLowerCase())job.mediaDeleted=true;this.save();}
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }

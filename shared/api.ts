@@ -23,6 +23,8 @@ export interface DesktopAPI extends WorkspaceAPI {
   deleteJobs(ids:string[],options:import('./workspace').DeletionOptions):Promise<void>;
   setJobTags(id:string,tags:string[]): Promise<void>;
   clearCompleted(options:import('./workspace').DeletionOptions,ids:string[]): Promise<void>;
+  relinkTranscript(id:string):Promise<MediaFile|null>;
+  transcriptPlayback(value:{id:string;time:number}|null):Promise<void>;
   transcript(id: string): Promise<Transcript>;
   saveTranscript(id: string, transcript: Transcript): Promise<void>;
   openPath(path: string, action: 'file' | 'folder' | 'copy'): Promise<void>;

@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DesktopAPI } from '../../shared/api';
 
 const api: DesktopAPI = {
+  relinkTranscript:id=>ipcRenderer.invoke('transcript:relink',id),
+  transcriptPlayback:value=>ipcRenderer.invoke('transcript:playback',value),
   mediaAvailability:(kind,id)=>ipcRenderer.invoke('media:availability',kind,id),
   backupWorkspace:()=>ipcRenderer.invoke('workspace:backup'),
   restoreWorkspace:()=>ipcRenderer.invoke('workspace:restore'),

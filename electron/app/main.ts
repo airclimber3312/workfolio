@@ -1,3 +1,5 @@
+import {registerTranscriptPlayback} from '../features/transcription/playback';
+import {registerTranscriptRelink} from '../features/transcription/relink';
 import {registerBackup} from '../features/backup/register';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { spawn } from 'node:child_process';
@@ -125,7 +127,8 @@ app.whenReady().then(() => {
       if (process.platform === 'win32' && path.extname(executable).toLowerCase() !== '.exe') throw new Error('Choose an executable (.exe), not a command or script.');
     }
     const restart = next.pythonPath !== settings.pythonPath;
-    settings = store.saveSettings(next); nativeTheme.themeSource = settings.theme;
+    const captionsChanged=next.fullscreenCaptions!==settings.fullscreenCaptions||next.captionPosition!==settings.captionPosition||next.captionFontSize!==settings.captionFontSize||next.theme!==settings.theme;
+    settings = store.saveSettings(next); nativeTheme.themeSource = settings.theme;if(captionsChanged)playback.settingsChanged();
     if (restart) { backend.restart(); streamingBackend.restart(); notesBackend.restart(); }
     void queue.pump(); return settings;
   }
@@ -226,7 +229,7 @@ app.whenReady().then(() => {
     const job = queue.get(idSchema.parse(id)); const transcript = transcriptSchema.parse(value);
     if (queue.busy() && ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'].includes(job.state)) throw new Error('Wait for this job to finish before saving edits.');
     if (!job.cacheKey || transcript.file !== job.media.path) throw new Error('Transcript does not match the job.');
-    store.database.putTranscript(job.cacheKey,transcript); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
+    store.database.putTranscript(job.cacheKey,transcript); playback.transcriptChanged(job.id); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
   });
   handle('path:open', async (file, value) => {
     z.string().parse(file); const action = z.enum(['file', 'folder', 'copy']).parse(value);
@@ -277,6 +280,8 @@ app.whenReady().then(() => {
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const assertIdle=()=>{if(queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
+  const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
+  registerTranscriptRelink(handle,queue,store.database,backend,()=>settings,()=>window!,selected);
   handle('media:availability',(kind,value)=>{
     const type=z.enum(['job','recording']).parse(kind),id=idSchema.parse(value);
     const file=type==='job'?queue.get(id).media.path:store.database.list<import('../../shared/workspace').Recording>('recordings').find(r=>r.id===id)?.path;
@@ -296,8 +301,8 @@ app.whenReady().then(() => {
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.once('ready-to-show',()=>{window?.show();window?.focus();});
     window.webContents.on('will-navigate', event => event.preventDefault());
-    window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
-    workspace.attach();
+    window.webContents.session.setPermissionRequestHandler((_webContents,_permission,callback)=>callback(false));
+    workspace.attach();playback.attach(window);
     window.on('close',event=>{if(backupBusy){event.preventDefault();return;}if(!shuttingDown&&workspace.activeCount()){event.preventDefault();void dialog.showMessageBox(window!,{type:'question',buttons:['Keep recording','Close and retain captured media'],defaultId:0,cancelId:0,message:'Recordings are still running.',detail:'Stop recordings in the studio to finalize transcripts and AI notes.'}).then(result=>{if(result.response===1){workspace.shutdown();app.quit();}});}});
     if (!app.isPackaged && process.env.TRANSCRIBER_DEV === '1') void window.loadURL('http://127.0.0.1:5173');
     else void window.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));

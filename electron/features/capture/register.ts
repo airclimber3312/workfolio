@@ -32,9 +32,9 @@ export function registerCapture(handle:(channel:string,callback:(...args:any[])=
    callback({video:source,...(selection?.audio?{audio:'loopback' as const}:{})});
   });
   w.webContents.session.setPermissionRequestHandler((contents,permission,callback,details)=>{
-   callback(contents===w.webContents&&details.isMainFrame&&(permission==='media'||permission==='display-capture'));
+   callback(contents===w.webContents&&details.isMainFrame&&(permission==='media'||permission==='display-capture'||permission==='fullscreen'));
   });
-  w.webContents.session.setPermissionCheckHandler((contents,permission)=>contents===w.webContents&&(permission==='media'||permission==='display-capture'));
+  w.webContents.session.setPermissionCheckHandler((contents,permission)=>contents===w.webContents&&(permission==='media'||permission==='display-capture'||permission==='fullscreen'));
  };
  return {attach,bridge};
 }
