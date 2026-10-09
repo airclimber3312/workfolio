@@ -35,8 +35,11 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   const typography=await page.locator('.transcript-job-list b').first().evaluate(node=>({size:getComputedStyle(node).fontSize,weight:getComputedStyle(node).fontWeight}));expect(typography).toEqual({size:'13px',weight:'500'});
   await page.getByLabel('Search transcript jobs').fill('');await page.locator('.transcript-job-panel').screenshot({path:path.join(root,'transcripts.png')});
   await nav('Notes');await expect(page.locator('.note-list button')).toHaveCount(4);await verify('notes',page.locator('.note-list button'),page.getByRole('heading',{name:/^Notebook/}));
+  expect(await page.locator('.note-list b').first().evaluate(node=>({size:getComputedStyle(node).fontSize,weight:getComputedStyle(node).fontWeight}))).toEqual({size:'13px',weight:'500'});
   await page.locator('.notes-layout>section').screenshot({path:path.join(root,'notes.png')});
   await nav('Transcribe');await page.getByRole('tab',{name:/Queue & history/}).click();await verify('transcription history',page.locator('.compact-job'),page.getByRole('heading',{name:/^Queue & history/}));
+  expect(await page.locator('.job-expand b').first().evaluate(node=>({size:getComputedStyle(node).fontSize,weight:getComputedStyle(node).fontWeight}))).toEqual({size:'13px',weight:'500'});
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:/^Queue & history/})}).screenshot({path:path.join(root,'queue.png')});
   console.log('PASS: exact-date filters and clearing in all four sections, header placement, compact picker size, recording spacing, readable transcript typography and search preservation. Screenshots: '+root);
  }finally{await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(w=>w.destroy()));await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
