@@ -1,6 +1,6 @@
 # Build and publish Workfolio manually
 
-Run these commands from `F:\Apps\workfolio`. The current source version is **1.3.0**. A local unpacked 1.3.0 app is built; no 1.3.0 installer or GitHub release has been created. No packaging script uploads files or pushes Git commits.
+Run these commands from `F:\Apps\workfolio`. The current source version is **1.3.0**. Setup and the unpacked 1.3.0 app are built locally. Packaging does not upload files or push Git commits; the explicit release:publish command uploads verified assets and publishes the release.
 
 ## Build Setup and the extracted app
 
@@ -22,7 +22,7 @@ For only an extracted app, use `npm run package:dir` instead.
 ## Prepare downloadable files (optional)
 
 ```powershell
-node scripts/prepare-release-assets.cjs
+npm run release:prepare
 ```
 
 This writes SHA256 checksums, Setup, extraction tools and numbered payload parts in `release/workfolio/v1.3.0`. The large runtime payload is split to fit GitHub's per-file limit. Download recipients should keep all assets together and run `Prepare-Workfolio-1.3.0.ps1`; add `-Extract` for an extracted app instead of Setup. The local extracted build above already works without this extra extraction step.
@@ -46,19 +46,12 @@ git push origin main
 After preparing and verifying downloadable assets above:
 
 ```powershell
-gh release create v1.3.0 --draft --target main --title "Workfolio 1.3.0" --notes-file docs/releases/1.3.0.md
-$taskAssets = @(Get-ChildItem -LiteralPath release/workfolio/v1.3.0 -File | Where-Object { $_.Name -notmatch '\.nsis\.7z$|\.joining$' } | ForEach-Object { $_.FullName })
-gh release upload v1.3.0 @taskAssets --clobber
-gh release view v1.3.0
+npm run release:publish
 ```
 
-Confirm all numbered parts uploaded before publishing:
+This validates every required asset and checksum before creating a draft, uploads the Setup, extraction tools and all numbered payload parts, verifies GitHub's sizes and SHA256 digests, and publishes only when the complete asset set is present. An empty or incomplete local asset folder stops the command before upload. An interrupted upload stays a draft; run the command again to resume, skipping already verified assets. It refuses to replace a published version.
 
-```powershell
-gh release edit v1.3.0 --draft=false --latest
-```
-
-The earlier 1.2.1 draft was not published. Leave existing drafts unchanged unless you choose to manage them separately.
+Do not publish a draft manually before its assets are verified. GitHub's automatically generated source-code archives are not the runnable app.
 
 ## Clean generated outputs
 

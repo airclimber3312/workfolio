@@ -18,6 +18,8 @@
     "package:win:embedded": "npm run build && node scripts/check-resources.cjs && node scripts/package-app.cjs nsis",
     "package:dir": "npm run build && node scripts/check-resources.cjs && node scripts/package-app.cjs dir",
     "clean:artifacts": "node scripts/clean-artifacts.cjs",
+    "release:prepare": "node scripts/verify-local-release.cjs && node scripts/prepare-release-assets.cjs && node scripts/publish-release.cjs --verify-only",
+    "release:publish": "node scripts/publish-release.cjs",
     "test:fixtures": "python scripts/prepare-test-fixtures.py"
   },
   "dependencies": {

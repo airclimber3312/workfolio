@@ -22,7 +22,7 @@ async function sha256(file){const hash=crypto.createHash('sha256');for await(con
  if(extractedVersion!==version||manifest.version!==version||manifest.payload!==payload||expectedSize<1000000||!fs.existsSync(archive)||fs.statSync(archive).size!==expectedSize||!fs.existsSync(installer)||!fs.existsSync(path.join(extracted,'Workfolio.exe'))||!fs.existsSync(path.join(extracted,'resources/backend/transcriber-backend.exe')))throw new Error('Current installer, payload and extracted app must be complete before cleanup.');
  if(await sha256(archive)!==manifest.sha256||await sha256(installer)!==manifest.installerSha256)throw new Error('Current release checksum failed; nothing removed.');
  console.log('Verified Workfolio '+version+' installer, payload SHA256 and extracted app.');
- const disposable=['test-results','build/backend-dist','build/backend-work','release/workfolio/win-unpacked'];
+ const disposable=['test-results','build/backend-dist','build/backend-work','release/workfolio/win-unpacked','release/workfolio/nsis-web'];
  for(const item of fs.readdirSync(release))if(/^(?:v\d+\.\d+\.\d+|workfolio-\d+\.\d+\.\d+)$/.test(item)&&item!==current&&path.join(release,item)!==packageRoot)disposable.push('release/workfolio/'+item);
  const installers=path.join(release,'nsis-web');
  if(fs.existsSync(installers))for(const item of fs.readdirSync(installers))if(/(?:workfolio-|Workfolio-)\d+\.\d+\.\d+-/.test(item)&&!item.includes('-'+version+'-'))disposable.push('release/workfolio/nsis-web/'+item);
@@ -30,9 +30,11 @@ async function sha256(file){const hash=crypto.createHash('sha256');for await(con
  const selected=disposable.map(relative=>({relative,file:target(relative)})).filter(item=>fs.existsSync(item.file));
  let running=[];
  if(process.platform==='win32'){
-  const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Get-CimInstance Win32_Process -Filter \"Name='Workfolio.exe'\" | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress"],{encoding:'utf8',windowsHide:true}).trim();
+  const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Get-CimInstance Win32_Process -Filter \"Name='Workfolio.exe' OR Name='transcriber-backend.exe'\" | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress"],{encoding:'utf8',windowsHide:true}).trim();
   if(output){const parsed=JSON.parse(output);running=Array.isArray(parsed)?parsed:[parsed];}
  }
+ function inspect(directory){for(const entry of fs.readdirSync(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())throw new Error('Cleanup refuses linked content: '+file);if(entry.isDirectory())inspect(file);}}
+ for(const item of selected)if(fs.lstatSync(item.file).isDirectory())inspect(item.file);
  for(const item of selected){
   const normalized=item.file.toLowerCase();
   if(running.some(process=>(process.ExecutablePath||'').toLowerCase().startsWith(normalized+path.sep)||(process.CommandLine||'').replace(/\//g,path.sep).toLowerCase().includes(normalized))){console.log('Kept running application: '+item.relative);continue;}
