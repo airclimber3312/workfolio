@@ -1,3 +1,4 @@
+import {isCompletedTranscript} from './transcriptAvailability';
 import {DeleteTranscript} from './DeleteTranscript';
 import type {DesktopState} from '../../hooks/useDesktop';
 import {useEffect,useMemo,useState} from 'react';
@@ -7,7 +8,7 @@ import {Search,FileText} from 'lucide-react';
 import type {Job} from '../../../../shared/schema';
 export function TranscriptJobs({jobs,selectedId,onSelect,state,onDeleted}:{state:DesktopState;onDeleted:()=>void;jobs:Job[];selectedId:string;onSelect:(id:string)=>void}){
  const [query,setQuery]=useState(''),[page,setPage]=useState(1),[checked,setChecked]=useState<string[]>([]),[bulk,setBulk]=useState<Job[]>();
- const all=useMemo(()=>jobs.filter(job=>job.cacheKey).slice().sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id)),[jobs]);
+ const all=useMemo(()=>jobs.filter(isCompletedTranscript).slice().sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id)),[jobs]);
  const shown=useMemo(()=>all.filter(job=>matchesTaggedSearch(query,[job.media.name,job.state],job.tags)),[all,query]);
  const pages=Math.max(1,Math.ceil(shown.length/50)),current=Math.min(page,pages),items=shown.slice((current-1)*50,current*50);
  useEffect(()=>{setQuery('');const index=all.findIndex(job=>job.id===selectedId);setPage(index<0?1:Math.floor(index/50)+1);},[selectedId]);

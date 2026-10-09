@@ -1,3 +1,4 @@
+import {isCompletedTranscript} from './transcriptAvailability';
 import {DeleteTranscript} from './DeleteTranscript';
 import {ExportTranscript} from './ExportTranscript';
 import {TagEditor} from '../../components/Tags';
@@ -11,7 +12,7 @@ import { transcriptParagraphs } from './transcriptFlow';
 import {TranscriptAssistant} from './TranscriptAssistant';
 
 const colors = ['#9ad0b3','#a7b9f3','#e5b188','#d5a7de','#e8ce83','#88cfdb'];
-export function Transcript({state, selectedId, onSelect, onDirty}: {state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void}) {
+export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision=0}: {state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void;reviewRevision?:number}) {
   const [deleting,setDeleting]=useState(false),[exporting,setExporting]=useState(false);
   const [data,setData] = useState<TranscriptData>();
   const [dirty,setDirty] = useState(false);
@@ -37,15 +38,15 @@ export function Transcript({state, selectedId, onSelect, onDirty}: {state: Deskt
     });
   },[view,data,page,query,speakerFilter]);
   useEffect(()=>{setDeleting(false);setExporting(false);},[selectedId]);
-  const job = state.jobs.find(j => j.id === selectedId);
+  const job = state.jobs.find(j => j.id === selectedId&&isCompletedTranscript(j));
   useEffect(() => {onDirty(dirty);},[dirty,onDirty]);
   useEffect(() => {setPage(0);},[query,speakerFilter,selectedId]);
   useEffect(() => {const guard = (event: BeforeUnloadEvent) => {if(dirty){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',guard);return () => window.removeEventListener('beforeunload',guard);},[dirty]);
   useEffect(() => {
-    let alive = true; edits.current.clear(); setData(undefined); setDirty(false); setMediaError(false); setTime(0);
+    let alive = true; edits.current.clear(); setData(undefined); setDirty(false); setMediaError(false); setTime(0); setLoading(false);setManager(false);
     if (selectedId && job?.cacheKey) { setLoading(true); void state.run(async () => {const result = await window.desktop.transcript(selectedId); if(alive) setData(result);}).finally(() => {if(alive) setLoading(false);}); }
     return () => {alive=false;};
-  },[selectedId, job?.cacheKey]);
+  },[selectedId, job?.cacheKey,job?.endedAt,reviewRevision]);
   const effective = () => data ? {...data,segments:data.segments.map((s,index)=>edits.current.has(index)?{...s,text:edits.current.get(index)!,words:undefined,confidence:undefined,avg_logprob:undefined}:s)} : undefined;
   const save = async () => { const value=effective();if(value && job) {await window.desktop.saveTranscript(job.id,value);setData(value);edits.current.clear();setDirty(false); state.setNotice('Transcript edits saved. Re-export to update output files.');} };
   const speakers = Object.keys(data?.speakers || {});
@@ -65,7 +66,7 @@ export function Transcript({state, selectedId, onSelect, onDirty}: {state: Deskt
   return <>
     <div className="transcript-layout"><TranscriptJobs state={state} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}} jobs={state.jobs} selectedId={selectedId} onSelect={switchJob}/><div className="transcript-editor"><Card title={job?.media.name||'Transcript workspace'} description="Review the text, name speakers, and export your changes." actions={job&&<button disabled={!['Completed','Failed','Cancelled'].includes(job.state)} onClick={()=>setDeleting(true)}><Trash2 size={14}/>Delete transcript</button>}>
       {job&&<TagEditor key={job.id} label="Transcript tags" knownTags={state.jobs.flatMap(j=>j.tags||[])} tags={job.tags} onSave={tags=>window.desktop.setJobTags(job.id,tags)}/>}
-      {!data && <div className="empty-state"><FileText size={36}/><h3>{loading ? 'Loading transcript…' : 'Select a transcript to get started'}</h3><p>Completed transcripts and any saved final results are available here.</p></div>}
+      {!data && <div className="empty-state"><FileText size={36}/><h3>{loading ? 'Loading transcript…' : 'Select a transcript to get started'}</h3><p>Only successfully completed transcripts are shown here. Running and failed jobs remain in Queue & history.</p></div>}
       {data && job && <>
         <div className="transcript-tools"><div className="search-box"><Search size={16}/><input aria-label="Search transcript" placeholder="Search transcript…" value={query} onChange={e => setQuery(e.target.value)}/></div><select aria-label="Transcript view" value={view} onChange={e => {const value=effective();if(value){setData(value);edits.current.clear();}state.setSettings(previous => ({...previous,transcriptView:e.target.value as typeof view}));}}><option value="flow">Flowing paragraphs</option><option value="cards">Cards</option><option value="conversation">Conversation</option></select><select aria-label="Filter speaker" value={speakerFilter} onChange={e => setSpeakerFilter(e.target.value)}><option value="">All speakers</option>{speakers.map(raw => <option key={raw} value={raw}>{data.speakers[raw]}</option>)}</select><button onClick={() => setManager(true)}><Users size={16}/>Speakers</button><button onClick={() => void copyAll()}><Copy size={16}/>Copy all</button><button onMouseDown={e => e.preventDefault()} onClick={() => void state.run(async () => { const active=document.activeElement; const selection=active instanceof HTMLTextAreaElement ? active.value.slice(active.selectionStart,active.selectionEnd) : window.getSelection()?.toString(); if(selection) {await window.desktop.copyText(selection);state.setNotice('Selected text copied.');} else state.setNotice('Select some transcript text first.'); })}>Copy selection</button><button className="primary" disabled={!dirty} onClick={() => void state.run(save)}><Save size={16}/>Save edits</button></div>
         <div className="transcript-meta"><span>{data.segments.length} segments · {speakers.length} speakers · {data.language || 'Unknown language'} · {duration(data.duration)}</span><div className="jump-control">{(['hours','minutes','seconds'] as const).map((unit,index) => <label key={unit}><span>{['HH','MM','SS'][index]}</span><input type="number" aria-label={`Jump ${unit}`} min={0} max={unit==='hours' ? 99999 : 59} step={1} value={jump[unit]} onChange={e=>{const value=Math.max(0,Math.min(unit==='hours' ? 99999 : 59,Math.floor(Number(e.target.value)||0)));setJump(previous=>({...previous,[unit]:value}));}} onKeyDown={e=>{if(e.key==='Enter')jumpTo();}}/></label>)}<button onClick={jumpTo}>Jump</button></div><Toggle label="Follow playback" value={follow} onChange={setFollow}/><Toggle label="Timestamps" value={timestamps} onChange={setTimestamps}/></div>
