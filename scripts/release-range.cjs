@@ -51,8 +51,8 @@ async function buildAll(){
     status(version,'packaging');await command(process.execPath,[require.resolve('electron-builder/cli.js'),'--win','nsis-web','--config.directories.output='+packageRoot],cwd);
    }
    await prepare(version,commit,packageRoot,cwd);
-   // Bound disk usage: do not start another historical build until this release uploads.
-   while(state[version].stage!=='published'&&!errors.length)await new Promise(resolve=>setTimeout(resolve,1000));
+   // Overlap builds and uploads, bounding unpublished build/asset folders.
+   while(ready.length>=2&&!errors.length)await new Promise(resolve=>setTimeout(resolve,1000));
    if(errors.length)throw errors[0];
   }
  }catch(error){errors.push(error);console.error(error);}finally{building=false;}
