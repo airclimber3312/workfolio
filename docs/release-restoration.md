@@ -12,6 +12,6 @@ The original v1.2.2 tag points to the same commit as v1.2.1 and identifies itsel
 
 Download all assets from the chosen release into one folder. Run its `Prepare-Workfolio-<version>.ps1` script to verify and join the payload parts, then run Setup. Add `-Extract` to prepare an unpacked application; keep the entire extracted folder together when running `Workfolio.exe`.
 
-The historical releases have either three parts of up to 1 GB or six parts of up to 500 MB. Follow the manifest and preparation script for that release; do not mix files from different versions. Earlier applications predate the current SQLite profile storage, so use a separate profile when testing historical versions.
+Payload part sizes vary by release. The later historical releases use three parts of up to 1 GB or six parts of up to 500 MB. v1.2.1 preserves its two completed 500 MB parts and uses parts of up to 100 MB for the remainder; v1.1.0 uses parts of up to 150 MB. Follow the manifest and preparation script for that release; do not mix files from different versions. Earlier applications predate the current SQLite profile storage, so use a separate profile when testing historical versions.
 
 Rebuilt historical folders are temporary and are removed locally only after remote assets are verified. Current v1.3.0 packages, installed profile data, recordings and downloaded models are retained. Future cleanup of old local builds must not delete GitHub releases or tags.

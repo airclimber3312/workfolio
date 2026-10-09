@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {version,assetsRoot,root}=require('./release-paths.cjs');
 const verifyOnly=process.argv.includes('--verify-only');
 // HTTP/1 avoids observed stalled large uploads through the local connection.
-const gh=args=>execFileSync('gh',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:4*1024*1024,timeout:args[1]==='upload'?20*60*1000:60000,env:{...process.env,...args[1]==='upload'?{GODEBUG:[process.env.GODEBUG,'http2client=0'].filter(Boolean).join(',')}:{}}});
+const gh=args=>execFileSync('gh',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:4*1024*1024,timeout:args[1]==='upload'?60*60*1000:60000,env:{...process.env,...args[1]==='upload'?{GODEBUG:[process.env.GODEBUG,'http2client=0'].filter(Boolean).join(',')}:{}}});
 async function uploadAsset(tag,asset){
  for(let attempt=1;attempt<=3;attempt++){
   try{
@@ -11,7 +11,7 @@ async function uploadAsset(tag,asset){
    await new Promise((resolve,reject)=>{
     const child=spawn('gh',['release','upload',tag,asset.file,'--clobber'],{cwd:root,windowsHide:true,env:{...process.env,GODEBUG:[process.env.GODEBUG,'http2client=0'].filter(Boolean).join(',')},stdio:['ignore','ignore','pipe']});
     let errorText='';child.stderr.on('data',bytes=>{errorText=(errorText+bytes.toString()).slice(-4000);});
-    const timer=setTimeout(()=>{child.kill();},20*60*1000);
+    const timer=setTimeout(()=>{child.kill();},60*60*1000);
     child.on('error',error=>{clearTimeout(timer);reject(error);});
     child.on('close',(code,signal)=>{clearTimeout(timer);if(code===0)resolve();else reject(new Error(asset.name+': '+(errorText.trim()||signal||'upload failed')));});
    });
