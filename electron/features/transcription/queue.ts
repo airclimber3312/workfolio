@@ -12,7 +12,10 @@ export class Queue {
   private pumping = false;
   private shuttingDown = false;
   constructor(private store: Storage, private backend: Backend, private settings: () => Settings, private notify: (jobs: Job[]) => void, private persistenceError: (message: string) => void = () => {}) {
-    this.jobs = store.jobs();
+    this.jobs = store.jobs().map(job=>{
+      const saved=!!job.cacheKey&&!!store.database.transcript(job.cacheKey);
+      return {...job,transcriptCompletedAt:saved?(job.transcriptCompletedAt??(job.state==='Completed'?job.endedAt??job.createdAt:job.action==='export'?job.createdAt:undefined)):undefined};
+    });
     backend.on('event', (event: BackendEvent) => this.event(event));
     backend.on('exit', (error: Error) => {
       for (const job of this.jobs.filter(j => active.includes(j.state))) { job.state = 'Failed'; job.error = error.message; job.message = error.message; job.endedAt = Date.now(); }
@@ -31,7 +34,7 @@ export class Queue {
   setTags(id:string,tags:string[]) {this.get(id).tags=tagsSchema.parse(tags);this.save();}
   enqueue(media: MediaFile[], settings: Settings, tags:string[]=[]) {
     const normalizedTags=tagsSchema.parse(tags);
-    const jobs = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const};});
+    const jobs:Job[] = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const};});
     this.jobs.push(...jobs); this.save(); void this.pump(); return jobs;
   }
   async action(id: string, action: string, settings?: Settings) {
@@ -48,6 +51,10 @@ export class Queue {
       if (action !== 'retry' && !job.cacheKey) throw new Error('No cached result is available yet. Retry the job first.');
       if (action === 'export' && !settings) throw new Error('Export settings are required.');
       if(action==='export'&&!settings?.outputFormats.length)throw new Error('Select at least one output format.');
+      if(action==='export'){
+        if(!job.cacheKey||!this.store.database.transcript(job.cacheKey))throw new Error('No saved transcript is available to export.');
+        job.transcriptCompletedAt??=job.endedAt??job.createdAt;
+      }
       const previousSettings=job.settings;
       if (settings) {
         if (action === 'retryDiarization' || action === 'export') {
@@ -94,7 +101,7 @@ export class Queue {
     } else if (['complete', 'error', 'cancelled'].includes(event.type)) {
       job.state = event.type === 'complete' ? 'Completed' : event.type === 'error' ? 'Failed' : 'Cancelled';
       job.endedAt = Date.now(); job.message = event.message || job.state;
-      if (event.type === 'complete') { job.progress = 1; job.outputs = [...new Set([...job.outputs, ...(event.outputs || [])])]; }
+      if (event.type === 'complete') { if(job.action!=='export')job.transcriptCompletedAt=job.endedAt; job.progress = 1; job.outputs = [...new Set([...job.outputs, ...(event.outputs || [])])]; }
       if (event.type === 'error') job.error = job.message;
     } else return;
     this.save(); void this.pump();

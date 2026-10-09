@@ -5,7 +5,7 @@ import { defaults } from '../../shared/schema';
 function setup(concurrency=1) {
   const sent: any[] = [];
   const backend = Object.assign(new EventEmitter(), {send: async (message: any) => {sent.push(message);}});
-  const store = {jobs: () => [], saveJobs: () => {}, token: () => 'secret'};
+  const store = {jobs: () => [], saveJobs: () => {}, token: () => 'secret', database:{transcript:()=>({segments:[]})}};
   const settings = {...defaults,concurrency,outputDirectory:'F:\\output'};
   const queue = new Queue(store as any,backend as any,() => settings,() => {});
   const media = {path:'F:\\input.wav',name:'input.wav',size:1,duration:2,mediaType:'audio',audioCodec:'pcm'};
@@ -64,4 +64,13 @@ it('allocates independent transcript identities and media objects for repeated i
 it('keeps retry stages within one job when unchanged and replaces them after source content changes',async()=>{
  const fs=await import('node:fs'),os=await import('node:os'),path=await import('node:path');const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-retry-'));
  try{const {queue,backend,settings,media}=setup();const file=path.join(root,'source.wav');fs.writeFileSync(file,'first');const [job]=queue.enqueue([{...media,path:file}],settings);await tick();const key=job.cacheKey;backend.emit('event',{type:'complete',jobId:job.id,outputs:[]});await queue.action(job.id,'retry');expect(job.cacheKey).toBe(key);await tick();backend.emit('event',{type:'complete',jobId:job.id,outputs:[]});fs.writeFileSync(file,'replacement audio');await queue.action(job.id,'retry');expect(job.cacheKey).not.toBe(key);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+it('keeps the saved transcript revision stable across export states and failures',async()=>{
+ const {queue,backend,settings,media}=setup();const [job]=queue.enqueue([media],settings);await tick();
+ backend.emit('event',{type:'complete',jobId:job.id,outputs:[]});const revision=job.transcriptCompletedAt;expect(revision).toBeDefined();
+ await queue.action(job.id,'export',{...settings,outputFormats:['txt','srt','json']});expect(job.transcriptCompletedAt).toBe(revision);await tick();
+ backend.emit('event',{type:'progress',jobId:job.id,stage:'exporting',progress:.5});expect(job.state).toBe('Exporting');expect(job.transcriptCompletedAt).toBe(revision);
+ backend.emit('event',{type:'error',jobId:job.id,message:'Destination is read-only'});expect(job.state).toBe('Failed');expect(job.transcriptCompletedAt).toBe(revision);
+ await queue.action(job.id,'export',settings);await tick();backend.emit('event',{type:'complete',jobId:job.id,outputs:['out.txt']});expect(job.transcriptCompletedAt).toBe(revision);
 });

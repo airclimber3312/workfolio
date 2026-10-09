@@ -29,6 +29,15 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   current=current.map(job=>job.id===saved[0].id?{...job,state:'Transcribing'}:job);await update();await expect(option(saved[0].id)).toHaveCount(0);await expect(segment).toHaveCount(0);await nav('Transcribe');
   current=current.map(job=>job.id===saved[0].id?{...job,state:'Completed',endedAt:Date.now()+10}:job);await update();await page.getByRole('button',{name:'Review transcript Result 1.wav',exact:true}).click();await expect(segment).toHaveText(replacement.segments[0].text);
   await segment.fill('Unsaved edits stay');await expect(page.getByRole('button',{name:'Save edits',exact:true})).toBeEnabled();await nav('Transcribe');await page.getByRole('button',{name:'Review transcript Result 1.wav',exact:true}).click();await expect(segment).toHaveText('Unsaved edits stay');await page.getByRole('button',{name:'Save edits',exact:true}).click();await expect(page.getByRole('button',{name:'Save edits',exact:true})).toBeDisabled();
+  // Export never removes a completed result or resets its editor/search state.
+  await page.getByLabel('Search transcript jobs').fill('Result 1');await segment.fill('Edits retained while exporting');
+  for(const state of ['Queued','Preparing','Exporting','Failed','Cancelled','Completed']){
+   current=current.map(job=>job.id===saved[0].id?{...job,action:'export',state,endedAt:state==='Queued'?undefined:Date.now()+30}:job);await update();
+   await expect(option(saved[0].id)).toHaveCount(1);await expect(option(saved[0].id)).toHaveAttribute('aria-selected','true');
+   await expect(segment).toHaveText('Edits retained while exporting');await expect(page.getByLabel('Search transcript jobs')).toHaveValue('Result 1');
+   if(['Queued','Preparing','Exporting'].includes(state))await expect(page.getByRole('button',{name:'Export in progress...',exact:true})).toBeDisabled();
+  }
+  await page.getByLabel('Search transcript jobs').fill('');await page.getByRole('button',{name:'Save edits',exact:true}).click();
   // Another running entry appears only when it successfully completes.
   current=current.map(job=>job.id===saved[4].id?{...job,state:'Completed',endedAt:Date.now()+20}:job);await update();await expect(page.locator('.transcript-job-list [role=option]')).toHaveCount(2);await option(saved[4].id).click();await expect(segment).toHaveText('Transcript 5');
   await nav('Overview');await page.locator('.recent-job').filter({hasText:'Result 4.wav'}).click();await expect(page.getByRole('tab',{name:/Queue & history/})).toHaveAttribute('aria-selected','true');
