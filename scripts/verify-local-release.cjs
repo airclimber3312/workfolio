@@ -4,6 +4,7 @@ async function sha(file){const hash=crypto.createHash('sha256');for await(const 
 (async()=>{
  const payload=`workfolio-${version}-x64.nsis.7z`,installer=`Workfolio-${version}-Setup.exe`,archive=path.join(installerRoot,payload),setup=path.join(installerRoot,installer);
  const extractedVersion=JSON.parse(require('@electron/asar').extractFile(path.join(extractedRoot,'resources/app.asar'),'package.json')).version;
+ for(const folder of ['resources/backend','resources/ffmpeg'])if(fs.lstatSync(path.join(extractedRoot,folder)).isSymbolicLink())throw new Error('Packaged runtime must contain copied files, not local junctions.');
  if(extractedVersion!==version||!fs.existsSync(path.join(extractedRoot,'Workfolio.exe'))||!fs.existsSync(path.join(extractedRoot,'resources/backend/transcriber-backend.exe'))||fs.statSync(setup).size<200000||fs.statSync(archive).size<1000000)throw new Error('Complete matching Setup, payload and extracted app are required.');
  const extractor=await require('app-builder-lib/out/toolsets/7zip').getPath7za();const result=spawnSync(extractor,['t',archive],{encoding:'utf8',windowsHide:true});
  if(![0,1].includes(result.status)||!result.stdout.includes('Everything is Ok'))throw new Error('Installer archive integrity failed: '+result.stdout.slice(-1000)+result.stderr);
