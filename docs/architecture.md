@@ -76,3 +76,8 @@ Automatic export is a separate, default-off setting. Empty format selection and 
 Transcript deletion resolves one validated job ID to registered paths. The main process preflights regular files, cache ownership, active processing and shared references before removal. Separate options select media and transcript/export cleanup. Notes are retained and detached; deleting media also removes the linked recording history entry. Recording sidecar deletion remains in its existing recording-specific ownership policy. Filesystem operations cannot roll back; a file error leaves the job in history so cleanup can be retried.
 
 Transcript viewing, editing and source-text lookup read/write SQLite directly in Electron; they do not wait for Python diagnostics or ML imports. Python owns inference and reads the same final transcript table for explicit exports.
+
+
+## Note editing and Markdown
+
+Notes open read-only and use an explicit Edit checkbox. Formatted and raw Markdown views share one Tiptap document and a bounded scrolling region. The local `@tiptap/markdown` extension serializes rich changes and parses direct Markdown edits. Exact user-edited Markdown is an optional note payload field in SQLite; rendered HTML preserves rich document structure and plain text supports search and AI context. Legacy notes retain their stored HTML and derive Markdown only for viewing until content is edited. Changing views or editability does not mark a note dirty. Save remains explicit, including when Edit is turned off with pending changes.

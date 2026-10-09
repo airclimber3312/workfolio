@@ -9,7 +9,7 @@ export interface DeletionOptions {deleteMedia:boolean;deleteTranscript:boolean}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
 export interface ModelDownload {id:string;name:string;received:number;total?:number;unit?:'bytes'|'percent';status:'downloading'|'completed'|'interrupted'}
 export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'custom';
-export interface Note {id:string;title:string;body:string;tags?:string[];html?:string;assets?:NoteAsset[];updatedAt:number;recordingId?:string;transcriptJobId?:string}
+export interface Note {id:string;title:string;body:string;tags?:string[];html?:string;markdown?:string;assets?:NoteAsset[];updatedAt:number;recordingId?:string;transcriptJobId?:string}
 export interface WorkspaceAPI {
  captureSources():Promise<CaptureSource[]>;
  openBrowserCapture(kind:'tab'|'window',audio:boolean):Promise<string>;

@@ -19,7 +19,7 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   await expect.poll(()=>page.locator('.overview-card').first().evaluate(e=>getComputedStyle(e).backgroundColor)).toBe('rgb(255, 255, 255)');
   await page.screenshot({path:path.join(root,'overview.png'),fullPage:true});
   const nav=page.getByRole('navigation');
-  await nav.getByRole('button',{name:'Notes',exact:true}).click();await page.getByRole('button',{name:'New note',exact:true}).click();await page.getByLabel('Note title').fill('Workspace smoke note');await page.getByLabel('Note body').fill('This persists locally.');await page.getByRole('button',{name:'Save',exact:true}).click();await expect(page.getByRole('button',{name:'Save',exact:true})).toBeDisabled();expect(JSON.parse(fs.readFileSync(path.join(root,'notes.json'),'utf8'))[0].body).toBe('This persists locally.');
+  await nav.getByRole('button',{name:'Notes',exact:true}).click();await page.getByRole('button',{name:'New note',exact:true}).click();await page.getByLabel('Edit note').check();await page.getByLabel('Note title').fill('Workspace smoke note');await page.getByLabel('Note body').fill('This persists locally.');await page.getByRole('button',{name:'Save',exact:true}).click();await expect(page.getByRole('button',{name:'Save',exact:true})).toBeDisabled();expect(JSON.parse(fs.readFileSync(path.join(root,'notes.json'),'utf8'))[0].body).toBe('This persists locally.');
   await nav.getByRole('button',{name:'Recording studio',exact:true}).click();
   // Reproduce the user's order: heavy diagnostics imports finish before streaming starts.
   await nav.getByRole('button',{name:'System',exact:true}).click();

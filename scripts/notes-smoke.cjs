@@ -16,7 +16,7 @@ const {defaults}=require('../dist-electron/shared/schema.js');
  const executable=process.env.TRANSCRIBER_TEST_EXECUTABLE;const app=await electron.launch({...executable?{executablePath:path.resolve(executable),args:['--user-data-dir='+root]}:{args:['.']},env,timeout:60000});const page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.getByRole('navigation').getByRole('button',{name:'Notes',exact:true}).click();await page.getByRole('button',{name:'New note',exact:true}).click();
-  await page.getByLabel('Note title').fill('A meeting notebook');const body=page.getByRole('textbox',{name:'Note body',exact:true});await body.fill('Launch preparation');await body.press('Control+a');await page.getByRole('button',{name:'Bold',exact:true}).click();await expect(body.locator('strong')).toHaveText('Launch preparation');
+  await page.getByLabel('Edit note').check();await page.getByLabel('Note title').fill('A meeting notebook');const body=page.getByRole('textbox',{name:'Note body',exact:true});await body.fill('Launch preparation');await body.press('Control+a');await page.getByRole('button',{name:'Bold',exact:true}).click();await expect(body.locator('strong')).toHaveText('Launch preparation');
   await page.getByRole('button',{name:'Save',exact:true}).click();let saved=JSON.parse(fs.readFileSync(path.join(root,'notes.json')))[0];expect(saved.html).toContain('<strong>');
   const image=path.resolve('resources/icon.png'),audio=path.resolve('test-results/streaming/fixture/test_wavs/0.wav');
   await app.evaluate(({dialog},files)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:files});},[image,audio]);

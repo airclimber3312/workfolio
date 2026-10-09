@@ -28,7 +28,7 @@ const {readProfile}=require('./test-profile.cjs');
   await page.reload();await expect(page.getByRole('navigation')).toBeVisible();
   const nav=name=>page.getByRole('navigation').getByRole('button',{name,exact:true}).click();
   await nav('Notes');await page.locator('.note-list button').filter({hasText:'Notebook 1'}).click();
-  await page.getByLabel('Add note tags').fill('Team');await page.getByLabel('Add note tags').press('Enter');
+  await page.getByLabel('Edit note').check();await page.getByLabel('Add note tags').fill('Team');await page.getByLabel('Add note tags').press('Enter');
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await expect(page.locator('.toast-stack [role=status]')).toContainText('Note saved.');
   expect(await page.locator('.toast-stack').evaluate(e=>getComputedStyle(e).position)).toBe('fixed');
