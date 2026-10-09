@@ -1,9 +1,24 @@
 // Validate all local assets before creating/uploading a draft; publish only after remote verification.
-const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync,spawn}=require('node:child_process');
 const {version,assetsRoot,root}=require('./release-paths.cjs');
 const verifyOnly=process.argv.includes('--verify-only');
 // HTTP/1 avoids observed stalled large uploads through the local connection.
 const gh=args=>execFileSync('gh',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:4*1024*1024,timeout:args[1]==='upload'?20*60*1000:60000,env:{...process.env,...args[1]==='upload'?{GODEBUG:[process.env.GODEBUG,'http2client=0'].filter(Boolean).join(',')}:{}}});
+async function uploadAsset(tag,asset){
+ for(let attempt=1;attempt<=3;attempt++){
+  try{
+   console.log('Uploading '+asset.name+' ('+asset.size+' bytes, attempt '+attempt+')...');
+   await new Promise((resolve,reject)=>{
+    const child=spawn('gh',['release','upload',tag,asset.file,'--clobber'],{cwd:root,windowsHide:true,env:{...process.env,GODEBUG:[process.env.GODEBUG,'http2client=0'].filter(Boolean).join(',')},stdio:['ignore','ignore','pipe']});
+    let errorText='';child.stderr.on('data',bytes=>{errorText=(errorText+bytes.toString()).slice(-4000);});
+    const timer=setTimeout(()=>{child.kill();},20*60*1000);
+    child.on('error',error=>{clearTimeout(timer);reject(error);});
+    child.on('close',(code,signal)=>{clearTimeout(timer);if(code===0)resolve();else reject(new Error(asset.name+': '+(errorText.trim()||signal||'upload failed')));});
+   });
+   return;
+  }catch(error){if(attempt===3)throw error;console.log('Retrying '+asset.name+' with a fresh connection.');}
+ }
+}
 async function sha(file){const hash=crypto.createHash('sha256');for await(const block of fs.createReadStream(file))hash.update(block);return hash.digest('hex');}
 (async()=>{
  const manifestPath=path.join(assetsRoot,'payload-manifest.json');
@@ -34,11 +49,15 @@ async function sha(file){const hash=crypto.createHash('sha256');for await(const 
   gh(['release','create',tag,'--draft','--target','main','--title','Workfolio '+version,'--notes-file','docs/releases/'+version+'.md']);remote={isDraft:true,assets:[]};
  }
  if(!remote.isDraft)throw new Error('This version is already published. Create a new version instead of replacing published binaries.');
+ const pending=[];
  for(const asset of local){
   const existing=remote.assets.find(item=>item.name===asset.name);
   if(existing&&existing.size===asset.size&&existing.digest==='sha256:'+asset.hash){console.log('Already uploaded: '+asset.name);continue;}
-  console.log('Uploading '+asset.name+' ('+asset.size+' bytes)...');gh(['release','upload',tag,asset.file,'--clobber']);
+  pending.push(asset);
  }
+ let next=0;
+ const workers=await Promise.allSettled(Array.from({length:Math.min(2,pending.length)},async()=>{while(next<pending.length){const asset=pending[next++];await uploadAsset(tag,asset);}}));
+ const failure=workers.find(result=>result.status==='rejected');if(failure)throw failure.reason;
  remote=JSON.parse(gh(['release','view',tag,'--json','assets,isDraft']));
  for(const asset of local){const uploaded=remote.assets.find(item=>item.name===asset.name);if(!uploaded||uploaded.size!==asset.size||uploaded.digest!=='sha256:'+asset.hash)throw new Error('Remote asset verification failed: '+asset.name+'. Release remains a draft. Retry this command.');}
  gh(['release','edit',tag,'--notes-file','docs/releases/'+version+'.md','--draft=false','--latest']);

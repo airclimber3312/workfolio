@@ -49,7 +49,7 @@ After preparing and verifying downloadable assets above:
 npm run release:publish
 ```
 
-This validates every required asset and checksum before creating a draft, uploads the Setup, extraction tools and all numbered payload parts, verifies GitHub's sizes and SHA256 digests, and publishes only when the complete asset set is present. An empty or incomplete local asset folder stops the command before upload. An interrupted upload stays a draft; run the command again to resume, skipping already verified assets. It refuses to replace a published version. Large uploads use HTTP/1 with a 20-minute timeout per asset to avoid indefinitely stalled transfers; a timeout keeps the release as a draft. Run the same command again to retry.
+This validates every required asset and checksum before creating a draft, uploads the Setup, extraction tools and all numbered payload parts, verifies GitHub's sizes and SHA256 digests, and publishes only when the complete asset set is present. An empty or incomplete local asset folder stops the command before upload. An interrupted upload stays a draft; run the command again to resume, skipping already verified assets. It refuses to replace a published version. Uploads use at most two connections concurrently, HTTP/1, and a 20-minute timeout per attempt. Each asset retries up to three times with a fresh connection; exhausted retries keep the release as a draft. Run the same command again to resume verified assets.
 
 Do not publish a draft manually before its assets are verified. GitHub's automatically generated source-code archives are not the runnable app.
 
