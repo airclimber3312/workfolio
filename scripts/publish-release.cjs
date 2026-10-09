@@ -2,7 +2,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const {version,assetsRoot,root}=require('./release-paths.cjs');
 const verifyOnly=process.argv.includes('--verify-only');
-const gh=args=>execFileSync('gh',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:4*1024*1024});
+// HTTP/1 avoids observed stalled large uploads through the local connection.
+const gh=args=>execFileSync('gh',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:4*1024*1024,timeout:args[1]==='upload'?20*60*1000:60000,env:{...process.env,...args[1]==='upload'?{GODEBUG:[process.env.GODEBUG,'http2client=0'].filter(Boolean).join(',')}:{}}});
 async function sha(file){const hash=crypto.createHash('sha256');for await(const block of fs.createReadStream(file))hash.update(block);return hash.digest('hex');}
 (async()=>{
  const manifestPath=path.join(assetsRoot,'payload-manifest.json');
