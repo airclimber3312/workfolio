@@ -19,6 +19,18 @@ Keep Setup and its payload together. Close the older Workfolio app before launch
 
 For only an extracted app, use `npm run package:dir` instead.
 
+If the unpacked app is running from the normal build folder, package into a separate folder:
+
+```powershell
+$env:WORKFOLIO_BUILD_VARIANT = 'release'
+npm run package:win
+npm run release:prepare
+npm run release:publish
+Remove-Item Env:\WORKFOLIO_BUILD_VARIANT
+```
+
+With this variant, Setup and the unpacked app are built under `release/workfolio/workfolio-1.3.10-release`. Keep the variable set for verification and asset preparation so those commands use the matching build. Download assets remain in `release/workfolio/v1.3.10`.
+
 ## Prepare downloadable files (optional)
 
 ```powershell
