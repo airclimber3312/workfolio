@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {noteModelSchema} from './noteModels';
 import {liveModelIds} from './liveModels';
+import {audioRecordingFormats, videoRecordingFormats} from './recordingFormats';
 export const formats = ['txt', 'json', 'srt', 'vtt', 'tsv', 'csv'] as const;
 export const columns = ['start', 'end', 'speaker', 'speakerName', 'text', 'confidence', 'language'] as const;
 const nullableCount = z.number().int().min(1).max(100).nullable();
@@ -32,6 +33,8 @@ export const settingsSchema = z.object({
   json: z.object({ words: z.boolean().default(true), rawSpeakers: z.boolean().default(true), names: z.boolean().default(true), confidence: z.boolean().default(true), model: z.boolean().default(true), language: z.boolean().default(true), settings: z.boolean().default(true) }).default({}),
   columns: z.array(z.enum(columns)).min(1).default(['start', 'end', 'speakerName', 'text']),
   recordingDirectory: z.string().max(32768).default(''),
+  recordingAudioFormat: z.enum(audioRecordingFormats).default('webm'),
+  recordingVideoFormat: z.enum(videoRecordingFormats).default('webm'),
   recordMicrophone: z.boolean().default(true),
   // Retained for settings-file compatibility; recording setup derives defaults from capture kind.
   recordSystemAudio: z.boolean().default(true),

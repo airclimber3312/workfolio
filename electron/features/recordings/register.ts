@@ -1,4 +1,4 @@
-import { dialog, shell, type BrowserWindow } from 'electron';
+import { app, dialog, shell, type BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +10,8 @@ import type { Settings } from '../../../shared/schema';
 import { captureOptions, type Recording, type Note, type LiveResult } from '../../../shared/workspace';
 import { registerNotes } from '../notes/register';
 import {registerCapture} from '../capture/register';
-import {recordingFiles,recordingMediaPath,renameRecordingFiles} from './files';
+import {convertRecording} from './format';
+import {recordingFiles,recordingMediaPath,recordingTranscriptPath,renameRecordingFiles} from './files';
 import {exportLiveCaption} from './transcript';
 
 const mediaIdentity=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
@@ -22,6 +23,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  const saveNotes=()=>database.replace('notes',notes);
  const active=new Map<string,{fd:number;bytes:number;config:Settings;liveFailed:boolean}>();
  const finishing=new Set<string>();
+ const conversions=new Map<string,AbortController>();
  const id=z.string().uuid();
  const get=(value:unknown)=>{const r=recordings.find(r=>r.id===id.parse(value));if(!r)throw new Error('Recording not found.');return r;};
  const {attach,bridge}=registerCapture(handle,window);
@@ -53,7 +55,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   const r=get(value),format=z.enum(['txt','srt','json']).parse(type);
   if(active.has(r.id)||finishing.has(r.id))throw new Error('Stop recording and wait for saving before exporting.');
   if(!r.segments.length)throw new Error('No live transcript is available.');
-  const result=await dialog.showSaveDialog(window()!,{title:'Export live transcript',defaultPath:path.join(path.dirname(r.path),path.basename(r.path,'.webm')+'.transcript.'+format),filters:[{name:format.toUpperCase(),extensions:[format]}]});
+  const result=await dialog.showSaveDialog(window()!,{title:'Export live transcript',defaultPath:path.join(path.dirname(r.path),path.basename(r.path,path.extname(r.path))+'.transcript.'+format),filters:[{name:format.toUpperCase(),extensions:[format]}]});
   if(result.canceled||!result.filePath)return null;
   if(path.extname(result.filePath).toLowerCase()!=='.'+format)throw new Error('Choose a file with the selected transcript extension.');
   if(recordings.some(other=>mediaIdentity(other.path)===mediaIdentity(result.filePath!)))throw new Error('Cannot overwrite recorded media.');
@@ -73,7 +75,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  handle('recording:begin',async(value)=>{
   lifecycle.beforeRecording?.();
   if(active.size>=8)throw new Error('Up to eight recordings can run at once.');
-  const options=captureOptions.parse(value),config={...settings()},recordingId=randomUUID();
+  const parsed=captureOptions.parse(value),config={...settings()},options={...parsed,format:parsed.format||(parsed.screen?config.recordingVideoFormat:config.recordingAudioFormat)},recordingId=randomUUID();
   if(options.sourceId?.startsWith('browser:')){const source=bridge.source(options.sourceId);if(!source)throw new Error('Share this source in the browser picker again.');if(options.sourceAudio&&source.audioScope!==source.kind)throw new Error('Share this source with audio enabled in the browser picker.');}
   else if(options.sourceId&&!options.sourceId.startsWith('screen:'))throw new Error('Choose a window through the Window picker.');
   if(options.sourceAudio&&!options.sourceId?.startsWith('browser:'))throw new Error('Choose a shared tab/window for source audio.');
@@ -81,7 +83,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   fs.mkdirSync(directory,{recursive:true});
   const live=options.transcribe?await streamingBackend.request('liveStart',{sessionId:recordingId,settings:config}):undefined;
   const base=recordingMediaPath(directory,options.name,recordingId);let file=base,number=2;
-  while(fs.existsSync(file)||fs.existsSync(file.replace(/\.webm$/,'.transcript.txt')))file=base.replace(/\.webm$/,` (${number++}).webm`);
+  while(fs.existsSync(file)||fs.existsSync(recordingTranscriptPath(file)))file=base.replace(/\.webm$/,` (${number++}).webm`);
   try{
    const fd=fs.openSync(file,'wx');
    const r:Recording={id:recordingId,name:options.name,path:file,managedPath:file,createdAt:Date.now(),status:'recording',options,segments:[],notes:'',liveProvider:live?.provider,warning:live?.warning||undefined};
@@ -121,7 +123,19 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
    if(session.liveFailed)await streamingBackend.request('liveAbort',{sessionId:r.id});
    else {const result:LiveResult=await streamingBackend.request('liveFinish',{sessionId:r.id});r.segments.push(...result.segments);}
   }catch(error){r.error=(error as Error).message;}}
-  save(); // Finalized transcript survives closing during a first-use AI model download.
+  save(); // Finalized transcript survives closing during conversion or a first-use AI download.
+  if(r.options.format&&r.options.format!=='webm'){
+   const controller=new AbortController();conversions.set(r.id,controller);
+   try{
+    const bundled=path.join(app.isPackaged?process.resourcesPath:path.join(app.getAppPath(),'resources'),'ffmpeg','ffmpeg.exe');
+    const executable=session.config.ffmpegPath||(fs.existsSync(bundled)?bundled:'ffmpeg');
+    const oldPath=r.path;lifecycle.beforeRename(oldPath);
+    const converted=await convertRecording(oldPath,r.options.screen,r.options.format,executable,controller.signal);
+    r.path=converted;r.managedPath=converted;save();lifecycle.renamed(oldPath,converted);
+    try{fs.unlinkSync(oldPath);}catch{r.warning='The converted recording is saved. The original WebM could not be removed and remains in the recording folder.';}
+   }catch(error){r.error=[r.error,'Could not save '+r.options.format.toUpperCase()+'. The original WebM is retained: '+(error as Error).message].filter(Boolean).join(' ');}
+   finally{conversions.delete(r.id);save();}
+  }
   if(r.options.notes){try{
    const generated=await notesBackend.request('makeNotes',{text:r.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',instruction:session.config.recordingNotesPrompt,model:session.config.notesModel,device:session.config.notesDevice});r.notes=generated.text;
    notes.unshift({id:randomUUID(),title:r.name,body:r.notes,updatedAt:Date.now(),recordingId:r.id});saveNotes();
@@ -129,7 +143,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   save();return r;}finally{finishing.delete(r.id);}
  });
  handle('recording:open',async(value)=>{const r=get(value);const error=await shell.openPath(r.path);if(error)throw new Error(error);});
- handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording')throw new Error('Stop recording before file transcription.');await enqueue(r.path,r.tags||[]);});
+ handle('recording:transcribe',async(value)=>{const r=get(value);if(r.status==='recording'||finishing.has(r.id))throw new Error('Stop recording and wait for saving before file transcription.');await enqueue(r.path,r.tags||[]);});
  const noteRepository=registerNotes(handle,root,database,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings);
- return {reload:()=>{recordings=database.list<Recording>('recordings');notes=database.list<Note>('notes');noteRepository.reload();},attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)&&!r.segments.length).map(r=>r.id));for(const r of recordings)if(mediaIdentity(r.path)===mediaIdentity(file)){r.mediaDeleted=true;r.renamePending=false;}recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size,shutdown:()=>{bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording'){r.status='interrupted';r.endedAt=r.pausedAt??Date.now();r.pausedAt=undefined;}save();}};
+ return {reload:()=>{recordings=database.list<Recording>('recordings');notes=database.list<Note>('notes');noteRepository.reload();},attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)&&!r.segments.length).map(r=>r.id));for(const r of recordings)if(mediaIdentity(r.path)===mediaIdentity(file)){r.mediaDeleted=true;r.renamePending=false;}recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},addTranscriptNote:(jobId:string,title:string,body:string)=>{const note:Note={id:randomUUID(),title,body,transcriptJobId:jobId,updatedAt:Date.now()};notes.unshift(note);saveNotes();return note;},activeCount:()=>active.size+finishing.size,shutdown:()=>{for(const controller of conversions.values())controller.abort();bridge.shutdown();for(const s of active.values()){try{fs.fsyncSync(s.fd);fs.closeSync(s.fd);}catch{}}active.clear();for(const r of recordings)if(r.status==='recording'){r.status='interrupted';r.endedAt=r.pausedAt??Date.now();r.pausedAt=undefined;}save();}};
 }
