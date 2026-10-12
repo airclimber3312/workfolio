@@ -31,12 +31,12 @@ const {defaults}=require('../dist-electron/shared/schema.js');
    const live=modal.getByRole('checkbox',{name:'Live transcription',exact:true});if(await live.isChecked())await live.uncheck();
    if(screen){await expect(modal.locator('.capture-source-grid button').first()).toBeVisible();await modal.locator('.capture-source-grid button').first().click();}
    await modal.getByRole('button',{name:'Start recording',exact:true}).click();await expect(modal).not.toBeVisible();
-   await page.waitForTimeout(1250);await page.getByRole('button',{name:'Pause recording',exact:true}).click();
+   await page.waitForTimeout(1250);const toolbar=app.windows().find(window=>window!==page);await expect(toolbar.getByRole('button')).toHaveCount(3);expect(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(window=>window.getSize()[0]===156).isAlwaysOnTop())).toBe(true);await toolbar.getByRole('button',{name:'Pause',exact:true}).click();
    await expect(page.getByRole('button',{name:'Resume recording',exact:true})).toBeEnabled();
    const paused=(await page.evaluate(()=>window.desktop.recordings()))[0];expect(paused.pausedAt).toBeGreaterThan(paused.createdAt);
    await page.evaluate(()=>window.testInputs.at(-1).osc.frequency.value=1700);await page.waitForTimeout(1700);
-   if(!stopPaused){await page.evaluate(()=>window.testInputs.at(-1).osc.frequency.value=440);await page.getByRole('button',{name:'Resume recording',exact:true}).click();await expect(page.getByRole('button',{name:'Pause recording',exact:true})).toBeEnabled();await page.waitForTimeout(1250);}
-   await page.getByRole('button',{name:'Stop recording',exact:true}).click();await expect(page.getByRole('button',{name:'Stop recording',exact:true})).toHaveCount(0);
+   if(!stopPaused){await page.evaluate(()=>window.testInputs.at(-1).osc.frequency.value=440);await toolbar.getByRole('button',{name:'Resume',exact:true}).click();await expect(page.getByRole('button',{name:'Pause recording',exact:true})).toBeEnabled();await page.waitForTimeout(1250);}
+   await toolbar.getByRole('button',{name:'Stop',exact:true}).click();await expect(page.getByRole('button',{name:'Stop recording',exact:true})).toHaveCount(0);
    await expect.poll(async()=>(await page.evaluate(()=>window.desktop.recordings()))[0].status).toBe('completed');
    const saved=(await page.evaluate(()=>window.desktop.recordings()))[0];expect(saved.status).toBe('completed');expect(saved.pausedAt).toBeUndefined();expect(saved.pausedDuration).toBeGreaterThanOrEqual(1600);
    return saved;

@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DesktopAPI } from '../../shared/api';
 
 const api: DesktopAPI = {
+  renameJob:(id,name)=>ipcRenderer.invoke('job:rename',id,name),
+  recordingToolbar:rows=>ipcRenderer.invoke('recording:toolbar',rows),
   relinkTranscript:id=>ipcRenderer.invoke('transcript:relink',id),
   transcriptPlayback:value=>ipcRenderer.invoke('transcript:playback',value),
   mediaAvailability:(kind,id)=>ipcRenderer.invoke('media:availability',kind,id),

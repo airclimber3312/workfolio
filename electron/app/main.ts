@@ -1,7 +1,9 @@
+import {renameTranscriptSource} from '../features/transcription/rename';
+import {createRecordingToolbar} from '../features/recordings/toolbar';
 import {registerTranscriptPlayback} from '../features/transcription/playback';
 import {registerTranscriptRelink} from '../features/transcription/relink';
 import {registerBackup} from '../features/backup/register';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
+import { app, Tray, Menu, Notification, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,8 +46,9 @@ app.whenReady().then(() => {
   const streamingBackend = new Backend(store.root, () => settings, true);
   const noteRuntime=new LocalNoteRuntime(store.root,download=>update({download}),message=>log(message));
   const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(type==='makeNotes'&&modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
-  const update = (value: unknown) => { if (window && !window.isDestroyed()) window.webContents.send('update', value); };
-  const queue = new Queue(store, backend, () => settings, jobs => update({jobs}), message => log(message));
+  const update = (value: unknown) => { const notice=(value as {notice?:string})?.notice;if(notice&&!shuttingDown&&window&&!window.isVisible()&&Notification.isSupported())new Notification({title:'Workfolio',body:notice}).show();if (window && !window.isDestroyed()) window.webContents.send('update', value); };
+  const jobStates=new Map<string,string>();
+  const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});for(const job of jobs){const previous=jobStates.get(job.id);if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase()});jobStates.set(job.id,job.state);}}, message => log(message));
   const readTranscript=(id:string)=>{
     const job=queue.get(id);if(!job.cacheKey)throw new Error('Transcript is not available yet.');
     const value=store.database.transcript(job.cacheKey);if(!value)throw new Error('Cached transcript is unavailable. Retry the job.');
@@ -83,12 +86,24 @@ app.whenReady().then(() => {
   streamingBackend.on('exit', (error: Error) => { if (!shuttingDown) log('Streaming runtime: ' + error.message); });
   notesBackend.on('event', (event: BackendEvent) => { if(event.type==='download')update({download:event.data});if(event.message||event.details)log(event.message||event.details||'',event.type==='debug'?'debug':'normal'); });
   notesBackend.on('exit', (error: Error) => { if(!shuttingDown)log('Notes runtime: '+error.message); });
+  const toolbar=createRecordingToolbar(()=>window,value=>update({recordingControl:value}));
+  handle('recording:toolbar',rows=>toolbar.update(rows,settings.floatingRecordingToolbar));
+  handle('job:rename',(value,name)=>{
+   const id=z.string().uuid().parse(value),title=z.string().trim().min(1).max(160).parse(name),job=queue.get(id),old=job.media.path;
+   queue.assertMediaMovable(old);workspace.assertMediaRemovable(old);
+   const target=renameTranscriptSource(old,title);
+   try{store.database.transaction(()=>{queue.renameSource(id,title,old,target);workspace.relocateMedia(old,target,title);for(const item of queue.jobs)if(item.media.path===target&&item.cacheKey){const data=store.database.transcript(item.cacheKey);if(data)store.database.putTranscript(item.cacheKey,{...data as object,file:target});}});}
+   catch(error){if(target!==old)fs.renameSync(target,old);queue.jobs=store.jobs();workspace.reload();update({jobs:queue.jobs,recordingsChanged:true});throw error;}
+   const media=selected.get(old);selected.delete(old);if(media)selected.set(target,{...media,path:target,name:path.basename(target)});update({recordingsChanged:true});
+  });
+  const actionNotices:Record<string,string>={'job:rename':'Transcript and source media renamed.','jobs:tags':'Transcript tags saved.','jobs:enqueue':'Transcription queued.','jobs:action':'Job action completed.','recording:begin':'Recording started.','recording:paused':'Recording controls updated.','recording:rename':'Recording renamed.','recording:tags':'Recording tags saved.','recording:open':'Media opened.','recording:folder':'Recording folder opened.','recording:transcribe':'Recording queued for transcription.','note:save':'Note saved.','note:delete':'Note deleted.','notes:delete':'Notes deleted.','note:attach':'Attachments added.','clipboard:write':'Copied to clipboard.','settings:save':'Settings saved.','models:download':'Model downloaded.','models:remove':'Model deleted.','note:assist':'AI result generated.','notes:modelPrepare':'AI engine and model ready.','models:delete':'Model deleted.','jobs:delete':'History deletion completed.','jobs:deleteMany':'Selected history deleted.','jobs:clear':'History cleared.','recordings:delete':'Recording deletion completed.','recording:export':'Live transcript exported.','transcript:save':'Transcript saved.','note:transcript':'AI note created.','files:add':'Media added.','files:select':'Media added.','settings:file':'Settings action completed.','notes:deleteAll':'All notes deleted.','note:asset:open':'Attachment opened.','path:open':'File action completed.','cache:clear':'Cache cleared.'};
+  let lastSettingsNotice=0;
   const idSchema = z.string().uuid();
   handle('note:transcript',async value=>{
     const job=queue.get(idSchema.parse(value));if(!job.cacheKey)throw new Error('Transcribe the file first.');
     const transcript=readTranscript(job.id);
     const result=await notesBackend.request('makeNotes',{text:transcript.segments.map((s:any)=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:settings.notesModel,device:settings.notesDevice});
-    return workspace.addTranscriptNote(job.id,job.media.name,result.text);
+    return workspace.addTranscriptNote(job.id,job.title||job.media.name,result.text);
   });
   let backupBusy=false,pendingIPC=0;
   function handle(channel: string, callback: (...args: any[]) => any) {
@@ -96,7 +111,7 @@ app.whenReady().then(() => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender.');
       if(backupBusy)throw new Error('Wait for workspace backup/restore to finish.');
       pendingIPC++;
-      try { return await callback(...args); } catch (error) {
+      try { const result=await callback(...args);const notice=channel==='recording:paused'?(args[1]?'Recording paused.':'Recording resumed.'):actionNotices[channel];if(notice&&result!==null&&result!==false&&(!Array.isArray(result)||result.length>0)&&(channel!=='settings:save'||Date.now()-lastSettingsNotice>2000)){if(channel==='settings:save')lastSettingsNotice=Date.now();update({notice});}return result; } catch (error) {
         const message = error instanceof z.ZodError ? error.issues.map(issue => issue.message).join('; ') : (error as Error).message;
         log(`${channel}: ${message}`);
         throw new Error(backend.redact(message));
@@ -297,23 +312,30 @@ app.whenReady().then(() => {
     window!.webContents.once('will-prevent-unload',event=>event.preventDefault());window!.webContents.reload();
   }});
   const createWindow = () => {
-    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}});
+    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling:false}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.once('ready-to-show',()=>{window?.show();window?.focus();});
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.webContents.session.setPermissionRequestHandler((_webContents,_permission,callback)=>callback(false));
     workspace.attach();playback.attach(window);
-    window.on('close',event=>{if(backupBusy){event.preventDefault();return;}if(!shuttingDown&&workspace.activeCount()){event.preventDefault();void dialog.showMessageBox(window!,{type:'question',buttons:['Keep recording','Close and retain captured media'],defaultId:0,cancelId:0,message:'Recordings are still running.',detail:'Stop recordings in the studio to finalize transcripts and AI notes.'}).then(result=>{if(result.response===1){workspace.shutdown();app.quit();}});}});
+    window.on('close',event=>{if(shuttingDown)return;event.preventDefault();if(settings.closeBehavior==='tray'){window?.hide();return;}if(backupBusy)return;if(workspace.activeCount()){void dialog.showMessageBox(window!,{type:'question',buttons:['Keep running','Quit and retain captured media'],defaultId:0,cancelId:0,message:'Recording or saving is still in progress.',detail:'Stop recordings first to finalize transcripts and AI notes.'}).then(result=>{if(result.response===1)app.quit();});}else app.quit();});
     if (!app.isPackaged && process.env.TRANSCRIBER_DEV === '1') void window.loadURL('http://127.0.0.1:5173');
     else void window.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));
     window.on('closed', () => { window = undefined; });
   };
+  const tray=new Tray(app.isPackaged?path.join(process.resourcesPath,'icon.ico'):path.join(app.getAppPath(),'resources','icon.ico'));
+  tray.setToolTip('Workfolio ? recording, transcription and notes');
+  const showWindow=()=>{if(!window)createWindow();if(window?.isMinimized())window.restore();window?.show();window?.focus();};
+  const quitFromTray=async()=>{if(backupBusy)return;if(workspace.activeCount()){const result=await dialog.showMessageBox({type:'question',buttons:['Keep running','Quit and retain captured media'],defaultId:0,cancelId:0,message:'Recording or saving is still in progress.',detail:'Stop recordings first to finalize media, live transcripts and notes.'});if(result.response!==1)return;}app.quit();};
+  tray.setContextMenu(Menu.buildFromTemplate([{label:'Open Workfolio',click:showWindow},{type:'separator'},{label:'Quit Workfolio',click:()=>void quitFromTray()}]));
+  tray.on('double-click',showWindow);tray.on('click',showWindow);
+  app.once('will-quit',()=>{toolbar.destroy();tray.destroy();});
   createWindow();
   app.on('activate', () => { if (!window) createWindow(); });
   app.on('before-quit', event => {
     if(backupBusy){event.preventDefault();return;}
     if (shuttingDown) return;
-    event.preventDefault(); shuttingDown = true; queue.shutdown();
+    event.preventDefault(); shuttingDown = true; toolbar.destroy(); queue.shutdown();
     workspace.shutdown();
     const children = new Set([backend.stop(), streamingBackend.stop(),notesBackend.stop(),noteRuntime.stop()].filter(child => child !== undefined));
     if (!children.size) { app.quit(); return; }

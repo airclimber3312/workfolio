@@ -88,6 +88,8 @@ export function useRecorder(state:DesktopState){
    recorder.start(1000);if(options.screen)display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});else if(options.sourceAudio)display?.getAudioTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
   }catch(error){release?.();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));if(context&&context.state!=='closed')await context.close();if(recording){running.current.delete(recording.id);await window.desktop.finishRecording(recording.id);await refresh();}throw error;}finally{setStarting(false);}
  };
+ useEffect(()=>window.desktop.onUpdate(event=>{if(event.recordingControl){const {id,action}=event.recordingControl;void state.run(()=>action==='stop'?stop(id):setPaused(id,action==='pause'));}}));
+ useEffect(()=>{void window.desktop.recordingToolbar(recordings.filter(row=>row.status==='recording'||finishing.includes(row.id)).map(row=>({id:row.id,name:row.name,paused:row.pausedAt!==undefined,busy:finishing.includes(row.id)||changingPause.includes(row.id)}))).catch(()=>{});},[recordings,finishing,changingPause,state.settings.floatingRecordingToolbar]);
  const setTags=async(id:string,tags:string[])=>{const saved=await window.desktop.setRecordingTags(id,tags);patch(id,{tags:saved});};
  return {setPaused,setTags,recordings,partials,starting,finishing,changingPause,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};
 }

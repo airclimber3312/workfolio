@@ -1,6 +1,8 @@
 import type { Job, LogEntry, MediaFile, ModelInfo, Settings, SystemInfo, Transcript } from './schema';
 import type { WorkspaceAPI } from './workspace';
 export interface DesktopAPI extends WorkspaceAPI {
+  renameJob(id:string,name:string):Promise<void>;
+  recordingToolbar(rows:{id:string;name:string;paused:boolean;busy:boolean}[]):Promise<void>;
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
   selectFiles(): Promise<MediaFile[]>;
   addFiles(paths: string[]): Promise<MediaFile[]>;
@@ -29,6 +31,6 @@ export interface DesktopAPI extends WorkspaceAPI {
   saveTranscript(id: string, transcript: Transcript): Promise<void>;
   openPath(path: string, action: 'file' | 'folder' | 'copy'): Promise<void>;
   logs(action: 'clear' | 'copy' | 'save' | 'folder'): Promise<void>;
-  onUpdate(callback: (event: {backupProgress?:{stage:string;done:number;total:number}|null;jobs?: Job[]; log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;recordingsChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
+  onUpdate(callback: (event: {notice?:string;recordingControl?:{id:string;action:'pause'|'resume'|'stop'};backupProgress?:{stage:string;done:number;total:number}|null;jobs?: Job[]; log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;recordingsChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
 }
 declare global { interface Window { desktop: DesktopAPI } }

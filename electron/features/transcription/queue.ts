@@ -6,6 +6,7 @@ import type { BackendEvent, Job, MediaFile, Settings } from '../../../shared/sch
 import type { Storage } from '../../infrastructure/storage';
 import type { Backend } from '../../infrastructure/backend';
 
+const mediaIdentity=(value:string)=>process.platform==='win32'?path.resolve(value).toLowerCase():path.resolve(value);
 const active = ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'];
 export class Queue {
   jobs: Job[];
@@ -22,7 +23,7 @@ export class Queue {
       this.save();
     });
   }
-  assertMediaMovable(file:string) {if(this.jobs.some(j=>path.resolve(j.media.path)===path.resolve(file)&&(active.includes(j.state)||j.state==='Queued')))throw new Error('Wait for file transcription to finish or cancel its job before renaming.');}
+  assertMediaMovable(file:string) {if(this.jobs.some(j=>mediaIdentity(j.media.path)===mediaIdentity(file)&&(active.includes(j.state)||j.state==='Queued')))throw new Error('Wait for file transcription to finish or cancel its job before renaming.');}
   relocateMedia(oldPath:string,newPath:string) {
     for(const job of this.jobs)if(path.resolve(job.media.path)===path.resolve(oldPath))job.media={...job.media,path:newPath,name:path.basename(newPath)};
     this.save();
@@ -35,6 +36,11 @@ export class Queue {
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
   save() { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);} this.notify(this.jobs); }
+  renameSource(id:string,title:string,oldPath:string,newPath:string) {
+    const identity=(value:string)=>process.platform==='win32'?path.resolve(value).toLowerCase():path.resolve(value);
+    const next=this.jobs.map(job=>({...job,...(job.id===id?{title}:{}),...(identity(job.media.path)===identity(oldPath)?{media:{...job.media,path:newPath,name:path.basename(newPath)}}:{})}));
+    this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
+  }
   setTags(id:string,tags:string[]) {this.get(id).tags=tagsSchema.parse(tags);this.save();}
   enqueue(media: MediaFile[], settings: Settings, tags:string[]=[]) {
     const normalizedTags=tagsSchema.parse(tags);
