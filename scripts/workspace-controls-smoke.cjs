@@ -10,7 +10,8 @@ const {defaults}=require('../dist-electron/shared/schema.js');
  fs.writeFileSync(path.join(root,'jobs.json'),JSON.stringify([id,second].map(id=>({id,media:{path:path.join(root,'Original.mp4'),name:'Original.mp4',size:1,duration:1,mediaType:'video',audioCodec:'opus'},settings:defaults,state:'Failed',createdAt:Date.now(),outputs:[],progress:0,stage:'failed',message:''}))));
  fs.writeFileSync(path.join(root,'recordings.json'),JSON.stringify([{id:second,name:'Original',path:path.join(root,'Original.mp4'),managedPath:path.join(root,'Original.mp4'),createdAt:Date.now(),status:'completed',options:{name:'Original',screen:true,microphone:false,systemAudio:false,transcribe:false,notes:false},segments:[{start:0,end:1,text:'Saved caption'}],notes:''}]));
  const env={...process.env,TRANSCRIBER_PROFILE:root};delete env.ELECTRON_RUN_AS_NODE;
- const app=await electron.launch({args:['.'],env});
+ const exe=process.env.TRANSCRIBER_TEST_EXECUTABLE;
+ const app=await electron.launch({...exe?{executablePath:exe,args:['--user-data-dir='+root]}:{args:['.']},env});
  try{
   const page=await app.firstWindow();await expect(page.getByRole('navigation')).toBeVisible();
   await page.evaluate(async id=>window.desktop.renameJob(id,'Renamed transcript'),id);
