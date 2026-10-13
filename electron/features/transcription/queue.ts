@@ -35,21 +35,23 @@ export class Queue {
   markMediaDeleted(file:string){for(const job of this.jobs)if(path.resolve(job.media.path).toLowerCase()===path.resolve(file).toLowerCase())job.mediaDeleted=true;this.save();}
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
-  save() { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);} this.notify(this.jobs); }
+  save(strict=false) { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);if(strict)throw error;} this.notify(this.jobs); }
   renameSource(id:string,title:string,oldPath:string,newPath:string) {
     const identity=(value:string)=>process.platform==='win32'?path.resolve(value).toLowerCase():path.resolve(value);
     const next=this.jobs.map(job=>({...job,...(job.id===id?{title}:{}),...(identity(job.media.path)===identity(oldPath)?{media:{...job.media,path:newPath,name:path.basename(newPath)}}:{})}));
     this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
   }
-  setTags(id:string,tags:string[]) {this.get(id).tags=tagsSchema.parse(tags);this.save();}
+  setTags(id:string,tags:string[]) {const job=this.get(id),normalized=tagsSchema.parse(tags),next=this.jobs.map(item=>item.id===id?{...item,tags:normalized}:item);this.store.saveJobs(next);job.tags=normalized;this.notify(this.jobs);}
   enqueue(media: MediaFile[], settings: Settings, tags:string[]=[]) {
     const normalizedTags=tagsSchema.parse(tags);
     const jobs:Job[] = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const};});
-    this.jobs.push(...jobs); this.save(); void this.pump(); return jobs;
+    const next=[...this.jobs,...jobs];this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);void this.pump();return jobs;
   }
   async action(id: string, action: string, settings?: Settings) {
-    const job = this.get(id);
+    const job = this.get(id),before=structuredClone(job),previousJobs=[...this.jobs];
+    try{
     if (action === 'cancel') {
+      if(job.state!=='Queued'&&!active.includes(job.state))throw new Error('This job is no longer running.');
       if (job.state === 'Queued') { job.state = 'Cancelled'; job.message = 'Cancelled'; job.endedAt = Date.now(); }
       else if (active.includes(job.state)) { job.message = 'Cancelling…'; await this.backend.send({type: 'cancel', jobId: id}); }
     } else if (action === 'remove') {
@@ -81,7 +83,9 @@ export class Queue {
       job.action = action === 'retryDiarization' ? 'retryDiarization' : action === 'export' ? 'export' : 'start';
       job.state = 'Queued'; job.progress = 0; job.error = undefined; job.startedAt = undefined; job.endedAt = undefined; job.message = 'Waiting in queue';
     }
-    this.save(); void this.pump();
+    this.save(true);
+    }catch(error){this.jobs=previousJobs;for(const key of Object.keys(job))if(!(key in before))delete (job as any)[key];Object.assign(job,before);throw error;}
+    void this.pump();
   }
   remove(id:string){const next=this.jobs.filter(job=>job.id!==id);this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);}
   clearCompleted() { this.jobs = this.jobs.filter(j => j.state !== 'Completed'||!!j.cacheKey&&!!this.store.database.transcript(j.cacheKey)); this.save(); }

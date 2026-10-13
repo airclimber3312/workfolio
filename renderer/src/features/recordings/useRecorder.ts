@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CaptureOptions, Recording } from '../../../../shared/workspace';
 import type { DesktopState } from '../../hooks/useDesktop';
 
-interface Running {recorder:MediaRecorder;streams:MediaStream[];context:AudioContext;node?:AudioWorkletNode;disk:Promise<void>;live:Promise<void>;pending:number;liveStopped:boolean;stopping:boolean;changingPause:boolean;flush?:()=>void;release?:()=>void}
+interface Running {failure?:string;recorder:MediaRecorder;streams:MediaStream[];context:AudioContext;node?:AudioWorkletNode;disk:Promise<void>;live:Promise<void>;pending:number;liveStopped:boolean;stopping:boolean;changingPause:boolean;flush?:()=>void;release?:()=>void}
 async function browserStream(sourceId:string,id:string):Promise<{stream:MediaStream;release:()=>void}>{
  // Chromium needs a media sink to pull remote audio into Web Audio; keep it muted.
  const peer=new RTCPeerConnection({iceServers:[]}),stream=new MediaStream(),sink=new Audio();sink.muted=true;sink.srcObject=stream;let unsubscribe=()=>{};
@@ -30,7 +30,7 @@ export function useRecorder(state:DesktopState){
    session.streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));session.node?.disconnect();await session.context.close();
    await session.disk;await session.live;
    const result=await window.desktop.finishRecording(id);patch(id,result);setPartials(p=>({...p,[id]:''}));
-   if(result.error)state.setError(result.error);else state.setNotice('Recording, transcript and notes saved.');
+   if(result.error||session.failure)state.setError(result.error||session.failure!);else state.setNotice(result.options.notes?'Recording, live transcript and AI notes saved.':result.options.transcribe?'Recording and live transcript saved.':'Recording saved.');
   }finally{session.release?.();running.current.delete(id);setFinishing(ids=>ids.filter(v=>v!==id));}
  };
  const setPaused=async(id:string,paused:boolean)=>{
@@ -71,8 +71,8 @@ export function useRecorder(state:DesktopState){
    if(!options.screen&&output.getVideoTracks().length)throw new Error('Audio-only capture must not contain video tracks.');
    const recorder=new MediaRecorder(output,{mimeType,...(options.screen?{videoBitsPerSecond:4000000}:{audioBitsPerSecond:128000})});
    const session:Running={recorder,streams,context,release,disk:Promise.resolve(),live:Promise.resolve(),pending:0,liveStopped:false,stopping:false,changingPause:false};running.current.set(id,session);
-   recorder.ondataavailable=e=>{if(e.data.size)session.disk=session.disk.then(async()=>{await window.desktop.appendRecording(id,new Uint8Array(await e.data.arrayBuffer()));}).catch(error=>{state.setError('Recording could not be saved: '+error.message);void state.run(()=>stop(id));});};
-   recorder.onerror=()=>{state.setError('Media recording failed. Captured data will be retained.');void state.run(()=>stop(id));};
+   recorder.ondataavailable=e=>{if(e.data.size)session.disk=session.disk.then(async()=>{await window.desktop.appendRecording(id,new Uint8Array(await e.data.arrayBuffer()));}).catch(error=>{session.failure='Recording could not be saved: '+error.message;state.setError(session.failure);void state.run(()=>stop(id));});};
+   recorder.onerror=()=>{session.failure='Media recording failed. Captured data will be retained.';state.setError(session.failure);void state.run(()=>stop(id));};
    if(options.transcribe&&hasAudio){
     await context.audioWorklet.addModule(new URL('../../audio/pcm-worklet.js',import.meta.url).href);
     const node=new AudioWorkletNode(context,'pcm-stream');session.node=node;context.createMediaStreamSource(mix.stream).connect(node);const mute=context.createGain();mute.gain.value=0;node.connect(mute).connect(context.destination);
@@ -85,7 +85,7 @@ export function useRecorder(state:DesktopState){
     };
    }
    microphone?.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{if(!session.stopping){void state.run(()=>stop(id)).then(()=>state.setError('The selected audio input disconnected. Captured media was retained.'));}},{once:true}));
-   recorder.start(1000);if(options.screen)display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});else if(options.sourceAudio)display?.getAudioTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
+   recorder.start(1000);state.setNotice('Recording started.');if(options.screen)display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});else if(options.sourceAudio)display?.getAudioTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
   }catch(error){release?.();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));if(context&&context.state!=='closed')await context.close();if(recording){running.current.delete(recording.id);await window.desktop.finishRecording(recording.id);await refresh();}throw error;}finally{setStarting(false);}
  };
  useEffect(()=>window.desktop.onUpdate(event=>{if(event.recordingControl){const {id,action}=event.recordingControl;void state.run(()=>action==='stop'?stop(id):setPaused(id,action==='pause'));}}));

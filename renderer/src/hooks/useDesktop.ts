@@ -15,7 +15,8 @@ export function useDesktop() {
   const [error, setError] = useState('');
   const [notice, updateNotice] = useState('');
   const [noticeId,setNoticeId]=useState(0);
-  const setNotice=useCallback((value:string)=>{updateNotice(value);if(value)setNoticeId(id=>id+1);},[]);
+  const [noticeKind,setNoticeKind]=useState<'success'|'info'|'error'>('success');
+  const setNotice=useCallback((value:string,kind:'success'|'info'|'error'='success')=>{updateNotice(value);setNoticeKind(kind);if(value)setNoticeId(id=>id+1);},[]);
   const [backupProgress,setBackupProgress]=useState<{stage:string;done:number;total:number}|null>(null);
   const [loaded, setLoaded] = useState(false);
   const [downloads,setDownloads]=useState<ModelDownload[]>([]);
@@ -26,7 +27,7 @@ export function useDesktop() {
   const downloadLibraryModel=useCallback(async(id:string)=>{setModelDownloads(previous=>[...new Set([...previous,id])]);try{const models=await window.desktop.downloadModel(id);setModelLibrary(models);setModelsReady(true);}finally{setModelDownloads(previous=>previous.filter(model=>model!==id));void refreshModelLibrary().catch(()=>{});}},[refreshModelLibrary]);
   const removeLibraryModel=useCallback(async(id:string)=>{const models=await window.desktop.removeLibraryModel(id);if(models){setModelLibrary(models);setModelsReady(true);}return !!models;},[]);
   const saveVersion = useRef(0);
-  const setSettings = useCallback((action: SetStateAction<Settings>) => {
+  const setSettings = useCallback((action: SetStateAction<Settings>,completionNotice:string|false='Settings saved.') => {
     const next = typeof action === 'function' ? action(currentSettings.current) : action;
     currentSettings.current = next;
     updateSettings(next);
@@ -39,7 +40,7 @@ export function useDesktop() {
     }
     setSettingsStatus('Saving settings…');
     void window.desktop.saveSettings(next).then(() => {
-      if (version === saveVersion.current) setSettingsStatus('Settings saved.');
+      if (version === saveVersion.current){setSettingsStatus('Settings saved.');if(completionNotice)setNotice(completionNotice);}
     }).catch(error => {
       if (version === saveVersion.current) {
         setSettingsStatus('Settings could not be saved.');
@@ -54,13 +55,13 @@ export function useDesktop() {
     if (!window.desktop) { setError('Open this application in Electron to access files and the local Python backend. Run npm start after building.'); return; }
     let alive = true;
     void run(async () => { const data = await window.desktop.bootstrap(); if (!alive) return; currentSettings.current=data.settings; updateSettings(data.settings); ready.current=true; setSettingsStatus('Settings saved.'); setJobs(data.jobs); setLogs(data.logs); setTokenConfigured(data.tokenConfigured); setStoragePath(data.storagePath); setLoaded(true); });
-    const unsubscribe = window.desktop.onUpdate(event => {if(event.notice)setNotice(event.notice);if(event.backupProgress!==undefined)setBackupProgress(event.backupProgress); if (event.jobs) setJobs(event.jobs); if (event.log) setLogs(previous => [...previous, event.log!].slice(-1500));if(event.download){const download=event.download;setDownloads(previous=>[download,...previous.filter(d=>d.id!==download.id)].slice(0,25));if(download.status==='completed')setTimeout(()=>setDownloads(previous=>previous.filter(d=>d.id!==download.id||d.status!=='completed')),5000);} });
+    const unsubscribe = window.desktop.onUpdate(event => {if(event.notice)setNotice(event.notice,event.noticeKind);if(event.backupProgress!==undefined)setBackupProgress(event.backupProgress); if (event.jobs) setJobs(event.jobs); if (event.log) setLogs(previous => [...previous, event.log!].slice(-1500));if(event.download){const download=event.download;setDownloads(previous=>[download,...previous.filter(d=>d.id!==download.id)].slice(0,25));if(download.status==='completed')setTimeout(()=>setDownloads(previous=>previous.filter(d=>d.id!==download.id||d.status!=='completed')),5000);} });
     return () => { alive = false; unsubscribe(); };
   }, [run]);
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
   const refreshSystem = useCallback(() => run(async () => { const result = await window.desktop.system(); setSystem(result); return result; }),[run]);
   useEffect(()=>{if(loaded)void refreshModelLibrary().catch(error=>setError((error as Error).message));},[loaded,refreshModelLibrary]);
   useEffect(() => {if(loaded) void refreshSystem();},[loaded,refreshSystem]);
-  return {backupProgress,settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, noticeId, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel,removeLibraryModel};
+  return {backupProgress,settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, noticeId, noticeKind, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel,removeLibraryModel};
 }
 export type DesktopState = ReturnType<typeof useDesktop>;

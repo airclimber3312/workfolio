@@ -9,7 +9,7 @@ function setup(concurrency=1) {
   const settings = {...defaults,concurrency,outputDirectory:'F:\\output'};
   const queue = new Queue(store as any,backend as any,() => settings,() => {});
   const media = {path:'F:\\input.wav',name:'input.wav',size:1,duration:2,mediaType:'audio',audioCodec:'pcm'};
-  return {queue,backend,settings,media,sent};
+  return {queue,backend,settings,media,sent,store};
 }
 const tick = () => new Promise(resolve => setTimeout(resolve,0));
 describe('job orchestration', () => {
@@ -80,4 +80,11 @@ it('relinks one transcript source without changing other histories sharing the o
  for(const job of [one,two])backend.emit('event',{type:'complete',jobId:job.id,outputs:[]});
  const identity=one.cacheKey;queue.relinkMedia(one.id,{...media,path:'F:\\moved.wav',name:'moved.wav'});
  expect(queue.get(one.id).media.path).toBe('F:\\moved.wav');expect(queue.get(one.id).cacheKey).toBe(identity);expect(queue.get(two.id).media.path).toBe(media.path);expect(queue.get(two.id).id).toBe(two.id);
+});
+
+it('rejects admission on database failure without starting an unsaved job',async()=>{
+ const {queue,store,backend,settings,media,sent}=setup();store.saveJobs=()=>{throw new Error('Disk full');};expect(()=>queue.enqueue([media],settings)).toThrow('Disk full');await tick();expect(queue.jobs).toHaveLength(0);expect(sent).toHaveLength(0);
+});
+it('rejects failed tag saves and restores failed export admission',async()=>{
+ const {queue,store,backend,settings,media,sent}=setup();const [job]=queue.enqueue([media],settings,['work']);await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'f'.repeat(64),outputs:[]});store.saveJobs=()=>{throw new Error('Disk full');};expect(()=>queue.setTags(job.id,['new'])).toThrow('Disk full');expect(job.tags).toEqual(['work']);const count=sent.length;await expect(queue.action(job.id,'export',settings)).rejects.toThrow('Disk full');expect(job.state).toBe('Completed');expect(sent).toHaveLength(count);
 });

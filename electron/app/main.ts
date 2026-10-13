@@ -1,3 +1,4 @@
+import {completedActionNotice} from '../features/notifications/actions';
 import {renameTranscriptSource} from '../features/transcription/rename';
 import {createRecordingToolbar} from '../features/recordings/toolbar';
 import {registerTranscriptPlayback} from '../features/transcription/playback';
@@ -48,7 +49,7 @@ app.whenReady().then(() => {
   const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(type==='makeNotes'&&modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
   const update = (value: unknown) => { const notice=(value as {notice?:string})?.notice;if(notice&&!shuttingDown&&window&&!window.isVisible()&&Notification.isSupported())new Notification({title:'Workfolio',body:notice}).show();if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const jobStates=new Map<string,string>();
-  const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});for(const job of jobs){const previous=jobStates.get(job.id);if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase()});jobStates.set(job.id,job.state);}}, message => log(message));
+  const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});for(const job of jobs){const previous=jobStates.get(job.id);if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase(),noticeKind:job.state==='Failed'?'error':job.state==='Cancelled'?'info':'success'});jobStates.set(job.id,job.state);}}, message => log(message));
   const readTranscript=(id:string)=>{
     const job=queue.get(id);if(!job.cacheKey)throw new Error('Transcript is not available yet.');
     const value=store.database.transcript(job.cacheKey);if(!value)throw new Error('Cached transcript is unavailable. Retry the job.');
@@ -96,8 +97,6 @@ app.whenReady().then(() => {
    catch(error){if(target!==old)fs.renameSync(target,old);queue.jobs=store.jobs();workspace.reload();update({jobs:queue.jobs,recordingsChanged:true});throw error;}
    const media=selected.get(old);selected.delete(old);if(media)selected.set(target,{...media,path:target,name:path.basename(target)});update({recordingsChanged:true});
   });
-  const actionNotices:Record<string,string>={'job:rename':'Transcript and source media renamed.','jobs:tags':'Transcript tags saved.','jobs:enqueue':'Transcription queued.','jobs:action':'Job action completed.','recording:begin':'Recording started.','recording:paused':'Recording controls updated.','recording:rename':'Recording renamed.','recording:tags':'Recording tags saved.','recording:open':'Media opened.','recording:folder':'Recording folder opened.','recording:transcribe':'Recording queued for transcription.','note:save':'Note saved.','note:delete':'Note deleted.','notes:delete':'Notes deleted.','note:attach':'Attachments added.','clipboard:write':'Copied to clipboard.','settings:save':'Settings saved.','models:download':'Model downloaded.','models:remove':'Model deleted.','note:assist':'AI result generated.','notes:modelPrepare':'AI engine and model ready.','models:delete':'Model deleted.','jobs:delete':'History deletion completed.','jobs:deleteMany':'Selected history deleted.','jobs:clear':'History cleared.','recordings:delete':'Recording deletion completed.','recording:export':'Live transcript exported.','transcript:save':'Transcript saved.','note:transcript':'AI note created.','files:add':'Media added.','files:select':'Media added.','settings:file':'Settings action completed.','notes:deleteAll':'All notes deleted.','note:asset:open':'Attachment opened.','path:open':'File action completed.','cache:clear':'Cache cleared.'};
-  let lastSettingsNotice=0;
   const idSchema = z.string().uuid();
   handle('note:transcript',async value=>{
     const job=queue.get(idSchema.parse(value));if(!job.cacheKey)throw new Error('Transcribe the file first.');
@@ -111,7 +110,7 @@ app.whenReady().then(() => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender.');
       if(backupBusy)throw new Error('Wait for workspace backup/restore to finish.');
       pendingIPC++;
-      try { const result=await callback(...args);const notice=channel==='recording:paused'?(args[1]?'Recording paused.':'Recording resumed.'):actionNotices[channel];if(notice&&result!==null&&result!==false&&(!Array.isArray(result)||result.length>0)&&(channel!=='settings:save'||Date.now()-lastSettingsNotice>2000)){if(channel==='settings:save')lastSettingsNotice=Date.now();update({notice});}return result; } catch (error) {
+      try { const result=await callback(...args);const notice=completedActionNotice(channel,args,result);if(notice)update({notice:notice.message,noticeKind:notice.kind});return result; } catch (error) {
         const message = error instanceof z.ZodError ? error.issues.map(issue => issue.message).join('; ') : (error as Error).message;
         log(`${channel}: ${message}`);
         throw new Error(backend.redact(message));
@@ -164,8 +163,9 @@ app.whenReady().then(() => {
     const action = z.enum(['import', 'export']).parse(value);
     if (action === 'export') {
       const result = await dialog.showSaveDialog(window!, {defaultPath: 'transcriber-settings.json', filters: [{name: 'Settings JSON', extensions: ['json']}]});
-      if (result.filePath) fs.writeFileSync(result.filePath, JSON.stringify(settings, null, 2));
-      return null;
+      if(result.canceled||!result.filePath)return null;
+      fs.writeFileSync(result.filePath,JSON.stringify(settings,null,2));
+      return settings;
     }
     const result = await dialog.showOpenDialog(window!, {properties: ['openFile'], filters: [{name: 'Settings JSON', extensions: ['json']}]});
     if (result.canceled) return null;

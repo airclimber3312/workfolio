@@ -31,7 +31,7 @@ export function registerModelLibrary(handle:(channel:string,callback:(...args:an
         if(model==='ollama:llama4:scout')throw new Error('Install this 67 GB model manually after checking available disk and memory: ollama pull llama4:scout');
         await notes.request('noteModelPrepare',{model});
       }else await backend.request('modelDownload',{id,token:id.startsWith('diarization:')?token():undefined});
-      return inventory();
+      const ready=await inventory();if(!ready.some(model=>model.id===id&&model.installed))throw new Error('The model is not ready after download. Check Diagnostics and retry.');return ready;
     })();
     downloads.set(id,action);try{return await action;}finally{downloads.delete(id);}
   });
@@ -52,7 +52,7 @@ export function registerModelLibrary(handle:(channel:string,callback:(...args:an
       if(!response.ok&&response.status!==404)throw new Error('Local model deletion failed. Check the local engine and retry.');
     }else await backend.request('modelRemove',{id});
     await options.afterRemove?.();
-    return await inventory();
+    const remaining=await inventory();if(remaining.some(model=>model.id===id&&model.installed))throw new Error('The model still appears installed. Check Diagnostics before retrying deletion.');return remaining;
     }finally{removing=false;}
   });
 

@@ -31,6 +31,6 @@ export interface DesktopAPI extends WorkspaceAPI {
   saveTranscript(id: string, transcript: Transcript): Promise<void>;
   openPath(path: string, action: 'file' | 'folder' | 'copy'): Promise<void>;
   logs(action: 'clear' | 'copy' | 'save' | 'folder'): Promise<void>;
-  onUpdate(callback: (event: {notice?:string;recordingControl?:{id:string;action:'pause'|'resume'|'stop'};backupProgress?:{stage:string;done:number;total:number}|null;jobs?: Job[]; log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;recordingsChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
+  onUpdate(callback: (event: {notice?:string;noticeKind?:'success'|'info'|'error';recordingControl?:{id:string;action:'pause'|'resume'|'stop'};backupProgress?:{stage:string;done:number;total:number}|null;jobs?: Job[]; log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;recordingsChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
 }
 declare global { interface Window { desktop: DesktopAPI } }
