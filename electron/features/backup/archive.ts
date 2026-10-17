@@ -7,12 +7,13 @@ import {createGzip,createGunzip} from 'node:zlib';
 import {z} from 'zod';
 import {settingsSchema,transcriptSchema} from '../../../shared/schema';
 import {WorkspaceDatabase} from '../../infrastructure/database';
+import {careerBackupSchema,careerBackup,restoreCareer} from '../career/backup';
 
 const uuid=z.string().uuid(),key=z.string().regex(/^[a-f0-9]{64}$/),tags=z.array(z.string().max(40)).max(100).optional();
 const row=z.object({id:uuid}).passthrough();
 const attachmentTypes:Record<string,[string,string]>={'.png':['image','image/png'],'.jpg':['image','image/jpeg'],'.jpeg':['image','image/jpeg'],'.webp':['image','image/webp'],'.gif':['image','image/gif'],'.wav':['audio','audio/wav'],'.mp3':['audio','audio/mpeg'],'.m4a':['audio','audio/mp4'],'.ogg':['audio','audio/ogg'],'.webm':['audio','audio/webm'],'.flac':['audio','audio/flac']};
 const manifestSchema=z.object({format:z.literal('workfolio-backup'),version:z.literal(1),createdAt:z.number(),
- settings:settingsSchema,
+ settings:settingsSchema,career:careerBackupSchema.optional(),
  jobs:z.array(row.extend({createdAt:z.number(),state:z.string(),media:z.object({path:z.string(),name:z.string(),size:z.number(),duration:z.number()}).passthrough(),settings:settingsSchema,cacheKey:key.optional(),tags})),
  recordings:z.array(row.extend({name:z.string(),path:z.string(),createdAt:z.number(),status:z.enum(['recording','completed','interrupted']),options:z.object({name:z.string(),screen:z.boolean(),microphone:z.boolean(),systemAudio:z.boolean(),transcribe:z.boolean(),notes:z.boolean()}).passthrough(),segments:z.array(z.object({start:z.number(),end:z.number(),text:z.string()})),notes:z.string(),tags})),
  notes:z.array(row.extend({title:z.string(),body:z.string(),updatedAt:z.number(),html:z.string().optional(),markdown:z.string().optional(),assets:z.array(row.extend({url:z.string(),name:z.string(),kind:z.enum(['image','audio'])})).optional(),tags})),
@@ -26,7 +27,7 @@ const hashFile=async(file:string)=>{const hash=createHash('sha256');for await(co
 const identity=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
 export async function createBackup(db:WorkspaceDatabase,target:string,progress:Progress=()=>{}){
  const snapshot=db.transaction(()=>({format:'workfolio-backup' as const,version:1 as const,createdAt:Date.now(),settings:db.settings(),jobs:db.list<any>('jobs'),recordings:db.list<any>('recordings'),notes:db.list<any>('notes'),assets:db.list<any>('assets'),transcripts:db.connection.prepare('SELECT cache_key,data FROM transcripts').all().map(r=>({key:r.cache_key,data:JSON.parse(String(r.data))})),files:[],missing:[]}));
- const manifest=manifestSchema.parse(snapshot),paths=new Set<string>();
+ const manifest=manifestSchema.parse({...snapshot,career:db.transaction(()=>careerBackup(db))}),paths=new Set<string>();
  for(const a of manifest.assets){if(path.basename(a.file)!==a.file)throw new Error('Invalid attachment filename.');paths.add(path.join(db.root,'note-assets',a.file));}
  if([...paths,...manifest.recordings.map(r=>r.path),...manifest.jobs.map(j=>j.media.path)].some(file=>identity(file)===identity(target))||identity(target).startsWith(identity(db.root)+path.sep)&&!target.endsWith('.wfb.gz'))throw new Error('Choose a separate .wfb.gz backup file.');
  const seen=new Set<string>();let done=0;
@@ -83,7 +84,7 @@ export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typ
   for(const r of m.recordings){r.renamePending=false;r.managedPath=r.path;if(r.status==='recording'){r.status='interrupted';r.pausedAt=undefined;}}
   for(const job of m.jobs){job.settings={...job.settings,pythonPath:'',ffmpegPath:'',canaryPythonPath:'',recordingDirectory:settings.recordingDirectory,outputDirectory:settings.outputDirectory};if(!['Completed','Failed','Cancelled'].includes(job.state)){job.state='Cancelled';job.message='Restored history. Retry to start processing.';}}
   for(const transcript of m.transcripts)transcript.data.settings={...transcript.data.settings,pythonPath:'',ffmpegPath:'',canaryPythonPath:'',recordingDirectory:settings.recordingDirectory,outputDirectory:settings.outputDirectory};
-  db.transaction(()=>{db.setSettings(settings);db.replace('notes',m.notes);db.replace('recordings',m.recordings);db.replace('jobs',m.jobs);db.replace('assets',m.assets);db.clearTranscripts();for(const t of m.transcripts)db.putTranscript(t.key,t.data);});
+  db.transaction(()=>{db.setSettings(settings);db.replace('notes',m.notes);db.replace('recordings',m.recordings);db.replace('jobs',m.jobs);db.replace('assets',m.assets);db.clearTranscripts();for(const t of m.transcripts)db.putTranscript(t.key,t.data);if(m.career)restoreCareer(db,m.career);});
   return settings;
  }catch(error){for(const file of createdAssets)if(fs.existsSync(file))fs.unlinkSync(file);throw error;}
 }

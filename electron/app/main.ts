@@ -4,6 +4,7 @@ import {createRecordingToolbar} from '../features/recordings/toolbar';
 import {registerTranscriptPlayback} from '../features/transcription/playback';
 import {registerTranscriptRelink} from '../features/transcription/relink';
 import {registerBackup} from '../features/backup/register';
+import {registerCareer} from '../features/career/register';
 import { app, Tray, Menu, Notification, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -294,7 +295,8 @@ app.whenReady().then(() => {
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
-  const assertIdle=()=>{if(queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
+  const career=registerCareer(handle,store.database,()=>window!);
+  const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
   registerTranscriptRelink(handle,queue,store.database,backend,()=>settings,()=>window!,selected);
   handle('media:availability',(kind,value)=>{

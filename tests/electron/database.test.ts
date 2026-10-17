@@ -12,7 +12,7 @@ describe('SQLite workspace migration and persistence',()=>{
    db.connection.exec('DROP TABLE notes_tags; PRAGMA user_version=1;');
    db.connection.prepare('UPDATE notes SET data=? WHERE id=?').run(JSON.stringify({id:'tagged',body:'Original',assets:[{id:'image'}],tags:['work']}),'tagged');
    db.close();db=new WorkspaceDatabase(root);
-   expect(db.connection.prepare('PRAGMA user_version').get()?.user_version).toBe(2);
+   expect(db.connection.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
    expect(db.list('notes')).toEqual([{id:'tagged',body:'Original',assets:[{id:'image'}],tags:['work']}]);
    expect(db.connection.prepare('SELECT tag FROM notes_tags').get()?.tag).toBe('work');
    db.replace('notes',[]);expect(db.connection.prepare('SELECT count(*) AS n FROM notes_tags').get()?.n).toBe(0);

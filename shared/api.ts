@@ -1,6 +1,7 @@
 import type { Job, LogEntry, MediaFile, ModelInfo, Settings, SystemInfo, Transcript } from './schema';
 import type { WorkspaceAPI } from './workspace';
-export interface DesktopAPI extends WorkspaceAPI {
+import type {CareerAPI} from './career';
+export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   renameJob(id:string,name:string):Promise<void>;
   recordingToolbar(rows:{id:string;name:string;paused:boolean;busy:boolean}[]):Promise<void>;
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;

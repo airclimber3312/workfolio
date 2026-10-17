@@ -1,8 +1,16 @@
 # Workfolio
 
-Workfolio brings recording, live transcription, and rich notes into a redesigned personal desktop workspace. File transcription is one feature within that workspace. On **Transcribe**, the action sits directly below your uploaded files. Model, speaker, and export options are collapsed under **Transcription settings** by default; expand them only when needed. Career profiles, applications and resumes remain planned work.
+Workfolio brings recording, live transcription, and rich notes into a redesigned personal desktop workspace. File transcription is one feature within that workspace. On **Transcribe**, the action sits directly below your uploaded files. Model, speaker, and export options are collapsed under **Transcription settings** by default; expand them only when needed. Profiles & applications now manages career profiles, dated job logs, resume/cover-letter generation, match scores and per-profile workbooks.
 
-The Electron app uses React + TypeScript + Vite. File transcription uses WhisperX; **live transcription uses stateful sherpa-onnx online Zipformer transducers**, with progressive partial hypotheses and endpoint finalization. It does not simulate streaming by rerunning Whisper on windows. Audio and AI notes are processed locally. Model downloads contact Hugging Face.
+The Electron app uses React + TypeScript + Vite. File transcription uses WhisperX; **live transcription uses stateful sherpa-onnx online Zipformer transducers**, with progressive partial hypotheses and endpoint finalization. It does not simulate streaming by rerunning Whisper on windows. Audio and AI notes are processed locally. Model downloads contact Hugging Face. Career document generation optionally uses your Poe API key and sends only professional profile/job data; workbook file sync uses Google Drive for desktop, with direct Google APIs available as an alternative.
+
+## Profiles, applications and documents
+
+Create a profile under **Profiles & applications**. Store verified career facts and protected private identity details, manage dated applications and blacklist rules, then generate resume/cover-letter JSON through Poe with HTML/PDF export and versioned match scores. Explicit JD salary ranges take priority; otherwise salary advice is labeled as an AI estimate, with adjustable conversion/percentage math.
+
+The default workbook connection is a `.xlsx` file in your **Google Drive for desktop (G:)** folder. It needs no Google login or service account inside Workfolio. Choose/create a four-tab workbook in Connections; Drive handles cloud syncing after local writes. Native `.gsheet` shortcuts cannot be edited as local workbook data. Existing native Sheets require an Excel copy or the optional direct API connection.
+
+See [profile-workspace.md](docs/profile-workspace.md) for setup, HTML placeholders, privacy boundaries, templates, workbook sync and Google/Poe configuration.
 
 ## Recording, live transcription and notes
 

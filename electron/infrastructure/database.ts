@@ -13,7 +13,7 @@ export class WorkspaceDatabase {
   fs.mkdirSync(root,{recursive:true});
   this.connection=new DatabaseSync(path.join(root,'workspace.sqlite'));
   this.connection.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;');
-  try{this.migrate();}catch(error){this.connection.close();throw new Error('Could not migrate local data to SQLite. Original JSON files were retained. '+(error as Error).message);}
+  try{this.migrate();this.migrateCareer();}catch(error){this.connection.close();throw new Error('Could not migrate local data to SQLite. Original JSON files were retained. '+(error as Error).message);}
  }
  transaction<T>(run:()=>T):T{
   if(this.depth)return run();
@@ -22,8 +22,8 @@ export class WorkspaceDatabase {
  }
  private migrate(){
   const version=Number(this.connection.prepare('PRAGMA user_version').get()?.user_version);
-  if(version>2)throw new Error('This database was created by a newer version of Workfolio.');
-  if(version===2)return;
+  if(version>3)throw new Error('This database was created by a newer version of Workfolio.');
+  if(version>=2)return;
   if(version===1){this.transaction(()=>{
    this.connection.exec('CREATE TABLE notes_tags (owner_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE, tag TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(owner_id,tag)); CREATE INDEX notes_tag_lookup ON notes_tags(tag);');
    const notes=this.connection.prepare('SELECT data FROM notes ORDER BY position').all().map(row=>JSON.parse(String(row.data)));
@@ -44,6 +44,19 @@ export class WorkspaceDatabase {
     if(fs.existsSync(file)){if(fs.lstatSync(file).isSymbolicLink())throw new Error('Linked transcript cache cannot be migrated.');this.putTranscript(entry.name,JSON.parse(fs.readFileSync(file,'utf8')));}
    }
    this.connection.exec('PRAGMA user_version=2');
+  });
+ }
+ private migrateCareer(){
+  this.transaction(()=>{
+   this.connection.exec(`CREATE TABLE IF NOT EXISTS career_profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)), private_data TEXT NOT NULL DEFAULT '');
+    CREATE TABLE IF NOT EXISTS career_applications (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES career_profiles(id) ON DELETE CASCADE, data TEXT NOT NULL CHECK(json_valid(data)));
+    CREATE INDEX IF NOT EXISTS career_application_profile ON career_applications(profile_id);
+    CREATE TABLE IF NOT EXISTS career_documents (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES career_profiles(id) ON DELETE CASCADE, application_id TEXT NOT NULL REFERENCES career_applications(id) ON DELETE CASCADE, data TEXT NOT NULL CHECK(json_valid(data)));
+    CREATE INDEX IF NOT EXISTS career_document_profile ON career_documents(profile_id);
+    CREATE TABLE IF NOT EXISTS career_templates (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES career_profiles(id) ON DELETE CASCADE, data TEXT NOT NULL CHECK(json_valid(data)));
+    CREATE TABLE IF NOT EXISTS career_settings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS career_secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    PRAGMA user_version=3;`);
   });
  }
  list<T>(name:Collection):T[]{

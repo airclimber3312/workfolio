@@ -1,6 +1,6 @@
 # Workfolio architecture
 
-Workfolio is a personal Electron application. The renderer owns presentation and media mixing; the main process owns files, credentials, validated IPC and lifecycle; isolated Python processes own inference. Email, calendar and OAuth are not part of this product.
+Workfolio is a personal Electron application. The renderer owns presentation and media mixing; the main process owns files, credentials, validated IPC and lifecycle; isolated Python processes own inference. Email and calendar are not part of this product. The career workspace optionally connects to Google Sheets/Drive through a main-process OAuth manager, and to Poe for document generation.
 
 ## Source boundaries
 
@@ -11,6 +11,7 @@ Workfolio is a personal Electron application. The renderer owns presentation and
 | `electron/features/capture` | Native desktop source enumeration and scoped browser capture |
 | `electron/features/recordings` | Recording lifecycle, persistence and safe file deletion |
 | `electron/features/notes` | Notes, attachments and assistant IPC |
+| `electron/features/career` | Profile/application repositories, protected credentials, Google OAuth/Sheets, Poe JSON generation and HTML/PDF documents |
 | `electron/features/transcription` | File-job queue and retry/cancellation policy |
 | `backend/app` | NDJSON supervisor and subprocess orchestration |
 | `backend/core` | Protocol, error redaction and settings validation; no model imports |
@@ -58,7 +59,7 @@ Note-model metadata and action labels are shared through `shared/noteModels.ts`.
 
 `electron/features/notes/localRuntime.ts` manages optional Windows note-engine installation, official asset/SHA256 verification, download resumption, ZIP path validation, local-only process startup and ownership-based shutdown. `Backend.request` ensures that engine before Ollama-model operations, while built-in Qwen stays on its original Python path. Installation requires the explicit model download action; model availability checks never download executable code.
 
-`TranscriptionWorkspace` keeps staged media and searchable queue/history in one persistent renderer workspace. `jobHistory.ts` handles immutable filtering, stable sorting and page clamping; only the selected page is rendered. Compact job details expand independently, and elapsed timers stop when the history view is hidden or no jobs are processing. Transcript assistant controls use nested native disclosure sections.
+`TranscriptionWorkspace` keeps staged media and searchable queue/history in one persistent renderer workspace. `jobHistory.ts` handles immutable filtering, stable sorting and page clamping; only the selected page is rendered. Only one compact job detail expands at a time, and elapsed timers stop when the history view is hidden or no jobs are processing. Transcript assistant controls use nested native disclosure sections.
 
 The Models feature owns all explicit model downloads. `backend/storage/library.py` checks local files and prepares supported ASR, streaming, built-in note and diarization models. `electron/features/models/register.ts` merges the local Ollama inventory and deduplicates pending downloads. `useDesktop` holds the shared inventory; `ModelAvailabilityProvider` gates every model picker and its start/generate action. Inventory reads never download model files. `TranscriptJobs` renders a searchable, paginated job list alongside the transcript editor and routes changes through the existing unsaved-edit guard.
 
@@ -123,3 +124,10 @@ Transcript source renames preflight every job and recording that uses the source
 `electron/features/notifications/actions.ts` classifies only resolved action results. Preparatory settings persistence and recording initialization are silent; settings file dialogs return null on cancellation and a settings snapshot only after export writes or confirmed imports complete. Accepted asynchronous jobs receive informational queued/requested messages; terminal job events carry success/error/info severity. User preference edits notify after their own persistence promise resolves, independently of silent preparatory saves. Model operations verify inventory after download/removal. Queue admission, tags and action persistence failures propagate to the renderer rather than generating success notifications.
 
 The renderer toast cards animate entry and departure, pause expiry during pointer hover or keyboard focus, and honor reduced-motion preferences. Recording toolbar styling is isolated in `toolbarView.ts`; it retains three accessible 28px icon controls in a small theme-aware capsule.
+
+
+## Career workspace
+
+`shared/career.ts` defines validated profile, application, template, document and IPC contracts; `shared/careerSalary.ts` extracts JD salary ranges and applies configurable adjustment/conversion math. `electron/features/career` separates repositories/OS encryption, OAuth, Sheets mapping, public job-link validation, Poe requests and isolated print rendering. The renderer feature owns profile selection, forms, dated application views, generation review and configuration. Profiles, jobs, document versions and templates have separate IDs and foreign-key associations. Existing recording/transcription/notes remain global workspace features.
+
+Career requests use the same trusted-frame IPC registration as existing features. Profile mutation locks serialize generation/sync with edits and deletion. Backup/restore guards account for career operations; career data is restored atomically with other SQLite content. Credentials are omitted from backups, while private identity payloads remain OS-encrypted. All generated HTML is escaped/sanitized and printed in an isolated, network-blocked, JavaScript-disabled window. Personal identity/password fields never enter AI requests or Google Sheet payloads. See [profile-workspace.md](profile-workspace.md) for configuration, sync conflict rules, credential portability and verification.
