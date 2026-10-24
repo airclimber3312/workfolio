@@ -39,10 +39,8 @@ const {readProfile}=require('./test-profile.cjs');
    await page.screenshot({path:path.join(root,'transcript.png'),fullPage:true});
    await nav('Settings');await expect(page.getByRole('heading',{name:'Meeting AI providers'})).toBeVisible();await expect(page.getByLabel('openai API key')).toBeVisible();
    await page.locator('select[aria-label="AI notes provider"]:visible').selectOption('local');await expect(page.locator('select[aria-label="AI notes model"]:visible').locator('option[value="ollama:phi4-mini"]')).toHaveCount(1);await expect(page.locator('select[aria-label="Live caption model"]:visible').locator('option')).toHaveCount(1);
-   await page.evaluate(async()=>{await window.desktop.careerSaveProfile({id:'42000000-0000-4000-8000-000000000001',name:'Example profile',createdAt:1,updatedAt:1});});
-   await page.reload();await nav('Profiles & applications');await page.getByRole('button',{name:'Profile',exact:true}).click();await page.locator('.career-section > summary').filter({hasText:'Company blacklist'}).click();await expect(page.getByLabel('Python',{exact:true})).toBeVisible();
-   await page.getByRole('button',{name:'Connections',exact:true}).click();await page.locator('summary').filter({hasText:'Google Sheets / Drive API'}).click();await expect(page.getByRole('button',{name:'Import / replace JSON key'})).toBeVisible();await expect(page.getByLabel('Drive output folder')).toBeVisible();
+   await nav('Profiles & applications');await expect(page.getByRole('button',{name:'Import service-account JSON',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Link first profile',exact:true})).toBeVisible();
    await page.screenshot({path:path.join(root,'profiles.png'),fullPage:true});expect(errors).toEqual([]);
-   console.log('PASS: temporary speaker settings, speaker-free copying, blur rename and collision recovery, AI without transcript autosave, provider comboboxes, reduced catalog, profile stack checkboxes and service-account UI. '+root);
+   console.log('PASS: temporary speaker settings, speaker-free copying, blur rename and collision recovery, AI without transcript autosave, provider comboboxes, reduced catalog, native Google Sheets service-account UI. '+root);
  }finally{await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(window=>window.destroy())).catch(()=>{});await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

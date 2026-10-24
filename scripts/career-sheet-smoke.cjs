@@ -2,12 +2,8 @@ const { _electron: electron, expect } = require("@playwright/test");
 const fs = require("node:fs"),
   path = require("node:path");
 const { defaults } = require("../dist-electron/shared/schema.js");
-const {
-  profileToday,
-  displayDate,
-} = require("../dist-electron/shared/careerWorkbook.js");
 (async () => {
-  const root = path.resolve("test-results", "career-sheets-" + Date.now());
+  const root = path.resolve("test-results", "native-sheets-" + Date.now());
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(
     path.join(root, "settings.json"),
@@ -15,537 +11,442 @@ const {
   );
   const env = { ...process.env, TRANSCRIBER_PROFILE: root };
   delete env.ELECTRON_RUN_AS_NODE;
-  const exe = process.env.TRANSCRIBER_TEST_EXECUTABLE;
-  const app = await electron.launch({
-    ...(exe
-      ? { executablePath: exe, args: ["--user-data-dir=" + root] }
-      : { args: ["."] }),
-    env,
-  });
+  const app = await electron.launch({ args: ["."], env, timeout: 60000 });
   try {
-    const page = await app.firstWindow();
-    await page
-      .locator(".sidebar nav")
-      .getByRole("button", { name: "Profiles & applications", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Create your first profile" })
-      .click();
-    await page
-      .getByLabel("Full name", { exact: true })
-      .fill("Example Candidate");
-    await page.getByLabel("Preferred name", { exact: true }).fill("Example");
-    for (let i = 1; i <= 4; i++) {
-      await page.getByRole("button", { name: "Add company / role" }).click();
-      await page
-        .getByLabel("company " + i, { exact: true })
-        .fill("Actual Company " + i);
-      await page.getByLabel("role " + i, { exact: true }).fill("Engineer " + i);
-      await page.getByLabel("dates " + i, { exact: true }).fill("2020–2024");
-      await page
-        .getByLabel("Achievements " + i, { exact: true })
-        .fill("Built verified Python APIs " + i);
-    }
-    await page
-      .getByRole("button", { name: "Add education", exact: true })
-      .click();
-    await page
-      .getByLabel("Education school 1", { exact: true })
-      .fill("Verified School");
-    await page
-      .getByLabel("Education degree 1", { exact: true })
-      .fill("Bachelor of Science");
-    await page
-      .getByRole("button", { name: "Save profile", exact: true })
-      .first()
-      .click();
-    await expect(
-      page.locator(".toast-card").filter({ hasText: "Profile saved." }),
-    ).toBeVisible();
-    let snapshot = await page.evaluate(() => window.desktop.careerSnapshot()),
-      p = snapshot.profiles[0];
-    expect(p.employment).toHaveLength(4);
-    expect(await page.locator(".career-profiles").count()).toBe(0);
-    const template =
-      process.env.CAREER_REFERENCE_TEMPLATE ||
-      path.resolve("docs/templates/resume.html");
-    await app.evaluate(({ dialog }, file) => {
-      dialog.showOpenDialog = async () => ({
-        canceled: false,
-        filePaths: [file],
-      });
-    }, template);
-    const imported = {
-      resume: await page.evaluate(
-        (id) => window.desktop.careerImportHtml(id, "resume"),
-        p.id,
-      ),
-    };
-    await app.evaluate(
-      ({ dialog }, file) => {
-        dialog.showOpenDialog = async () => ({
-          canceled: false,
-          filePaths: [file],
-        });
-      },
-      process.env.CAREER_REFERENCE_TEMPLATE ||
-        path.resolve("docs/templates/cover-letter.html"),
-    );
-    imported.cover = await page.evaluate(
-      (id) => window.desktop.careerImportHtml(id, "cover"),
-      p.id,
-    );
-    await page.evaluate(
-      async ({ id, resume, cover }) => {
-        const s = await window.desktop.careerSnapshot(id),
-          p = s.profiles[0];
-        await window.desktop.careerSaveProfile({
-          ...p,
-          defaultResumeTemplate: resume,
-          defaultCoverTemplate: cover,
-          includeWeekends: true,
-          ssnLast4: "0059",
-        });
-        await window.desktop.careerConfig({
-          model: "fixture-model",
-          poeKey: "test-fixture-key-only",
-          googleClientId: "",
-        });
-      },
-      { id: p.id, resume: imported.resume.id, cover: imported.cover.id },
-    );
-    const file = path.join(root, "Applications.xlsx");
-    await app.evaluate(({ dialog }, file) => {
-      dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
-    }, file);
-    await page.evaluate(
-      (id) => window.desktop.careerWorkbook(id, "create"),
-      p.id,
-    );
-    await page.reload();
-    await page
-      .locator(".sidebar nav")
-      .getByRole("button", { name: "Profiles & applications", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Applications", exact: true })
-      .click();
-    const today = profileToday(p),
-      row = (url, title) => [
-        1,
-        displayDate(today),
-        title,
-        "Hiring Co",
+    const page = await app.firstWindow(),
+      errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (d) => d.accept());
+    await app.evaluate(({ app }) => {
+      const require = process.mainModule.require.bind(process.mainModule);
+      const path = require("node:path"),
+        { CareerGoogle } = require(
+          path.join(
+            app.getAppPath(),
+            "dist-electron/electron/features/career/google.js",
+          ),
+        ),
+        { visibleLogHeaders } = require(
+          path.join(app.getAppPath(), "dist-electron/shared/careerWorkbook.js"),
+        );
+      globalThis.sheetFixture = { tables: {}, calls: [] };
+      for (const name of ["Alpha", "Beta"])
+        globalThis.sheetFixture.tables[name] = {
+          Overview: [
+            ["Date", "Applied"],
+            ["10/24/2026", "2"],
+            ["Total", "2"],
+            ["Fee", "$0.10"],
+          ],
+          [name + " - Blacklist"]: [
+            ["Company"],
+            ["Common", "Profile", "Temporary", "", "Allowed Tech Stacks"],
+            ["Shared Co", name + " Blocked", "Temp Co", "", "Python"],
+          ],
+          [name + " - Logs"]: [
+            [...visibleLogHeaders],
+            ["", "10/24/2026"],
+            [
+              1,
+              "10/24/2026",
+              "Engineer",
+              name + " Co",
+              "https://example.com/" + name,
+              "Description",
+              "Python",
+              "",
+              "Not Applied",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "Pending",
+            ],
+            [
+              2,
+              "10/24/2026",
+              "Red Engineer",
+              "Red " + name,
+              "https://example.com/red-" + name,
+              "Description",
+              "Python",
+              "",
+              "Not Applied",
+            ],
+          ],
+          [name + " - Info"]: [
+            [""],
+            ["Name:", name + " Person"],
+            ["Preferred Name:", name],
+            ["Email:", name.toLowerCase() + "@example.com"],
+            ["Experience:", "Built verified Python APIs."],
+            ["Bid Prompt:", "Use verified facts only."],
+            ["Custom field:", "Keep this value"],
+          ],
+        };
+      CareerGoogle.prototype.connected = () => true;
+      CareerGoogle.prototype.request = async function (
+        id,
         url,
-        "Build verified Python APIs",
-        "Python",
-        "",
-        "Applied",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "Pending",
-      ],
-      good = row("https://example.com/good", "API Engineer"),
-      bad = row("https://example.com/bad", "Excluded Engineer"),
-      text = [good, bad].map((r) => r.join("\t")).join("\n"),
-      html =
-        "<table>" +
-        [good, bad]
-          .map(
-            (r, i) =>
-              "<tr>" +
-              r
-                .map(
-                  (v, c) =>
-                    '<td style="' +
-                    (i === 1 && c === 4
-                      ? "text-decoration:line-through;"
-                      : c === 6
-                        ? "background:#ff0000;"
-                        : "") +
-                    '">' +
-                    v +
-                    "</td>",
-                )
-                .join("") +
-              "</tr>",
-          )
-          .join("") +
-        "</table>";
-    await app.evaluate(
-      async ({ clipboard, ClipboardItem }, { text, html }) => {
-        await clipboard.write([
-          new ClipboardItem({ "text/plain": text, "text/html": html }),
-        ]);
-      },
-      { text, html },
-    );
-    await page.getByLabel("Application spreadsheet", { exact: true }).focus();
-    await page.keyboard.press("Control+V");
-    await expect(page.locator(".career-log-grid tbody tr")).toHaveCount(1);
-    await expect(page.locator(".career-log-grid")).toContainText("Resume Link");
-    snapshot = await page.evaluate(
-      (id) => window.desktop.careerSnapshot(id),
-      p.id,
-    );
-    expect(snapshot.applications).toHaveLength(1);
-    const job = snapshot.applications[0];
-    await page.evaluate(
-      async ({ id, profileId }) => {
-        const snapshot = await window.desktop.careerSnapshot(profileId),
-          job = snapshot.applications.find((a) => a.id === id);
-        await window.desktop.careerSaveApplication(
-          { ...job, validity: "Valid" },
-          true,
-        );
-      },
-      { id: job.id, profileId: p.id },
-    );
-    await app.evaluate(() => {
-      global.fetch = async (url, init) => {
-        if (String(url) === "https://api.poe.com/v1/chat/completions") {
-          const facts = JSON.parse(
-            JSON.parse(init.body).messages.find((m) => m.role === "user")
-              .content,
-          ).profile;
-          return new Response(
-            JSON.stringify({
-              choices: [
-                {
-                  message: {
-                    content: JSON.stringify({
-                      summary: "Verified Python engineer.",
-                      skills: ["Python"],
-                      experience: facts.employment.map((e) => ({
-                        experienceId: e.id,
-                        company: e.company,
-                        role: e.role,
-                        dates: e.dates,
-                        bullets: [e.details],
-                      })),
-                      education: ["Verified School"],
-                      coverLetter:
-                        "Dear hiring team,\n\nI build verified APIs.",
-                      score: 85,
-                      strengths: ["APIs"],
-                      gaps: [],
-                      salary: {
-                        min: 140000,
-                        max: 180000,
-                        period: "Annual",
-                        source: "AI estimate",
-                        explanation: "Fixture estimate.",
-                      },
-                    }),
-                  },
-                },
-              ],
-            }),
-          );
-        }
-        throw new Error("Unexpected network request in test.");
-      };
-    });
-    await page
-      .getByRole("checkbox", { name: "Select API Engineer", exact: true })
-      .check();
-    await page
-      .getByRole("button", { name: "Tailor selected", exact: true })
-      .click();
-    await expect
-      .poll(
-        async () => {
-          const s = await page.evaluate(() =>
-            window.desktop.careerBatchSnapshot(),
-          );
-          return s.tasks.find((t) => t.action === "tailor")?.state;
-        },
-        { timeout: 30000 },
-      )
-      .toBe("Done");
-    snapshot = await page.evaluate(
-      (id) => window.desktop.careerSnapshot(id),
-      p.id,
-    );
-    const saved = snapshot.applications[0],
-      doc = snapshot.documents[0];
-    expect(saved.processingStatus).toBe("DONE");
-    expect(saved.resumeUrl).toMatch(/^file:/);
-    expect(fs.readFileSync(doc.resumePath).subarray(0, 4).toString()).toBe(
-      "%PDF",
-    );
-    expect(doc.result.experience).toHaveLength(4);
-    expect(doc.resumeHtml).toContain("Actual Company 4");
-    expect(doc.resumeHtml).not.toContain("Senior Software Engineer - Meta");
-    expect(doc.coverHtml).not.toContain("Zhaoduo");
-    expect(doc.coverHtml).toContain("Example");
-    await page.getByRole("button", { name: "Copy today", exact: true }).click();
-    expect(
-      await app.evaluate(({ clipboard }) => clipboard.readText()),
-    ).toContain(saved.resumeUrl);
-    await page
-      .getByRole("navigation", { name: "Profile sections" })
-      .getByRole("button", { name: "Overview", exact: true })
-      .click();
-    await expect(page.locator(".career-payment-fee strong")).toHaveText(
-      "$0.05",
-    );
-    await page
-      .getByLabel("Payment frequency", { exact: true })
-      .selectOption("2");
-    await expect(page.locator(".career-payment-table tbody tr")).toHaveCount(
-      14,
-    );
-    await page.screenshot({ path: path.join(root, "overview.png") });
-    await page
-      .getByRole("button", { name: "Applications", exact: true })
-      .click();
-    await page.screenshot({ path: path.join(root, "logs.png") });
-    await page.evaluate(
-      (id) => window.desktop.careerWorkbook(id, "push"),
-      p.id,
-    );
-    const book = new (require("exceljs").Workbook)();
-    await book.xlsx.readFile(file);
-    expect(book.getWorksheet("Overview").getCell("B18").value.result).toBe(
-      0.05,
-    );
-    expect(book.getWorksheet("Info").getCell("B14").value).toBe("0059");
-    expect(
-      book.definedNames.getRanges("GlobalBlacklist").ranges.length,
-    ).toBeGreaterThan(0);
-    const second = await page.evaluate(async (original) => {
-      const snapshot = await window.desktop.careerSnapshot(original),
-        p = snapshot.profiles.find((p) => p.id === original);
-      await window.desktop.careerSaveProfile({
-        ...p,
-        generationModel: "model-A",
-        salaryModel: "salary-A",
-      });
-      return await window.desktop.careerSaveProfile({
-        ...p,
-        id: crypto.randomUUID(),
-        name: "Second Candidate",
-        preferredName: "Second",
-        generationModel: "model-B",
-        salaryModel: "salary-B",
-        workbookPath: "",
-        templateWorkbookPath: "",
-        workbookApproved: false,
-        defaultResumeTemplate: "",
-        defaultCoverTemplate: "",
-      });
-    }, p.id);
-    await app.evaluate(() => {
-      global.careerModelCalls = [];
-      global.fetch = async (url, init) => {
-        const body = JSON.parse(init.body);
-        global.careerModelCalls.push(body.model);
-        const content = JSON.parse(
-          body.messages.find((m) => m.role === "user").content,
-        );
-        if (!content.profile)
-          return new Response(
-            JSON.stringify({
-              choices: [
-                {
-                  message: {
-                    content: JSON.stringify({
-                      min: 130000,
-                      max: 170000,
-                      period: "Annual",
-                      source: "AI estimate",
-                      explanation: "Fixture estimate only.",
-                    }),
-                  },
-                },
-              ],
-            }),
-          );
-        return new Response(
-          JSON.stringify({
-            choices: [
+        method = "GET",
+        body,
+      ) {
+        const parsed = new URL(url),
+          pathname = decodeURIComponent(parsed.pathname),
+          name = pathname.includes("/Alpha") ? "Alpha" : "Beta",
+          tables = globalThis.sheetFixture.tables[name],
+          names = Object.keys(tables);
+        globalThis.sheetFixture.calls.push({ url, method, body });
+        if (parsed.searchParams.has("includeGridData"))
+          return {
+            sheets: [
               {
-                message: {
-                  content: JSON.stringify({
-                    summary: "Verified career",
-                    tech_stack: ["Python"],
-                    ...Object.fromEntries(
-                      content.profile.employment.map((e, i) => [
-                        "company_experience_" + (i + 1),
-                        [e.details],
-                      ]),
-                    ),
-                    cover_letter:
-                      "Dear team,\n\nActual evidence for this role.",
-                  }),
-                },
+                data: [
+                  {
+                    startRow: 0,
+                    rowData: tables[name + " - Logs"].map((row) => ({
+                      values: [
+                        {
+                          effectiveFormat: row[4]?.includes("/red-")
+                            ? { backgroundColor: { red: 1 } }
+                            : {},
+                        },
+                      ],
+                    })),
+                  },
+                ],
               },
             ],
-          }),
-        );
+          };
+        if (pathname.endsWith("/values:batchUpdate")) {
+          for (const change of body.data) {
+            const [title, a1] = change.range.split("!"),
+              tab = title.slice(1, -1).replace(/''/g, "'"),
+              match = /^([A-Z]+)(\d+)/.exec(a1),
+              column = match[1].charCodeAt(0) - 65,
+              row = +match[2] - 1;
+            for (const [i, values] of change.values.entries()) {
+              tables[tab][row + i] ??= [];
+              for (const [j, value] of values.entries())
+                tables[tab][row + i][column + j] = value;
+            }
+          }
+          return {};
+        }
+        if (pathname.endsWith(":batchUpdate")) {
+          for (const change of body.requests) {
+            if (!change.deleteDimension)
+              throw Error("Unexpected layout change");
+            const { startIndex, endIndex } = change.deleteDimension.range;
+            tables[name + " - Logs"].splice(startIndex, endIndex - startIndex);
+          }
+          return {};
+        }
+        const at = pathname.indexOf("/values/");
+        if (at >= 0) {
+          const range = pathname.slice(at + 8),
+            title = range.split("!")[0].slice(1, -1).replace(/''/g, "'");
+          if (range.endsWith(":append")) {
+            tables[title].push(...body.values);
+            return { updates: {} };
+          }
+          return { values: tables[title].map((r) => [...r]) };
+        }
+        return {
+          sheets: names.map((title, sheetId) => ({
+            properties: {
+              title,
+              sheetId,
+              gridProperties: { rowCount: 1000, columnCount: 26 },
+            },
+          })),
+        };
       };
     });
-    await page.evaluate(
-      async ({ ids, date }) => {
-        const rows = [
-          [
-            1,
-            date,
-            "Batch role",
-            "Batch Hiring",
-            "https://example.com/batch",
-            "Build verified APIs",
-            "Python",
-          ],
-          [
-            2,
-            date,
-            "Blocked role",
-            "Blocked Hiring",
-            "https://micro1.ai/job",
-            "Build APIs",
-            "Python",
-          ],
-        ]
-          .map((r) => r.join("\t"))
-          .join("\n");
-        const result = await window.desktop.careerBatchImport(ids, rows);
-        if (result.imported !== 4)
-          throw new Error("Batch import count mismatch.");
-      },
-      { ids: [p.id, second.id], date: displayDate(today) },
-    );
-    await page.reload();
     await page
-      .locator(".sidebar nav")
+      .getByRole("navigation")
       .getByRole("button", { name: "Profiles & applications", exact: true })
       .click();
     await expect(
-      page.locator(".career-profile-chips input:checked"),
-    ).toHaveCount(2);
-    await expect(page.locator(".career-batch-grid tbody tr")).toHaveCount(5);
+      page.getByRole("button", {
+        name: "Import service-account JSON",
+        exact: true,
+      }),
+    ).toBeVisible();
+    for (const name of ["Alpha", "Beta"]) {
+      await page
+        .getByRole("button", { name: "Link profile", exact: true })
+        .click();
+      await page.getByLabel("Profile label", { exact: true }).fill(name);
+      await page
+        .getByLabel("Google Sheet URL or ID", { exact: true })
+        .fill("https://docs.google.com/spreadsheets/d/" + name + "/edit");
+      await page
+        .getByLabel("Google Drive output folder URL or ID", { exact: true })
+        .fill("https://drive.google.com/drive/folders/" + name + "-folder");
+      await page
+        .getByRole("button", { name: "Link & read Google Sheet", exact: true })
+        .click();
+      await expect(page.locator(".native-profile-dialog")).toHaveCount(0);
+    }
+    await expect(page.locator(".native-profile-row")).toHaveCount(2);
+    await expect(page.getByLabel("Select profile Alpha")).toBeChecked();
+    await expect(page.getByLabel("Select profile Beta")).toBeChecked();
     await page
-      .getByLabel("Search batch jobs", { exact: true })
-      .fill("Batch role");
-    await page
-      .getByRole("button", { name: "Select all results", exact: true })
+      .getByRole("button", {
+        name: "Paste links to selected profiles",
+        exact: true,
+      })
       .click();
     await page
-      .getByRole("button", { name: "2. Generate salaries", exact: true })
+      .getByLabel("Job links to Google Sheets", { exact: true })
+      .fill("https://example.com/new");
+    await page
+      .getByRole("button", {
+        name: "Add to selected Google Sheets",
+        exact: true,
+      })
       .click();
+    await expect(page.locator(".native-profile-dialog")).toHaveCount(0);
+    let remote = await app.evaluate(() => globalThis.sheetFixture.tables);
+    for (const name of ["Alpha", "Beta"])
+      expect(
+        remote[name][name + " - Logs"].some(
+          (r) => r[4] === "https://example.com/new",
+        ),
+      ).toBe(true);
+    await page
+      .getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Overview", exact: true })
+      .click();
+    await expect(page.locator(".native-overview")).toContainText("$0.10");
+    await page
+      .getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Blacklists", exact: true })
+      .click();
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .fill("Common One\nCommon Two");
+    await page
+      .getByRole("button", {
+        name: "Write common blacklist to 2 Sheets",
+        exact: true,
+      })
+      .click();
+    await expect(
+      page.getByRole("button", {
+        name: "Write common blacklist to 2 Sheets",
+        exact: true,
+      }),
+    ).toBeEnabled();
+    remote = await app.evaluate(() => globalThis.sheetFixture.tables);
+    for (const name of ["Alpha", "Beta"]) {
+      expect(remote[name][name + " - Blacklist"][2]).toEqual([
+        "Common One",
+        name + " Blocked",
+        "Temp Co",
+        "",
+        "Python",
+      ]);
+      expect(remote[name][name + " - Blacklist"][3][0]).toBe("Common Two");
+    }
+    await page
+      .getByLabel("Profile blacklist companies", { exact: true })
+      .fill("Beta Blocked\nNew profile company");
+    await page.getByLabel("React", { exact: true }).check();
+    await page
+      .getByRole("button", {
+        name: "Save blacklist to Google Sheets",
+        exact: true,
+      })
+      .click();
+    await expect(
+      page.getByRole("button", {
+        name: "Save blacklist to Google Sheets",
+        exact: true,
+      }),
+    ).toBeDisabled();
     await expect
-      .poll(
-        async () => {
-          const s = await page.evaluate(() =>
-            window.desktop.careerBatchSnapshot(),
-          );
-          return s.tasks.filter(
-            (t) => t.action === "salary" && t.state === "Done",
-          ).length;
-        },
-        { timeout: 15000 },
+      .poll(() =>
+        app.evaluate(
+          () => globalThis.sheetFixture.tables.Beta["Beta - Blacklist"][3]?.[1],
+        ),
       )
-      .toBe(2);
-    expect((await app.evaluate(() => global.careerModelCalls)).sort()).toEqual([
-      "salary-A",
-      "salary-B",
-    ]);
-    await page.evaluate(
-      async (ids) => {
-        for (const id of ids) {
-          const s = await window.desktop.careerSnapshot(id);
-          for (const a of s.applications.filter(
-            (a) => a.title === "Batch role",
-          ))
-            await window.desktop.careerSaveApplication(
-              { ...a, validity: "Valid" },
-              true,
-            );
-        }
-      },
-      { ids: [p.id, second.id] }.ids,
+      .toBe("New profile company");
+    remote = await app.evaluate(() => globalThis.sheetFixture.tables);
+    expect(remote.Beta["Beta - Blacklist"][3][1]).toBe("New profile company");
+    expect(remote.Beta["Beta - Blacklist"].slice(2).map((r) => r[4])).toContain(
+      "React",
     );
+    expect(remote.Alpha["Alpha - Blacklist"][2][4]).toBe("Python");
     await page
-      .getByRole("button", { name: "3. Tailor resume + cover", exact: true })
+      .getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Profile info", exact: true })
       .click();
+    await page
+      .getByLabel("Info Email:", { exact: true })
+      .fill("changed@example.com");
+    await page
+      .getByRole("button", { name: "Save Info to Google Sheets", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", {
+        name: "Save Info to Google Sheets",
+        exact: true,
+      }),
+    ).toBeDisabled();
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () => globalThis.sheetFixture.tables.Beta["Beta - Info"][3][1],
+        ),
+      )
+      .toBe("changed@example.com");
+    remote = await app.evaluate(() => globalThis.sheetFixture.tables);
+    expect(remote.Beta["Beta - Info"][3][1]).toBe("changed@example.com");
+    expect(remote.Beta["Beta - Info"][6][1]).toBe("Keep this value");
+    await page
+      .getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Jobs & generation", exact: true })
+      .click();
+    await page
+      .getByLabel("Job date", { exact: true })
+      .selectOption("2026-10-24");
+    await page
+      .getByRole("button", { name: "Remove red rows from Sheets", exact: true })
+      .click();
+    await expect(page.locator(".native-red-row")).toHaveCount(0);
+    remote = await app.evaluate(() => globalThis.sheetFixture.tables);
+    for (const name of ["Alpha", "Beta"]) {
+      expect(
+        remote[name][name + " - Logs"].some((r) => r[4]?.includes("/red-")),
+      ).toBe(false);
+      expect(remote[name][name + " - Logs"][1][1]).toBe("10/24/2026");
+    }
+    // Exercise actual generation orchestration, PDF printing and partial-upload retry.
+    await app.evaluate(({ app }) => {
+      const require = process.mainModule.require.bind(process.mainModule),
+        path = require("node:path"),
+        poe = require(
+          path.join(
+            app.getAppPath(),
+            "dist-electron/electron/features/career/poe.js",
+          ),
+        ),
+        { CareerGoogle } = require(
+          path.join(
+            app.getAppPath(),
+            "dist-electron/electron/features/career/google.js",
+          ),
+        );
+      globalThis.generationFixture = { generated: 0, uploads: 0, pdfs: [] };
+      poe.generateCareer = async (_key, _model, p) => {
+        globalThis.generationFixture.generated++;
+        return poe.normalizeCareerResponse(
+          {
+            summary: "Built verified Python APIs.",
+            tech_stack: ["Python"],
+            cover_letter: "Dear team, I build Python APIs.",
+          },
+          p,
+        );
+      };
+      CareerGoogle.prototype.validateFolder = async () => ({
+        driveId: "shared-drive",
+      });
+      CareerGoogle.prototype.uploadPdf = async function (
+        _id,
+        _name,
+        bytes,
+        fileId,
+      ) {
+        const f = globalThis.generationFixture;
+        f.uploads++;
+        f.pdfs.push(bytes.subarray(0, 4).toString());
+        if (f.uploads === 2) throw Error("Fixture cover upload failed");
+        const id = fileId || "generated-" + f.uploads;
+        return { id, url: "https://drive.google.com/file/d/" + id + "/view" };
+      };
+    });
+    const snapshot = await page.evaluate(() =>
+        window.desktop.careerBatchSnapshot(),
+      ),
+      profile = snapshot.profiles.find((p) => p.preferredName === "Alpha"),
+      job = snapshot.applications.find(
+        (a) => a.profileId === profile.id && a.company === "Alpha Co",
+      );
+    await page.evaluate(
+      (a) =>
+        window.desktop.careerSaveApplication({
+          ...a,
+          validity: "Valid",
+          validityReason: "Manually reviewed",
+        }),
+      job,
+    );
+    await page.evaluate(
+      ({ pid, jid }) => window.desktop.careerBatchStart("tailor", [pid], [jid]),
+      { pid: profile.id, jid: job.id },
+    );
     await expect
       .poll(
-        async () => {
-          const s = await page.evaluate(() =>
-            window.desktop.careerBatchSnapshot(),
-          );
-          return s.tasks.filter(
-            (t) => t.action === "tailor" && t.state === "Done",
-          ).length;
-        },
+        () =>
+          page.evaluate(
+            async () => !(await window.desktop.careerBatchSnapshot()).running,
+          ),
         { timeout: 30000 },
       )
-      .toBe(2);
-    expect((await app.evaluate(() => global.careerModelCalls)).sort()).toEqual([
-      "model-A",
-      "model-B",
-      "salary-A",
-      "salary-B",
-    ]);
-    for (const id of [p.id, second.id]) {
-      const s = await page.evaluate(
-          (id) => window.desktop.careerSnapshot(id),
-          id,
-        ),
-        a = s.applications.find((a) => a.title === "Batch role");
-      expect(a.salaryMin).toBe(130000);
-      expect(s.documents[0].resumeHtml).toContain("project-block");
-      expect(fs.existsSync(s.documents[0].resumePath)).toBe(true);
-    }
-    await page.getByLabel("Search batch jobs", { exact: true }).fill("");
-    page.once("dialog", (d) => d.accept());
-    await page
-      .getByRole("button", { name: "Remove flagged", exact: true })
-      .click();
-    await expect(page.locator(".career-batch-grid tbody tr")).toHaveCount(3);
-    await page.screenshot({ path: path.join(root, "batch.png") });
-    await page
-      .getByRole("button", { name: "Models & prompts", exact: true })
-      .click();
-    await expect(
-      page.getByLabel("tailoring prompt", { exact: true }),
-    ).toBeVisible();
-    await page.screenshot({ path: path.join(root, "models-prompts.png") });
-    const linkedin = path.join(root, "linkedin.html");
-    fs.writeFileSync(
-      linkedin,
-      '<h1>Saved LinkedIn profile</h1><p>Readable without login</p><script>throw new Error("must not run")</script>',
+      .toBe(true);
+    let queue = await page.evaluate(() => window.desktop.careerBatchSnapshot());
+    expect(queue.tasks.find((t) => t.applicationId === job.id).state).toBe(
+      "Error",
     );
-    await app.evaluate(({ dialog }, file) => {
-      dialog.showOpenDialog = async () => ({
-        canceled: false,
-        filePaths: [file],
-      });
-    }, linkedin);
     await page.evaluate(
-      (id) => window.desktop.careerImportHtml(id, "linkedin"),
-      p.id,
+      (pid) => window.desktop.careerBatchStart("retry", [pid]),
+      profile.id,
     );
-    await page.reload();
-    await page
-      .locator(".sidebar nav")
-      .getByRole("button", { name: "Profiles & applications", exact: true })
-      .click();
-    const opened = app.waitForEvent("window");
-    await page
-      .getByRole("button", { name: "View LinkedIn", exact: true })
-      .click();
-    const reader = await opened;
-    await expect(
-      reader.getByRole("heading", { name: "Saved LinkedIn profile" }),
-    ).toBeVisible();
-    await reader.close();
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            async () => !(await window.desktop.careerBatchSnapshot()).running,
+          ),
+        { timeout: 30000 },
+      )
+      .toBe(true);
+    queue = await page.evaluate(() => window.desktop.careerBatchSnapshot());
+    expect(queue.tasks.find((t) => t.applicationId === job.id).state).toBe(
+      "Done",
+    );
+    const generated = await app.evaluate(() => globalThis.generationFixture);
+    expect(generated.generated).toBe(1);
+    expect(generated.pdfs.every((value) => value === "%PDF")).toBe(true);
+    remote = await app.evaluate(() => globalThis.sheetFixture.tables);
+    const done = remote.Alpha["Alpha - Logs"].find(
+      (r) => r[4] === "https://example.com/Alpha",
+    );
+    expect(done[10]).toMatch(/^https:\/\/drive.google.com/);
+    expect(done[11]).toMatch(/^https:\/\/drive.google.com/);
+    expect(done[14]).toBe("DONE");
+    await page.screenshot({
+      path: path.join(root, "native-sheets.png"),
+      fullPage: true,
+    });
+    expect(errors).toEqual([]);
+    const calls = await app.evaluate(() => globalThis.sheetFixture.calls);
+    expect(calls.filter((c) => c.url.includes(":append"))).toHaveLength(2);
+    expect(
+      calls
+        .filter(
+          (c) =>
+            c.url.includes(":batchUpdate") &&
+            !c.url.includes("/values:batchUpdate"),
+        )
+        .every((c) => c.body.requests.every((r) => r.deleteDimension)),
+    ).toBe(true);
     console.log(
-      "PASS: compact profile selector, four-company structured profile, actual template import, rich clipboard exclusion, editable sheet table, tailoring PDF links and salary, clipboard export, weekly/biweekly fees, named ranges, SSN last four, multi-profile paste/filter/removal, per-profile salary models and offline LinkedIn viewer. Evidence: " +
+      "PASS: native Sheets IPC/UI with simulated Google transport: two profiles, direct append, common blacklist, stack checkboxes, Info cell edits, date-scoped red deletion, preserved layout. " +
         root,
     );
   } finally {
@@ -556,7 +457,7 @@ const {
       .catch(() => {});
     await app.close();
   }
-})().catch((error) => {
-  console.error(error);
+})().catch((e) => {
+  console.error(e);
   process.exitCode = 1;
 });

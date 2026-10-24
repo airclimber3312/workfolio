@@ -16,14 +16,13 @@ import {
   type Cipher,
 } from "../../electron/features/career/repository";
 import {
-  CareerSheets,
   logHeaders,
   applicationRow,
   parseTsv,
   serializeTsv,
   importLogRows,
   parseBlacklistRows,
-} from "../../electron/features/career/sheets";
+} from "../../electron/features/career/tabular";
 import {
   blockedReason,
   salarySummary,
@@ -49,8 +48,6 @@ import {
   restoreBackup,
 } from "../../electron/features/backup/archive";
 import { defaults } from "../../shared/schema";
-import ExcelJS from "exceljs";
-import { CareerWorkbook } from "../../electron/features/career/workbook";
 import {
   salaryFromDescription,
   adjustedSalary,
@@ -200,58 +197,6 @@ describe("career workspace boundaries", () => {
       job = { ...a(profile.id), salaryMin: 100000, salaryMax: 150000 };
     expect(adjustedSalary(profile, job).annualMax).toBe(165000);
     expect(job.salaryMax).toBe(150000);
-  });
-  it("creates, pushes and pulls a real four-tab XLSX without Google credentials and preserves unrelated sheets", async () => {
-    const f = fixture();
-    try {
-      const profile = f.repo.saveProfile(p()),
-        job = f.repo.saveApplication({
-          ...a(profile.id),
-          comment: "=not a formula",
-        }),
-        service = new CareerWorkbook(f.repo),
-        file = path.join(f.root, "Applications.xlsx");
-      await service.create(profile.id, file);
-      let book = new ExcelJS.Workbook();
-      await book.xlsx.readFile(file);
-      expect(book.worksheets.map((s) => s.name)).toEqual([
-        "Overview",
-        "Blacklist",
-        "Logs",
-        "Info",
-      ]);
-      expect(book.getWorksheet("Logs")!.getCell("J4").type).toBe(
-        ExcelJS.ValueType.String,
-      );
-      book.addWorksheet("Keep me").getCell("A1").value = "Do not change";
-      book.getWorksheet("Logs")!.getCell("C4").value = "Edited in sheet";
-      await book.xlsx.writeFile(file);
-      expect(await service.pull(profile.id)).toBe(1);
-      expect(f.repo.application(profile.id, job.id).title).toBe(
-        "Edited in sheet",
-      );
-      f.repo.saveApplication({
-        ...f.repo.application(profile.id, job.id),
-        comment: "Edited in app",
-      });
-      await service.push(profile.id);
-      book = new ExcelJS.Workbook();
-      await book.xlsx.readFile(file);
-      expect(book.getWorksheet("Keep me")!.getCell("A1").text).toBe(
-        "Do not change",
-      );
-      expect(book.getWorksheet("Logs")!.getCell("J4").text).toBe(
-        "Edited in app",
-      );
-      expect(
-        fs.existsSync(
-          path.join(f.root, "workbook-backups", profile.id + ".xlsx"),
-        ),
-      ).toBe(true);
-      expect(f.repo.hasSecret("google:" + profile.id)).toBe(false);
-    } finally {
-      f.dispose();
-    }
   });
   it("encrypts private fields, isolates profile ownership and cascades only the selected profile", () => {
     const f = fixture();
@@ -437,46 +382,6 @@ describe("career workspace boundaries", () => {
         '<img src="https://example.com/track"><a href="javascript:bad()">bad</a>',
       ),
     ).not.toMatch(/src=|javascript:/);
-  });
-  it("preserves unrelated remote rows and keeps formula-like input as literal strings", async () => {
-    const f = fixture();
-    try {
-      const profile = f.repo.saveProfile({ ...p(), sheetId: "test-sheet" }),
-        job = f.repo.saveApplication({
-          ...a(profile.id),
-          company: '=HYPERLINK("https://example.com")',
-        });
-      const remote = [
-        logHeaders,
-        applicationRow(
-          { ...a(profile.id), id: randomUUID(), company: "Keep remote" },
-          0,
-        ),
-      ];
-      const calls: any[] = [];
-      const google = {
-        request: vi.fn(async (_id, url, method, body) => {
-          calls.push({ url, method, body });
-          if (url.includes("?fields=sheets"))
-            return {
-              sheets: ["Overview", "Blacklist", "Logs", "Info"].map(
-                (title,i) => ({ properties: { title,sheetId:i } }),
-              ),
-            };
-          if (url.includes("/values/")) return { values: remote };
-          return {};
-        }),
-      };
-      await new CareerSheets(f.repo, google as any).push(profile.id);
-      const update=calls.find(c=>c.url.endsWith(':batchUpdate')&&c.body.requests.some((r:any)=>r.updateCells));
-      const cells=update.body.requests.filter((r:any)=>r.updateCells?.range.sheetId===2).flatMap((r:any)=>r.updateCells.rows.flatMap((row:any)=>row.values));
-      expect(cells.some((cell:any)=>cell.userEnteredValue.stringValue===job.company)).toBe(true);
-      expect(cells.some((cell:any)=>cell.userEnteredValue.stringValue==='Keep remote')).toBe(true);
-      expect(cells.some((cell:any)=>cell.userEnteredValue.formulaValue?.includes('HYPERLINK'))).toBe(false);
-
-    } finally {
-      f.dispose();
-    }
   });
   it("includes profile data and encrypted identities in backups, omits credentials, and restores atomically", async () => {
     const f = fixture();

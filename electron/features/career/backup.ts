@@ -91,11 +91,7 @@ export function restoreCareer(
       )
       .run(
         profile.id,
-        JSON.stringify({
-          ...profile,
-          workbookApproved: false,
-          documentDirectory: "",
-        }),
+        JSON.stringify(profile),
         privateData,
       );
   for (const a of value.applications)

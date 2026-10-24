@@ -8,7 +8,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   browser.openExternal.mockReset();
 });
-it("uploads PDFs with file-scoped authorization and does not retry an ambiguous failed create", async () => {
+it("uploads PDFs with Google authorization and does not retry an ambiguous failed create", async () => {
   const token = JSON.stringify({
       access_token: "test-access",
       expiresAt: Date.now() + 3600000,
@@ -111,5 +111,43 @@ it("uses a loopback-only callback, rejects wrong state, verifies PKCE and keeps 
   expect(exchanges).toBe(2);
   expect(JSON.parse(stored.get("google:" + profileId)!).refresh_token).toBe(
     "test-refresh",
+  );
+});
+
+it("requires a shared drive for service-account uploads and accepts per-profile user authorization for My Drive", async () => {
+  const secrets = new Set(["google-service-account"]),
+    repo = {
+      profile: () => ({ driveFolderId: "folder" }),
+      hasSecret: (key: string) => secrets.has(key),
+    };
+  const google = new CareerGoogle(repo as any),
+    request = vi
+      .spyOn(google, "request")
+      .mockResolvedValue({
+        mimeType: "application/vnd.google-apps.folder",
+        capabilities: { canAddChildren: true },
+      });
+  await expect(google.validateFolder("profile")).rejects.toThrow(
+    "shared drives",
+  );
+  secrets.add("google:profile");
+  await expect(google.validateFolder("profile")).resolves.toMatchObject({
+    capabilities: { canAddChildren: true },
+  });
+  secrets.delete("google:profile");
+  request.mockResolvedValue({
+    mimeType: "application/vnd.google-apps.folder",
+    driveId: "shared",
+    capabilities: { canAddChildren: true },
+  });
+  await expect(google.validateFolder("profile")).resolves.toMatchObject({
+    driveId: "shared",
+  });
+  request.mockResolvedValue({
+    mimeType: "application/vnd.google-apps.folder",
+    capabilities: { canAddChildren: false },
+  });
+  await expect(google.validateFolder("profile")).rejects.toThrow(
+    "not editable",
   );
 });

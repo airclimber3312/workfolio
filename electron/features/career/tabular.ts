@@ -258,10 +258,8 @@ export function importLogRows(
       );
     const knownId = get(row, "Workfolio ID"),
       old = existing.find((a) =>
-        knownId
-          ? a.id === knownId
-          : a.url === raw && a.date === date && a.title === title,
-      );
+        knownId ? a.id === knownId : a.url === raw && a.date === date && a.title === title,
+      ) || (existing.filter(a=>a.url===raw&&a.date===date).length===1?existing.find(a=>a.url===raw&&a.date===date):undefined);
     const status = get(row, "Apply Status"),
       salary = get(row, "Salary"),
       salaryNums =

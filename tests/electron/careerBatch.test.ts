@@ -175,7 +175,7 @@ it("pastes once into selected profiles with unique identities, skips duplicate/s
         Array.from({ length: 4 }, () => "<td/>").join("") +
         '<td style="text-decoration:line-through">https://example.com/bad</td></tr></table>';
     expect(
-      handlers.get("career:batch:import")!([p.id, q.id], text, html),
+      await handlers.get("career:batch:import")!([p.id, q.id], text, html),
     ).toMatchObject({ imported: 2 });
     expect(repo.applications(p.id)).toHaveLength(1);
     expect(repo.applications(q.id)).toHaveLength(1);
@@ -184,7 +184,7 @@ it("pastes once into selected profiles with unique identities, skips duplicate/s
       repo.applications(q.id)[0].id,
     );
     expect(
-      handlers.get("career:batch:import")!([p.id, q.id], text, html),
+      await handlers.get("career:batch:import")!([p.id, q.id], text, html),
     ).toMatchObject({ imported: 0, skipped: 2 });
     handlers.get("career:batch:start")!("salary", [p.id, q.id]);
     for (
@@ -202,7 +202,7 @@ it("pastes once into selected profiles with unique identities, skips duplicate/s
     for (const id of [p.id, q.id])
       repo.saveApplication({ ...job(id, 8), url: "https://micro1.ai/role" });
     expect(
-      handlers.get("career:batch:remove")!([p.id, q.id], undefined, true),
+      await handlers.get("career:batch:remove")!([p.id, q.id], undefined, true),
     ).toBe(2);
     expect(repo.applications(p.id)).toHaveLength(1);
   } finally {
@@ -248,6 +248,17 @@ it("records per-row failures, continues other profiles and exposes interrupted w
       error: "Quota unavailable",
     });
     expect(tasks.find((t: any) => t.profileId === q.id).state).toBe("Done");
+    ops.salary = vi.fn(async () => {});
+    handlers.get("career:batch:start")!("retry", [p.id, q.id]);
+    while (handlers.get("career:batch:snapshot")!().running)
+      await new Promise((r) => setTimeout(r, 5));
+    expect(ops.salary).toHaveBeenCalledTimes(1);
+    expect(ops.salary).toHaveBeenCalledWith(p.id, expect.any(String));
+    expect(
+      handlers.get("career:batch:snapshot")!().tasks.every(
+        (t: any) => t.state === "Done",
+      ),
+    ).toBe(true);
     repo.db.connection
       .prepare("UPDATE career_settings SET data=? WHERE key='batch_queue'")
       .run(JSON.stringify([{ ...tasks[0], state: "Running" }]));
@@ -261,6 +272,48 @@ it("records per-row failures, continues other profiles and exposes interrupted w
       state: "Error",
       error: expect.stringContaining("shutdown"),
     });
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("continues native paste to other profiles when one Google Sheet is inaccessible", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-native-paste-")),
+    db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
+    handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile()),
+      q = repo.saveProfile(profile()),
+      append = vi.fn(async (id: string, apps: ReturnType<typeof job>[]) => {
+        if (id === p.id) throw new Error("Google Sheet permission denied");
+        for (const a of apps) repo.saveApplication(a);
+        return apps.length;
+      });
+    registerCareerBatch(
+      (key, fn) => handlers.set(key, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        generate: async () => ({}),
+        salary: async () => {},
+        sync: async () => {},
+        append,
+      },
+    );
+    const result = await handlers.get("career:batch:import")!(
+      [p.id, q.id],
+      "https://example.com/new",
+    );
+    expect(result).toMatchObject({
+      imported: 1,
+      errors: [{ profileId: p.id, message: "Google Sheet permission denied" }],
+    });
+    expect(repo.applications(q.id)).toHaveLength(1);
+    expect(repo.applications(p.id)).toHaveLength(0);
   } finally {
     db.close();
     fs.rmSync(root, { recursive: true, force: true });

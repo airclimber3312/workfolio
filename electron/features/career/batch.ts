@@ -1,9 +1,10 @@
-import { dialog, BrowserWindow } from "electron";
-import fs from "node:fs/promises";
-import path from "node:path";
+import type { BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { CareerBatchTask } from "../../../shared/career";
+import type {
+  CareerApplication,
+  CareerBatchTask,
+} from "../../../shared/career";
 import { jobRuleReasons, normalizedJobUrl } from "../../../shared/careerRules";
 import { profileToday } from "../../../shared/careerWorkbook";
 import { CareerRepository } from "./repository";
@@ -21,8 +22,18 @@ export function registerCareerBatch(
     generate: (id: string, app: string) => Promise<{ syncError?: string }>;
     salary: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
+    applications?: (id: string) => CareerApplication[];
+    append?: (id: string, apps: CareerApplication[]) => Promise<number>;
+    remove?: (id: string, ids: string[]) => Promise<number>;
+    prepared?: (id: string, app: CareerApplication) => Promise<void>;
   },
 ) {
+  const applicationsFor = (id: string) =>
+    ops.applications?.(id) || repo.applications(id);
+  const saveChecked = async (id: string, app: CareerApplication) => {
+    await ops.prepared?.(id, app);
+    repo.saveApplication(app);
+  };
   const uuid = z.string().uuid(),
     ids = z.array(uuid).min(1).max(500),
     action = z.enum(["prepare", "salary", "tailor", "sync", "workflow"]);
@@ -55,7 +66,7 @@ export function registerCareerBatch(
   };
   handle("career:batch:snapshot", () => ({
     profiles: repo.profiles(),
-    applications: repo.profiles().flatMap((p) => repo.applications(p.id)),
+    applications: repo.profiles().flatMap((p) => applicationsFor(p.id)),
     tasks,
     running,
   }));
@@ -91,7 +102,7 @@ export function registerCareerBatch(
                       repo.profile(id),
                       repo.application(id, t.applicationId),
                     );
-                    repo.saveApplication(a);
+                    await saveChecked(id, a);
                     if (a.validity !== "Valid")
                       throw new Error(a.validityReason);
                   });
@@ -102,23 +113,17 @@ export function registerCareerBatch(
                   if (result.syncError)
                     throw new Error("Documents saved; " + result.syncError);
                   const p = repo.profile(id);
-                  if (
-                    !p.autoSync &&
-                    (p.workbookMode === "Local file"
-                      ? p.workbookPath
-                      : p.sheetId)
-                  )
-                    await ops.locked(id, () => ops.sync(id));
+                  if (p.sheetId) await ops.locked(id, () => ops.sync(id));
                 } else if (t.action === "prepare")
                   await ops.locked(id, async () => {
                     const a = repo.application(id, t.applicationId),
                       p = repo.profile(id);
                     if (
-                      jobRuleReasons(p, repo.applications(id)).get(a.id)?.length
+                      jobRuleReasons(p, applicationsFor(id)).get(a.id)?.length
                     )
                       return;
                     const result = await validateApplication(p, a);
-                    repo.saveApplication(result);
+                    await saveChecked(id, result);
                     if (result.validity !== "Valid")
                       throw new Error(result.validityReason);
                   });
@@ -150,6 +155,27 @@ export function registerCareerBatch(
   }
   handle("career:batch:start", (kind, value, selection) => {
     if (running) throw new Error("Wait for the batch or stop it first.");
+    if (kind === "retry") {
+      const targets = profiles(value),
+        chosen =
+          selection === undefined
+            ? undefined
+            : z.array(uuid).max(50000).parse(selection);
+      const failures = tasks.filter(
+        (t) =>
+          t.state === "Error" &&
+          targets.includes(t.profileId) &&
+          (!chosen || chosen.includes(t.applicationId)),
+      );
+      if (!failures.length) throw new Error("No failed tasks selected.");
+      for (const task of failures) {
+        task.state = "Queued";
+        task.error = "";
+      }
+      persist();
+      void run();
+      return;
+    }
     const selected =
         selection === undefined
           ? undefined
@@ -158,7 +184,7 @@ export function registerCareerBatch(
       targets = profiles(value);
     const pending: CareerBatchTask[] = [];
     for (const id of targets) {
-      const apps = repo.applications(id),
+      const apps = applicationsFor(id),
         rules = jobRuleReasons(repo.profile(id), apps);
       for (const a of mode === "sync"
         ? [{ id: "" }]
@@ -199,7 +225,7 @@ export function registerCareerBatch(
   handle("career:batch:cancel", () => {
     cancelled = true;
   });
-  handle("career:batch:import", (value, text, html) => {
+  handle("career:batch:import", async (value, text, html) => {
     if (running)
       throw new Error("Wait for the batch or stop it before pasting.");
     const targets = profiles(value),
@@ -209,11 +235,13 @@ export function registerCareerBatch(
         : new Set<string>();
     let imported = 0,
       skipped = 0;
-    const applications: string[] = [];
-    repo.db.transaction(() => {
-      for (const id of targets) {
-        const existing = repo.applications(id),
+    const applications: string[] = [],
+      errors: { profileId: string; message: string }[] = [];
+    for (const id of targets) {
+      try {
+        const existing = applicationsFor(id),
           seen = new Set(existing.map((a) => normalizedJobUrl(a.url)));
+        const pending: CareerApplication[] = [];
         for (const row of importLogRows(id, rows, existing, {
           date: profileToday(repo.profile(id)),
           excluded,
@@ -224,18 +252,32 @@ export function registerCareerBatch(
             continue;
           }
           seen.add(key);
-          const saved = repo.saveApplication({
-            ...row,
-            id: randomUUID(),
-          });
-          applications.push(saved.id);
-          imported++;
+          pending.push({ ...row, id: randomUUID() });
         }
+        if (ops.append) {
+          const added = await ops.locked(id, () => ops.append!(id, pending));
+          imported += added;
+          skipped += pending.length - added;
+          for (const row of applicationsFor(id))
+            if (
+              pending.some(
+                (a) => normalizedJobUrl(a.url) === normalizedJobUrl(row.url),
+              )
+            )
+              applications.push(row.id);
+        } else
+          for (const row of pending) {
+            repo.saveApplication(row);
+            applications.push(row.id);
+            imported++;
+          }
+      } catch (error) {
+        errors.push({ profileId: id, message: (error as Error).message });
       }
-    });
-    return { imported, skipped, applications };
+    }
+    return { imported, skipped, applications, errors };
   });
-  handle("career:batch:remove", (value, selection, flaggedOnly) => {
+  handle("career:batch:remove", async (value, selection, flaggedOnly) => {
     if (running) throw new Error("Stop the batch before removing jobs.");
     const targets = profiles(value),
       selected =
@@ -244,45 +286,26 @@ export function registerCareerBatch(
           : z.array(uuid).max(50000).parse(selection),
       flagged = z.boolean().parse(flaggedOnly ?? false);
     let count = 0;
-    repo.db.transaction(() => {
-      for (const id of targets) {
-        const apps = repo.applications(id),
-          rules = jobRuleReasons(repo.profile(id), apps),
-          keys = apps
-            .filter(
-              (a) =>
-                (!selected || selected.includes(a.id)) &&
-                (!flagged || !!rules.get(a.id)?.length),
-            )
-            .map((a) => a.id);
-        if (keys.length) repo.deleteApplications(id, keys);
-        count += keys.length;
+    for (const id of targets) {
+      const apps = applicationsFor(id),
+        rules = jobRuleReasons(repo.profile(id), apps),
+        keys = apps
+          .filter(
+            (a) =>
+              (!selected || selected.includes(a.id)) &&
+              (!flagged || !!rules.get(a.id)?.length),
+          )
+          .map((a) => a.id);
+      if (keys.length) {
+        if (ops.remove)
+          count += await ops.locked(id, () => ops.remove!(id, keys));
+        else {
+          repo.deleteApplications(id, keys);
+          count += keys.length;
+        }
       }
-    });
+    }
     return count;
-  });
-  handle("career:prompt:import", async (value, kind) => {
-    const id = uuid.parse(value),
-      type = z.enum(["tailoring", "salary"]).parse(kind);
-    ops.unlocked(id);
-    const result = await dialog.showOpenDialog(window(), {
-      title: "Select " + type + " prompt",
-      properties: ["openFile"],
-      filters: [{ name: "Prompt text", extensions: ["txt", "md", "json"] }],
-    });
-    if (result.canceled) return false;
-    const file = result.filePaths[0];
-    if ((await fs.stat(file)).size > 100000)
-      throw new Error("Prompt file must be smaller than 100 KB.");
-    const text = await fs.readFile(file, "utf8");
-    ops.unlocked(id);
-    repo.saveProfile({
-      ...repo.profile(id),
-      [type === "tailoring" ? "tailoringPrompt" : "salaryPrompt"]: text,
-      [type === "tailoring" ? "tailoringPromptName" : "salaryPromptName"]:
-        path.basename(file),
-    });
-    return true;
   });
   return { running: () => running };
 }

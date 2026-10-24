@@ -81,7 +81,11 @@ export const careerProgress = [
   "Withdrawn",
 ] as const;
 export const profileSchema = z.object({
-  driveFolderId:z.string().regex(/^[A-Za-z0-9_-]*$/).max(300).default(''),
+  driveFolderId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]*$/)
+    .max(300)
+    .default(""),
   generationModel: short.default(""),
   salaryModel: short.default(""),
   useScriptBidMath: z.boolean().default(true),
@@ -182,8 +186,6 @@ export const profileSchema = z.object({
     .max(1000)
     .default([]),
   globalBlacklist: z.array(short.min(1)).max(5000).default([]),
-  documentDirectory: z.string().max(32768).default(""),
-  autoUploadDocuments: z.boolean().default(false),
   defaultResumeTemplate: z
     .union([z.literal(""), z.string().uuid()])
     .default(""),
@@ -200,21 +202,11 @@ export const profileSchema = z.object({
     .max(5000)
     .default([]),
   allowedStacks: z.array(short).max(200).default([]),
-  workbookMode: z.enum(["Local file", "Google API"]).default("Local file"),
-  workbookPath: z.string().max(32768).default(""),
-  templateWorkbookPath: z.string().max(32768).default(""),
-  workbookApproved: z.boolean().default(false),
   sheetId: z
     .string()
     .regex(/^[A-Za-z0-9_-]*$/)
     .max(200)
     .default(""),
-  templateSheetId: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]*$/)
-    .max(200)
-    .default(""),
-  autoSync: z.boolean().default(false),
   createdAt: z.number(),
   updatedAt: z.number(),
   lastSynced: z.number().optional(),
@@ -322,6 +314,7 @@ export const generatedSchema = z.object({
 });
 export type GeneratedCareer = z.infer<typeof generatedSchema>;
 export const documentSchema = z.object({
+  sourceHash: z.string().optional(),
   id: z.string().uuid(),
   profileId: z.string().uuid(),
   applicationId: z.string().uuid(),
@@ -351,13 +344,27 @@ export const templateSchema = z.object({
 });
 export type CareerTemplate = z.infer<typeof templateSchema>;
 export interface CareerConfig {
-  serviceAccountEmail?:string;
+  serviceAccountEmail?: string;
   poeConfigured: boolean;
   model: string;
   googleClientId: string;
   googleSecretConfigured: boolean;
 }
+export interface NativeSheetSummary {
+  titles: Record<string, string>;
+  overview: string[][];
+  applicationIds: string[];
+  redCount: number;
+  loadedAt: number;
+  commonDiffers: boolean;
+}
+export interface SheetActionResult {
+  profileId: string;
+  message: string;
+  error?: string;
+}
 export interface CareerSnapshot {
+  sheet?: NativeSheetSummary;
   profiles: CareerProfile[];
   applications: CareerApplication[];
   documents: CareerDocument[];
@@ -366,19 +373,56 @@ export interface CareerSnapshot {
   config: CareerConfig;
 }
 export interface CareerAPI {
-  careerTemplatePreset(
+  careerSnapshot(profile?: string): Promise<CareerSnapshot>;
+  careerSaveProfile(profile: CareerProfile): Promise<CareerProfile>;
+  careerDeleteProfile(profile: string): Promise<boolean>;
+  careerConfig(value: {
+    model: string;
+    poeKey?: string;
+    googleClientId: string;
+    googleClientSecret?: string;
+    removePoe?: boolean;
+  }): Promise<CareerConfig>;
+  careerTestPoe(): Promise<string[]>;
+  careerServiceAccount(action: "import" | "remove"): Promise<{ email: string }>;
+  careerSheet(
     profile: string,
-    kind: "resume" | "cover",
-    preset: string,
+    action: "connect" | "disconnect" | "pull" | "open",
+  ): Promise<{ message: string }>;
+  careerRefreshSheets(profiles: string[]): Promise<SheetActionResult[]>;
+  careerWriteCommonBlacklist(
+    profiles: string[],
+    companies: string[],
+  ): Promise<SheetActionResult[]>;
+  careerReadInfo(profile: string): Promise<string[][]>;
+  careerWriteInfo(
+    profile: string,
+    rows: string[][],
+    expected: string[][],
   ): Promise<void>;
+  careerReadBlacklist(profile: string): Promise<string[][]>;
+  careerWriteBlacklist(
+    profile: string,
+    rows: string[][],
+    expected: string[][],
+  ): Promise<void>;
+  careerRemoveRed(
+    profiles: string[],
+    applications?: string[],
+  ): Promise<SheetActionResult[]>;
   careerBatchSnapshot(): Promise<CareerBatchSnapshot>;
   careerBatchImport(
     profiles: string[],
     text: string,
     html?: string,
-  ): Promise<{ imported: number; skipped: number; applications: string[] }>;
+  ): Promise<{
+    imported: number;
+    skipped: number;
+    applications: string[];
+    errors?: { profileId: string; message: string }[];
+  }>;
   careerBatchStart(
-    action: "prepare" | "salary" | "tailor" | "sync" | "workflow",
+    action: "prepare" | "salary" | "tailor" | "sync" | "workflow" | "retry",
     profiles: string[],
     applications?: string[],
   ): Promise<void>;
@@ -388,84 +432,18 @@ export interface CareerAPI {
     applications?: string[],
     flaggedOnly?: boolean,
   ): Promise<number>;
-  careerPromptImport(
-    profile: string,
-    kind: "tailoring" | "salary",
-  ): Promise<boolean>;
-  careerSnapshot(profileId?: string): Promise<CareerSnapshot>;
-  careerSaveProfile(
-    profile: CareerProfile,
-    privateData?: PrivateProfile,
-    globalBlacklist?: string[],
-  ): Promise<CareerProfile>;
-  careerPrivate(profileId: string): Promise<PrivateProfile>;
-  careerDeleteProfile(profileId: string): Promise<boolean>;
-  careerPassword(): Promise<string>;
   careerSaveApplication(
     application: CareerApplication,
-    manuallyReviewed?: boolean,
   ): Promise<CareerApplication>;
-  careerDeleteApplications(profileId: string, ids: string[]): Promise<void>;
-  careerValidate(
-    profileId: string,
-    ids: string[],
-  ): Promise<CareerApplication[]>;
-  careerGenerate(
-    profileId: string,
-    applicationId: string,
-    resumeTemplateId?: string,
-    coverTemplateId?: string,
-  ): Promise<{ document: CareerDocument; syncError?: string }>;
-  careerExport(
-    documentId: string,
-    kind: "resume" | "cover",
-    format: "html" | "pdf" | "json",
-  ): Promise<string | null>;
-  careerUploadDocuments(
-    documentId: string,
-  ): Promise<{ resumeUrl: string; coverUrl: string; syncError?: string }>;
-  careerImportHtml(
-    profileId: string,
-    kind: "linkedin" | "resume" | "cover",
-  ): Promise<CareerTemplate | CareerProfile | null>;
-  careerDeleteTemplate(profileId: string, id: string): Promise<void>;
-  careerConfig(value: {
-    model: string;
-    poeKey?: string;
-    googleClientId: string;
-    googleClientSecret?: string;
-    removePoe?: boolean;
-  }): Promise<CareerConfig>;
-  careerTestPoe(): Promise<string[]>;
-  careerServiceAccount(action:'import'|'remove'):Promise<{email:string}>;
-  careerSheet(
-    profileId: string,
-    action: "connect" | "disconnect" | "create" | "pull" | "push" | "open",
-  ): Promise<{ message: string }>;
-  careerWorkbook(
-    profileId: string,
-    action:
-      | "choose"
-      | "create"
-      | "pull"
-      | "push"
-      | "open"
-      | "template"
-      | "unlink"
-      | "clearTemplate",
-  ): Promise<{ message: string } | null>;
-  careerImportRows(
-    profileId: string,
-    tsv: string,
-    html?: string,
-  ): Promise<number>;
   careerCopyRows(
-    profileId: string,
+    profile: string,
     options?: { date?: string; ids?: string[]; headers?: boolean },
   ): Promise<void>;
-  careerSelectDocumentDirectory(profileId: string): Promise<string | null>;
-  careerSampleTemplate(kind: "resume" | "cover"): Promise<string | null>;
-  careerViewLinkedin(profileId: string): Promise<void>;
+  careerImportHtml(
+    profile: string,
+    kind: "resume" | "cover",
+  ): Promise<CareerTemplate | null>;
+  careerDeleteTemplate(profile: string, id: string): Promise<void>;
   careerOpenUrl(url: string): Promise<void>;
 }
 export interface CareerBatchTask {
@@ -477,6 +455,7 @@ export interface CareerBatchTask {
   error: string;
 }
 export interface CareerBatchSnapshot {
+  sheets?: Record<string, NativeSheetSummary>;
   profiles: CareerProfile[];
   applications: CareerApplication[];
   tasks: CareerBatchTask[];

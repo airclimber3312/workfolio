@@ -1,0 +1,124 @@
+import type { CareerProfile } from "../../../shared/career";
+import type { CareerRepository } from "./repository";
+import { importLogRows, parseBlacklistRows } from "./tabular";
+const key = (s: unknown) =>
+  String(s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+export function importSheetTables(
+  repo: CareerRepository,
+  p: CareerProfile,
+  logs: unknown[][],
+  blacklist: unknown[][],
+  info: unknown[][],
+  excluded: Set<string> = new Set(),
+) {
+  const apps = logs.some((r) => r.some((c) => key(c) === "jobtitle"))
+    ? importLogRows(p.id, logs, repo.applications(p.id), { excluded })
+    : [];
+  const {
+    blacklist: blocks,
+    allowedStacks: stacks,
+    globalBlacklist,
+  } = parseBlacklistRows(blacklist);
+  const fields: Record<string, keyof CareerProfile> = {
+      summary: "summary",
+      experience: "experience",
+      workexperience: "experience",
+      skills: "skills",
+      name: "name",
+      preferredname: "preferredName",
+      email: "email",
+      phone: "phone",
+      currentcompany: "currentCompany",
+      streetaddress: "street",
+      city: "city",
+      state: "state",
+      postalcode: "postalCode",
+      linkedinprofile: "linkedin",
+      githublink: "github",
+      school: "education",
+      timezone: "timezone",
+      techstack: "skills",
+      degree: "degree",
+      discipline: "discipline",
+      educationdate: "educationDates",
+      noticeperiod: "noticePeriod",
+      ssnlast4: "ssnLast4",
+      ssn: "ssnLast4",
+      bidprompt: "tailoringPrompt",
+      ethnicity: "ethnicity",
+      citystate: "city",
+    },
+    patch: Record<string, unknown> = {};
+  for (const row of info) {
+    const field = fields[key(row[0])];
+    if (
+      field &&
+      row.length > 1 &&
+      (row[1] !== "" || !["name", "ethnicity", "timezone"].includes(field))
+    )
+      patch[field] =
+        field === "skills"
+          ? String(row[1])
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : String(row[1]);
+  }
+  if (typeof patch.city === "string" && patch.city.includes(",")) {
+    const parts = patch.city.split(",");
+    patch.city = parts[0].trim();
+    patch.state = parts.slice(1).join(",").trim();
+  }
+  for (const row of info) {
+    if (key(row[0]) === "salaryrange") {
+      const values =
+        String(row[1] || "").match(/\d[\d,]*(?:\.\d+)?\s*k?/gi) || [];
+      const amount = (value: string) =>
+        Number(value.replace(/[,k\s]/gi, "")) * (/k/i.test(value) ? 1000 : 1);
+      if (values.length >= 2) {
+        patch.salaryMin = amount(values[0]!);
+        patch.salaryMax = amount(values[1]!);
+      }
+    }
+  }
+  repo.db.transaction(() => {
+    for (const existing of repo.applications(p.id))
+      if (excluded.has(existing.url))
+        repo.saveApplication({
+          ...existing,
+          excluded: true,
+          validity: "Invalid",
+          validityReason: "Excluded red/struck-through application link.",
+        });
+    for (const a of apps) repo.saveApplication(a);
+    if (globalBlacklist && !repo.globalBlacklist().length)
+      repo.setGlobalBlacklist(globalBlacklist);
+    const privateRows = Object.fromEntries(
+      info.map((row) => [key(row[0]), String(row[1] ?? "")]),
+    );
+    const privatePatch = {
+      ...("dob" in privateRows ? { dob: privateRows.dob } : {}),
+      ...("password" in privateRows
+        ? { applicationPassword: privateRows.password }
+        : {}),
+      ...(patch.ssnLast4 !== undefined ? { ssn: String(patch.ssnLast4) } : {}),
+    };
+    const privateData = Object.keys(privatePatch).length
+      ? { ...repo.privateProfile(p.id), ...privatePatch }
+      : undefined;
+    repo.saveProfile(
+      {
+        ...p,
+        ...patch,
+        blacklist: blocks,
+        allowedStacks: stacks,
+        lastSynced: Date.now(),
+        syncError: "",
+      },
+      privateData,
+    );
+  });
+  return apps;
+}

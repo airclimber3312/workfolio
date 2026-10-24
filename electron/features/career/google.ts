@@ -3,7 +3,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { shell } from "electron";
 import type { CareerRepository } from "./repository";
 import { apiJson } from "./poe";
-import {serviceAccessToken} from './serviceAccount';
+import { serviceAccessToken } from "./serviceAccount";
 
 type Token = {
   access_token: string;
@@ -13,15 +13,18 @@ type Token = {
 };
 const scopes = [
   "https://www.googleapis.com/auth/spreadsheets",
-  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/drive",
 ];
 export class CareerGoogle {
   private refreshing = new Map<string, Promise<string>>();
   private connecting = new Set<string>();
-  private serviceToken?:{source:string;token:string;expiresAt:number};
+  private serviceToken?: { source: string; token: string; expiresAt: number };
   constructor(private repo: CareerRepository) {}
   connected(id: string) {
-    return this.repo.hasSecret('google-service-account') || this.repo.hasSecret("google:" + id);
+    return (
+      this.repo.hasSecret("google-service-account") ||
+      this.repo.hasSecret("google:" + id)
+    );
   }
   async connect(id: string) {
     this.repo.profile(id);
@@ -148,11 +151,18 @@ export class CareerGoogle {
   }
   async token(id: string): Promise<string> {
     this.repo.profile(id);
-    if(this.repo.hasSecret?.('google-service-account')&&!this.repo.hasSecret?.('google:'+id)){
-      const source=this.repo.secret('google-service-account');
-      if(this.serviceToken?.source===source&&this.serviceToken.expiresAt>Date.now())return this.serviceToken.token;
-      const token=await serviceAccessToken(source);
-      this.serviceToken={source,token,expiresAt:Date.now()+50*60000};
+    if (
+      this.repo.hasSecret?.("google-service-account") &&
+      !this.repo.hasSecret?.("google:" + id)
+    ) {
+      const source = this.repo.secret("google-service-account");
+      if (
+        this.serviceToken?.source === source &&
+        this.serviceToken.expiresAt > Date.now()
+      )
+        return this.serviceToken.token;
+      const token = await serviceAccessToken(source);
+      this.serviceToken = { source, token, expiresAt: Date.now() + 50 * 60000 };
       return token;
     }
     const saved = this.repo.secret("google:" + id);
@@ -207,19 +217,58 @@ export class CareerGoogle {
     this.repo.removeSecret("google:" + id);
     return revoked;
   }
-  async request(id: string, url: string, method = "GET", body?: unknown) {
+  async request(
+    id: string,
+    url: string,
+    method = "GET",
+    body?: unknown,
+    retry = true,
+  ) {
     const token = await this.token(id);
-    return apiJson(url, {
-      method,
-      headers: {
-        Authorization: "Bearer " + token,
-        ...(body ? { "Content-Type": "application/json" } : {}),
+    return apiJson(
+      url,
+      {
+        method,
+        headers: {
+          Authorization: "Bearer " + token,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
+      retry ? 0 : 2,
+    );
+  }
+  async validateFolder(id: string) {
+    const folder = this.repo.profile(id).driveFolderId;
+    if (!folder)
+      throw new Error(
+        "Set this profile's Google Drive output folder before generating.",
+      );
+    const data = await this.request(
+      id,
+      "https://www.googleapis.com/drive/v3/files/" +
+        folder +
+        "?supportsAllDrives=true&fields=id,mimeType,driveId,capabilities(canAddChildren)",
+    );
+    if (
+      data.mimeType !== "application/vnd.google-apps.folder" ||
+      !data.capabilities?.canAddChildren
+    )
+      throw new Error(
+        "The Drive output folder is not editable by the connected Google account.",
+      );
+    if (
+      !data.driveId &&
+      this.repo.hasSecret("google-service-account") &&
+      !this.repo.hasSecret("google:" + id)
+    )
+      throw new Error(
+        "Google permits service-account uploads in shared drives. Connect a Google user for this profile to create documents in a My Drive folder; Sheets still use native Google APIs.",
+      );
+    return data;
   }
   async uploadPdf(id: string, name: string, bytes: Buffer, fileId?: string) {
-    const folder=this.repo.profile(id).driveFolderId;
+    const folder = this.repo.profile(id).driveFolderId;
     const token = await this.token(id),
       boundary = "workfolio-" + randomBytes(16).toString("hex");
     const body = Buffer.concat([
@@ -227,7 +276,11 @@ export class CareerGoogle {
         "--" +
           boundary +
           "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-          JSON.stringify({ name, mimeType: "application/pdf",...(!fileId&&folder?{parents:[folder]}:{}) }) +
+          JSON.stringify({
+            name,
+            mimeType: "application/pdf",
+            ...(!fileId && folder ? { parents: [folder] } : {}),
+          }) +
           "\r\n--" +
           boundary +
           "\r\nContent-Type: application/pdf\r\n\r\n",
@@ -248,7 +301,7 @@ export class CareerGoogle {
         },
         body: new Uint8Array(body),
       },
-      2,
+      fileId ? 0 : 2,
     );
     if (typeof r.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(r.id))
       throw new Error("Google Drive did not return a valid file ID.");
