@@ -20,11 +20,17 @@ export function blockedReason(
         normalizeCompany(b.company) === company &&
         (!b.until || b.until >= today),
     );
+  if (a.excluded) return "Application link excluded by workbook formatting.";
+  if (p.globalBlacklist.some((name) => normalizeCompany(name) === company))
+    return "Globally blacklisted company.";
   if (block)
     return "Blacklisted company" + (block.reason ? ": " + block.reason : "");
   if (
+    a.stack &&
     p.allowedStacks.length &&
-    !p.allowedStacks.some((s) => s.toLowerCase() === a.stack.toLowerCase())
+    !p.allowedStacks.some((s) =>
+      a.stack.toLowerCase().startsWith(s.toLowerCase()),
+    )
   )
     return "Technology stack is not allowed for this profile.";
   return "";
@@ -42,8 +48,8 @@ export function overview(p: CareerProfile, apps: CareerApplication[]) {
   const dates = [...new Set(apps.map((a) => a.date))].sort().reverse();
   return dates.map((date) => {
     const rows = apps.filter((a) => a.date === date),
-      applied = rows.filter((a) =>
-        ["Applied", "Interview", "Offer"].includes(a.status),
+      applied = rows.filter(
+        (a) => a.status === "Applied" && !a.excluded,
       ).length;
     return {
       date,
@@ -158,6 +164,37 @@ export function pageText(html: string) {
     .trim()
     .slice(0, 100000);
 }
+export function postingMetadata(html: string) {
+  const candidates: any[] = [];
+  const visit = (value: any) => {
+    if (Array.isArray(value)) value.forEach(visit);
+    else if (value && typeof value === "object") {
+      if ([].concat(value["@type"] || []).includes("JobPosting" as never))
+        candidates.push(value);
+      if (value["@graph"]) visit(value["@graph"]);
+    }
+  };
+  for (const match of html.matchAll(
+    /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
+  ))
+    try {
+      visit(JSON.parse(match[1]));
+    } catch {}
+  const job = candidates[0];
+  return job
+    ? {
+        title: pageText(job.title || ""),
+        company: pageText(job.hiringOrganization?.name || ""),
+        description: pageText(job.description || ""),
+      }
+    : {
+        title: pageText(
+          html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "",
+        ),
+        company: "",
+        description: "",
+      };
+}
 export async function validateApplication(
   p: CareerProfile,
   a: CareerApplication,
@@ -176,6 +213,16 @@ export async function validateApplication(
   try {
     const page = await fetchJobPage(a.url),
       text = pageText(page.text);
+    const metadata = postingMetadata(page.text),
+      stack =
+        a.stack ||
+        p.allowedStacks.find((value) =>
+          new RegExp(
+            "\\b" + value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b",
+            "i",
+          ).test(text),
+        ) ||
+        "";
     if (
       [404, 410].includes(page.status) ||
       /this (job|position|posting) (is no longer|has been filled|has expired)|job (is )?no longer available|job not found/i.test(
@@ -194,6 +241,15 @@ export async function validateApplication(
     const salary = salaryFromDescription(a.description || text);
     return {
       ...a,
+      title:
+        a.title === "Untitled job" && metadata.title
+          ? metadata.title.slice(0, 500)
+          : a.title,
+      company:
+        a.company === "To review" && metadata.company
+          ? metadata.company.slice(0, 500)
+          : a.company,
+      stack,
       ...(salary && a.salarySource !== "Manual"
         ? {
             salaryMin: salary.min,
@@ -203,7 +259,7 @@ export async function validateApplication(
             salaryExplanation: salary.explanation,
           }
         : {}),
-      description: a.description || text,
+      description: a.description || metadata.description || text,
       validity: valid ? "Valid" : "Uncertain",
       validityReason: valid
         ? "Posting responded and contains job/application content. Confirm before applying."

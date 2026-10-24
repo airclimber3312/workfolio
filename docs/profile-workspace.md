@@ -1,16 +1,16 @@
 # Profiles and applications
 
-Profiles & applications is a separate workspace inside Workfolio. Recording, transcription and notes remain available as before. Each career profile owns its application history, generated document versions, templates and Google session. Profile states are Preparing, Ready, Active, Paused, Retired and Archived; changing state does not delete records.
+Profiles & applications includes a batch automation workspace inside Workfolio. Recording, transcription and notes remain available as before. Each career profile owns its application history, generated document versions, templates and Google session. Profile states are Preparing, Ready, Active, Paused, Retired and Archived; changing state does not delete records.
 
 ## Getting started
 
 1. Run `npm start`, open **Profiles & applications**, and create a profile.
 2. Enter contact details, verified experience, education and skills. Save the profile. Country, time zone, sex and ethnicity use selectors; the requested Male and Asian defaults can be changed.
-3. Expand **Private identity & passwords** to unlock local SSN, license, DOB, email/application password and MVR fields. A new profile receives a cryptographically randomized 24-character application password; Generate creates another. Save after changing private fields. MVR is a place to store your record information, not a service that retrieves government records.
+3. Expand **Private identity & passwords** to unlock local SSN last four, license, DOB, email/application password and MVR fields. A new profile receives a cryptographically randomized 24-character application password; Generate creates another. Save after changing private fields. MVR is a place to store your record information, not a service that retrieves government records.
 4. Import a saved LinkedIn HTML file in the Profile section. It is displayed locally with scripts and remote resources blocked. Verify and copy relevant facts into Experience/Education before generation; snapshots are not automatically treated as verified career facts.
-5. Add applications or paste copied sheet rows, including their header. Search by title/company/stack, select an exact date, filter status or valid links, and manage selected rows in bulk.
+5. Open **Batch automation**, choose the target profiles, and paste once. Headerless sheet rows or one HTTPS link per line are supported. Rich clipboard formatting excludes red/struck-through application links. Existing URLs are skipped per profile. Posting checks start automatically; a plain link can be enriched from JobPosting structured data when the site exposes it. Blocked/JavaScript-only sites may still need pasted descriptions.
 6. Check job links. Closed/missing postings become Invalid; blocked or ambiguous sites become Uncertain. Review JavaScript-only postings manually and use the validity selector to mark them Valid. Only Valid jobs can generate documents; blacklist/allowed-stack rules still apply.
-7. Configure Poe, optionally import HTML templates, and generate. Each successful generation saves a separate version with resume/cover HTML, structured JSON, score, evidence, gaps and salary advice. Export HTML, PDF or JSON at any time. Match scores are advisory, not an ATS prediction. Document content must be reviewed before use.
+7. Save the shared Poe key in **Settings**, then select document/salary models and prompt files in each profile's **Models & prompts**. Run **Generate salaries**, **Tailor resume + cover**, or **Run complete workflow** for selected rows/profiles. Optionally import HTML templates and generate. Each successful generation saves a separate version with resume/cover HTML, structured JSON, score, evidence, gaps and salary advice. Export HTML, PDF or JSON at any time. Match scores are advisory, not an ATS prediction. Document content must be reviewed before use.
 
 ## Salary and bid math
 
@@ -24,15 +24,15 @@ annual salary = hourly salary × working hours per year
 hourly salary = annual salary ÷ working hours per year
 ```
 
-Per-application bid cost is separate: applied/interview/offer count × the profile's cost per bid. The initial cost is $0.05 and can be changed. This is not a payroll, commission or tax calculation.
+Per-application fee is separate: exactly Applied count plus adjustments × the profile's cost per bid. The initial cost is $0.05 and can be changed. This is not a payroll, commission or tax calculation.
 
 ## Poe setup
 
-Create a key at [Poe API keys](https://poe.com/api/keys). In the profile's **Connections**, save the key and a Poe text-model/bot name. **Test & load models** verifies credentials and retrieves the provider model list. Select/type the desired text model and save again. Availability and charges depend on your Poe account; generation consumes provider usage.
+Create a key at [Poe API keys](https://poe.com/api/keys). In **Settings > Poe API**, save the shared key and default text model. Each profile's **Models & prompts** selects separate document and salary models, with file-based and editable prompts. **Test & load models** verifies credentials and retrieves the provider model list. Select the desired text model and save again. Availability and charges depend on your Poe account; generation consumes provider usage.
 
 The implementation uses [Poe's OpenAI-compatible Chat Completions endpoint](https://creator.poe.com/docs/external-applications/openai-compatible-api). It requests JSON in the prompt and validates the response schema locally; it does not assume unsupported strict Chat Completions response formats work. Invalid JSON fails without saving a document. Your key stays encrypted in the main process and is never returned to the renderer.
 
-AI requests include only name/preferred name, contact information, city/state, professional URLs, summary, experience, education, skills and the selected job's title/company/description/stack. SSN, license, DOB, passwords, demographics, references, address history and MVR are excluded.
+Automatically built AI requests include only name/preferred name, contact information, city/state, professional URLs, summary, experience, education, skills and the selected job's title/company/description/stack. SSN, license, DOB, passwords, demographics, references, address history and MVR are excluded.
 
 ## Google Drive for desktop: no Workfolio Google login
 
@@ -62,7 +62,9 @@ Scopes are `https://www.googleapis.com/auth/spreadsheets` for existing linked/te
 
 Access/refresh tokens are OS-encrypted in SQLite, independently keyed by profile. Refresh is automatic, and concurrent refreshes for a profile are deduplicated. Disconnect removes the local session and attempts revocation. If Google cannot confirm revocation, the app tells you to revoke access manually. Revoking Google's grant can also affect another profile connected to the same Google account/client. Changing client IDs clears local Google sessions. Reconnect each profile afterward.
 
-A service account is an alternative Google identity with its own email; every workbook would need to be shared with that identity. This version uses personal-account browser sign-in, not service-account keys.
+Alternatively, use **Connections > Google Sheets / Drive API > Import / replace JSON key**. The service account email alone is not a credential. Import its JSON key on this computer, then share each profile workbook and Drive output folder with that account as an editor, including protected ranges. The displayed email updates when importing a different key. The encrypted key is shared across profiles and excluded from backups. Each profile still has its own Sheet URL/ID and Drive folder URL/ID. Saving these settings selects the Google API sync target. A per-profile OAuth session takes precedence over the shared service account.
+
+Service accounts cannot own ordinary My Drive files. For PDF creation use a shared-drive folder, or connect a Google user for that profile. See [Google service-account authentication](https://developers.google.com/identity/protocols/oauth2/service-account) and [Drive upload errors](https://developers.google.com/workspace/drive/api/guides/handle-errors#storageQuotaExceeded).
 
 ## Workbook template and synchronization
 
@@ -71,11 +73,11 @@ Save an existing spreadsheet URL/ID, or create a new four-tab workbook:
 | Tab | Content |
 | --- | --- |
 | Overview | Date-grouped totals, applied count, bid cost and salary targets |
-| Blacklist | Company, optional expiry, reason and allowed tech stacks |
+| Blacklist | Common companies in A, profile companies in B, temporary companies in C, allowed stacks in E |
 | Logs | Applications and generated-document links |
-| Info | Name, preferred name, contact information and professional fields |
+| Info | Profile fields, salary targets, bid prompt, DOB, SSN last four and application password; extra existing fields are preserved |
 
-Set a template spreadsheet ID to copy **Overview**, **Blacklist**, **Logs** and **Info** layouts using the Sheets API. All four names must exist. Use a template without sensitive records. The new workbook's copied values are cleared before filling it with the selected profile's data; formatting is retained. Cross-sheet formulas from arbitrary templates may need adjustment. The existing template itself is never modified.
+Set a template spreadsheet ID to copy **Overview**, **Blacklist**, **Logs** and **Info** layouts using the Sheets API. All four tabs must exist; names such as `Aaron Lew - Blacklist`, `Aaron Lew - Logs`, and `Aaron Lew - Info` are recognized. Existing profile-prefixed tabs are reused without creating duplicate tabs. Use a template without sensitive records. The new workbook's copied values are cleared before filling it with the selected profile's data; formatting is retained. Cross-sheet formulas from arbitrary templates may need adjustment. The existing template itself is never modified.
 
 Logs must use these first fifteen columns in row 1, matching the supplied screenshots: Num, Date, Job Title, Company Name, Application Link, Job Description, Resume Type, Salary, Apply Status, Comment, Resume Link, Cover Letter, Last Run, Error, Status. Workfolio adds stable IDs, raw salary values, link state, timestamps and salary source/notes in P:W. Keep those identity columns for reliable matching. Extra blank/date group rows are skipped during imports.
 
@@ -83,9 +85,9 @@ Logs must use these first fifteen columns in row 1, matching the supplied screen
 
 Enable automatic sync after generation to push newly saved jobs. A sync failure never discards generated documents: the profile shows the error and Last synced, and you can retry Push. Network requests have timeouts and bounded handling for rate limits. Existing data remains available offline in SQLite. Sheets reads are capped at 50,000 rows per tab; split larger workbooks.
 
-**Copy to sheet** includes headers and preserves multiline cells using quoted TSV; formula-like text is escaped. **Paste sheet rows** imports quoted/multiline TSV and validates rows before committing. API writes use RAW values so job descriptions cannot become spreadsheet formulas. Unknown/malformed status, date or URL values must be corrected rather than silently guessed.
+**Copy selected/shown** uses the fifteen headerless columns and preserves multiline cells using quoted TSV; formula-like text is escaped. **Paste sheet rows** imports quoted/multiline TSV and validates rows before committing. API writes use typed literal string values so job descriptions cannot become spreadsheet formulas. Invalid dates/URLs fail validation. Old combined progress states migrate to the separate app-only progress field.
 
-SSN, license, DOB, demographics, passwords, references, address history and MVR are not written to Info or Logs. An application password is generated and stored locally, not published in a spreadsheet.
+Info contains profile contact/education fields, ethnicity, optional DOB and SSN last four only, as requested. New SSN input is reduced to its last four digits. License numbers, passwords, references, address history and MVR are not exported. Salary/base salary/tech stack are excluded from Info.
 
 ## Templates, exports and Drive links
 
@@ -97,8 +99,46 @@ Import resume and cover-letter HTML in Templates. Put `{{content}}` in the locat
 
 Schema version 3 adds `career_profiles`, `career_applications`, `career_documents`, `career_templates`, `career_settings` and `career_secrets` to the existing workspace SQLite database. Foreign keys prevent cross-profile associations, and profile/application deletion cascades through owned generated documents. Exported files and Google files are retained.
 
-Identity numbers, DOB, passwords and MVR are stored in the encrypted private profile payload. API keys, Google client secrets and sessions use a separate encrypted credential table. Encryption uses Electron safeStorage backed by the OS credential service; insecure Linux `basic_text` storage is rejected. Ordinary professional/contact fields are stored as SQLite metadata. Private fields unlock only on request and are masked by default. Clipboard copies are explicit; the app does not add identity details to prompts or diagnostics.
+Private license numbers, DOB, passwords and MVR are stored in the encrypted private profile payload. SSN input is reduced to the last four digits; that last-four value is also available in profile metadata for the requested Info worksheet. API keys, Google client secrets and sessions use a separate encrypted credential table. Encryption uses Electron safeStorage backed by the OS credential service; insecure Linux `basic_text` storage is rejected. Ordinary professional/contact fields are stored as SQLite metadata. Private fields unlock only on request and are masked by default. Clipboard copies are explicit; the app does not add identity details to prompts or diagnostics.
 
-Workspace backups include profiles, applications, document HTML/JSON, templates and the encrypted private payload. They omit API keys, Google sessions and OAuth client secrets. OS-encrypted fields generally cannot be decrypted under a different OS user/computer: re-enter those after migration and reconnect services. Normal profile records and generated documents remain recoverable. Career data and other workspace data restore in one transaction.
+Workspace backups include profiles, applications, document HTML/JSON, templates and the encrypted private payload. They omit API keys, Google sessions and OAuth client secrets. Queue activity is local runtime state and is not included in backups. OS-encrypted fields generally cannot be decrypted under a different OS user/computer: re-enter those after migration and reconnect services. Normal profile records and generated documents remain recoverable. Career data and other workspace data restore in one transaction.
 
-Run `npm test`, `npm run build`, and `node scripts/career-workspace-smoke.cjs`. Unit checks cover storage isolation, encryption boundaries, OAuth state/PKCE/refresh, parsing, salary math, sanitization, sync writes and backup rollback. The smoke script uses an isolated app profile and a clearly identified test-only Poe response to exercise real IPC, SQLite, UI, LinkedIn preview and PDF rendering. It never spends your API credits or modifies real Sheets. Live provider authorization and real template fidelity must be checked with your own configured account and template files.
+Run `npm test`, `npm run build`, and `node scripts/career-workspace-smoke.cjs`. Unit checks cover storage isolation, encryption boundaries, OAuth state/PKCE/refresh, parsing, salary math, sanitization, sync writes and backup rollback. The smoke script uses an isolated app profile and a clearly identified test-only Poe response to exercise real IPC, SQLite, UI, LinkedIn preview and PDF rendering. It never spends your API credits or modifies real Sheets. Live provider authorization and live account permissions must be checked with your configured account. The isolated Electron test imports the supplied concatenated template and verifies real PDF output without spending API credits.
+
+
+## Batch workflow and the supplied sheet rules
+
+The default batch view shows today's rows across selected profiles. Clear the date to include history. Actions use selected rows; if none are selected, they use all filtered rows. Shift-click selects a contiguous range, the header checkbox selects the page, Select all results/Ctrl+A selects across pages, and Delete removes selected records after confirmation. Exported PDFs/HTML and cloud files are retained.
+
+The six supplied rules flag application links: micro1, duplicate URL, duplicate title/company, active global/profile/temporary blacklist, more than three jobs for the same company, and a nonempty resume type outside the allowed prefixes. They run automatically in the app and are written as conditional formatting in XLSX/native Sheets. Red tech-stack dropdown labels are not rejection markers. Copy actions exclude flagged rows, so rejected links are not copied back for application. Remove flagged acts on the visible/filter scope and selected profiles.
+
+Apply Status has only Applied, Not Applied, Invalid, Limit reached for application, Expired, Application was flagged Spam, Indeed violation, Already Applied, Site maintenance, Need 2 refs and Need Video Recording. Career progress (Saved, Preparing, Ready, Interview, Offer, Rejected, Withdrawn) is an independent app-only field. Sheet Status and the batch activity list show technical processing separately.
+
+Complete workflow checks the posting, generates salary, generates documents and synchronizes a linked workbook. Up to three profiles run concurrently, with one row at a time per profile. Failed rows retain their error and do not stop other rows. Stop prevents pending work; an HTTP request already sent is allowed to settle. Interrupted work becomes an error for explicit retry rather than automatically spending more API usage on restart. Workfolio does not submit job applications automatically.
+
+## Exact template structure and AI response
+
+The original blue resume and cover styles are the default. Their CSS/page sizes, contact header, About Me, Skills, job-title-row, optional inline project name, job dates/location, project-block bullets, education school/detail, and cover body/closing are retained. Employment rows repeat the supplied structure for any number of employers/roles. Six optional styles per document kind are available in Templates. Importing Apps Script-style HTML converts supported expressions; no script executes and hardcoded candidate facts are replaced by this profile's verified facts.
+
+The AI returns JSON, not an experience placeholder. See [the complete response example](templates/ai-response-example.json). Each experience item carries the source experienceId, company, role, dates, projectName and bullets. The app builds the corresponding HTML classes, escapes text and fills the template. The coverLetter body fills `.content`; the profile name fills `.closing`. Legacy `tech_stack`, `company_experience_1` through N, `project_name_1` through N and `cover_letter` responses are also mapped. A summary starting with FAILED: stops generation with its reason. Missing or malformed required output fails validation.
+
+Sample files: [resume](templates/resume.html), [cover letter](templates/cover-letter.html), [tailoring prompt](templates/tailoring-prompt.md), [salary prompt](templates/salary-prompt.md). Prompt files contain instructions, not executable Apps Script. Keep per-person facts in the profile; do not reuse an old prompt's hardcoded employers for another person.
+
+## Bid salary calculation
+
+Raw extracted/estimated salary is retained independently. The supplied script's executable branches (which differ slightly from its comments) are reproduced after hourly annualization and profile percentage adjustment. With all amounts in thousands: spread >=100 gives midpoint+10 to midpoint+30; otherwise midpoint >=200 gives midpoint to midpoint+10; otherwise spread >=60 gives maximum-30 to maximum+10; otherwise spread <=10 gives maximum to maximum+10; otherwise maximum-20 to maximum+10. Values floor to 10k, with lower-floor protection. Hours/year, percentage adjustment, rounding and normal/wide lower and upper offsets are adjustable. Disable script bid math to show adjusted raw ranges. JD/Est labels and the original range accompany the bid range in the app and worksheet. Estimates are model estimates, not live researched salary quotes.
+
+## Four-tab workbook layout
+
+Overview has selectable weekly/biweekly dates, weekday/weekend choice, exact Applied counts using COUNTIFS, adjustments, total and fee. The 0/25/50 color scale is written as native conditional formatting. Blacklist uses A/B/C for global/profile/temporary companies, D blank and E for allowed stacks, with named ranges. Logs retains the fifteen supplied visible columns and M/D/YYYY date separators; technical metadata is hidden. Info is filled from the selected profile.
+
+Generated resume/cover HTML and PDF are saved automatically. In local XLSX/G: mode, the links are file URLs pointing at those PDFs. A drive letter alone cannot create a Google Drive browser URL. Enable the optional authorized Google API upload to obtain browser links; Google Drive for desktop only syncs the file copies.
+
+
+## Updating every profile together
+
+Use **Batch automation** to select profiles and paste links once. Filter by a date or choose all dates, check postings, remove flagged rows, generate salaries and documents, retry failed rows, and synchronize the selected profiles. Removal records prevent stale workbook copies from restoring deleted jobs. Pasting a link explicitly can add it again.
+
+The common blacklist is stored once and applies to all profiles immediately. Edit it from any Profile tab, save, then use Batch automation to sync the selected workbooks. Profile-only and temporary blacklists remain separate. Allowed technology stacks use checkboxes; existing custom stack values remain selectable.
+
+Info pull maps contact fields, combined city/state, salary range, bid prompt and the supported private fields into the profile. Info push updates mapped rows while retaining custom rows and their positions. DOB, SSN last four and the application password sync to the linked Info tab; other private fields stay local and all private fields are excluded from AI requests. Pull existing workbook information before the first push when linking a profile.

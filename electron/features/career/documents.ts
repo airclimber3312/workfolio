@@ -1,6 +1,7 @@
 import { BrowserWindow } from "electron";
 import sanitize from "sanitize-html";
 import { pageText } from "./jobs";
+import { sampleResumeHtml, sampleCoverHtml } from "./sampleTemplates";
 import type {
   CareerProfile,
   CareerApplication,
@@ -57,10 +58,12 @@ export function renderDocument(
   template?: string,
 ) {
   const e = escapeHtml,
+    inline = (value: string) =>
+      e(value).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"),
     paragraphs = (s: string) =>
       s
         .split(/\n\s*\n/)
-        .map((t) => "<p>" + e(t).replace(/\n/g, "<br>") + "</p>")
+        .map((t) => "<p>" + inline(t).replace(/\n/g, "<br>") + "</p>")
         .join("");
   const resume =
     "<section><h2>Summary</h2>" +
@@ -97,6 +100,58 @@ export function renderDocument(
       .map(e)
       .join(" · ");
   const values: Record<string, string> = {
+    location: e([p.city, p.state, p.country].filter(Boolean).join(", ")),
+    experience: r.experience
+      .map(
+        (x) =>
+          '<div class="job"><div class="job-header"><div class="job-title-row"><span class="job-title">' +
+          e(x.role) +
+          " - " +
+          e(x.company) +
+          "</span>" +
+          (x.projectName
+            ? '<span class="job-title-separator">&middot;</span><span class="project-name-inline">' +
+              e(x.projectName) +
+              "</span>"
+            : "") +
+          '</div><div class="job-date">' +
+          e(
+            [
+              x.dates,
+              p.employment.find((source) => source.id === x.experienceId)
+                ?.location,
+            ]
+              .filter(Boolean)
+              .join(", "),
+          ) +
+          '</div></div><div class="project-block"><ul>' +
+          x.bullets.map((b) => "<li>" + inline(b) + "</li>").join("") +
+          "</ul></div></div>",
+      )
+      .join(""),
+    education: p.educationRecords.length
+      ? p.educationRecords
+          .map(
+            (x) =>
+              '<div class="education-entry"><span class="edu-school">' +
+              e(x.school) +
+              '</span><span class="edu-detail">' +
+              e([x.degree, x.discipline, x.dates].filter(Boolean).join(", ")) +
+              "</span></div>",
+          )
+          .join("")
+      : r.education
+          .map((x) => '<div class="education-entry">' + e(x) + "</div>")
+          .join(""),
+    skillLines: r.skills
+      .map((x) => '<p class="skill-line">' + inline(x) + "</p>")
+      .join(""),
+    coverLetterBody: paragraphs(
+      r.coverLetter.replace(
+        /(?:Best regards|Sincerely|Regards),?[\s\S]*$/i,
+        "",
+      ),
+    ),
     name: e(p.preferredName || p.name),
     fullName: e(p.name),
     email: e(p.email),
@@ -108,7 +163,7 @@ export function renderDocument(
     contact,
     company: e(a.company),
     jobTitle: e(a.title),
-    summary: paragraphs(r.summary),
+    summary: inline(r.summary).replace(/\n/g, "<br>"),
     skills: r.skills.map(e).join(", "),
     resume,
     coverLetter: cover,
@@ -116,9 +171,13 @@ export function renderDocument(
     date: e(a.date),
   };
   const base =
-    template ||
-    "<html><head><style>@page{size:A4;margin:18mm}body{font:11pt/1.5 Arial;color:#18232b;max-width:760px;margin:auto}h1{font-size:26pt;margin-bottom:4px}h2{font-size:13pt;border-bottom:1px solid #b8c7c9;padding-bottom:4px}h3{font-size:11pt;margin-bottom:0}header p{font-size:9pt;color:#45575e}li{margin-bottom:4px}</style></head><body><header><h1>{{name}}</h1><p>{{contact}}</p></header>{{content}}</body></html>";
-  if (template && !/\{\{(content|resume|coverLetter)\}\}/.test(template))
+    template || (kind === "resume" ? sampleResumeHtml : sampleCoverHtml);
+  if (
+    template &&
+    !/\{\{(content|resume|coverLetter|coverLetterBody|experience)\}\}/.test(
+      template,
+    )
+  )
     throw new Error(
       "HTML template must contain {{content}}, {{resume}} or {{coverLetter}}. See template instructions.",
     );

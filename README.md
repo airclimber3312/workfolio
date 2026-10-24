@@ -163,7 +163,7 @@ Select a microphone, USB/line-in or virtual audio input in recording setup, or s
 
 Local note models and the full transcript meeting assistant: [setup and usage](docs/local-note-models.md).
 
-Non-Qwen note models now set up a verified local engine automatically through **Models > AI notes > Download model**. The engine binds loopback with cloud features disabled. Qwen continues to use the bundled Python runtime.
+The meeting assistant offers Phi-4 Mini locally and Poe, OpenAI, OpenRouter or Claude through encrypted API credentials. Download Phi-4 Mini in Models; the local engine binds loopback. Prepare file-transcription voice detection and alignment support in Models before first use.
 
 Recording history supports search and pagination. Add or remove tags in the selected recording or transcript. Search names and tags as ordinary words, or use `#work` / `tag:work` for an exact tag filter; combine tags and words to narrow results. Recording tags carry into new file-transcription jobs and can then be edited independently. Tags stay in local history metadata, including while recording; they do not change media filenames.
 
@@ -177,3 +177,6 @@ The canonical metadata database is `%APPDATA%/meeting-transcriber/workspace.sqli
 The first 1.3.0 launch imports existing JSON metadata and final transcript caches in a transaction. The original JSON files are retained as migration backups and are no longer updated. Continue using 1.3.0 or newer: older versions read those stale JSON backups. Close the app before copying its database and attachment folders for backup; when backing up while it is running, include SQLite WAL files as well. See [storage details](docs/storage.md).
 
 Delete transcript history directly from Transcript or Queue & history. The confirmation has separate unchecked options to delete original video/audio and to delete cached transcript data plus registered exports. History-only deletion retains those files/data. Notes and their attachments are retained and detached from deleted history. Active jobs, active recordings and files/cache shared with another job are protected.
+
+
+Career batch automation (v1.5.0): paste jobs once for selected profiles, apply the supplied rejection rules, generate salaries and tailored resume/cover documents, and synchronize the four-tab workbook. Configure the shared Poe key in Settings and per-profile models/prompt files in Models & prompts. The default document layouts retain the supplied HTML structure. See [the career workflow guide](docs/profile-workspace.md) and [AI JSON example](docs/templates/ai-response-example.json).

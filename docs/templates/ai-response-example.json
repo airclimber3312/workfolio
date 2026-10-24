@@ -1,0 +1,26 @@
+{
+  "summary": "Engineer with verified experience building APIs.",
+  "skills": ["Backend: Python, SQL", "Delivery: verified testing practices"],
+  "experience": [
+    {
+      "experienceId": "00000000-0000-4000-8000-000000000001",
+      "company": "Employer from this profile",
+      "role": "Role from this profile",
+      "dates": "Dates from this profile",
+      "projectName": "Verified project name, or empty string",
+      "bullets": ["Evidence-supported achievement from this employment record."]
+    }
+  ],
+  "education": ["Verified education"],
+  "coverLetter": "Dear Hiring Team,\n\nA tailored paragraph using verified facts.\n\nA relevant closing paragraph, without a signature.",
+  "score": 80,
+  "strengths": ["Evidence-supported match"],
+  "gaps": ["Requirement that is not evidenced in the profile"],
+  "salary": {
+    "min": 130000,
+    "max": 170000,
+    "period": "Annual",
+    "source": "AI estimate",
+    "explanation": "Example only; not verified against live market data."
+  }
+}

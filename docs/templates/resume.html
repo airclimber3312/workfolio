@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      @page {
+        size: letter;
+        margin: 0.42in 0.5in;
+      }
+
+      body {
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 10.4pt;
+        line-height: 1.34;
+        color: #1a1a1a;
+        margin: 0;
+        padding: 0;
+      }
+
+      .page {
+        border-left: 4px solid #2f5fa7;
+        padding-left: 14px;
+      }
+
+      .top {
+        margin-bottom: 12px;
+      }
+
+      .name {
+        font-size: 24pt;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        margin: 0 0 6px 0;
+        color: #0f172a;
+      }
+
+      .contact-row {
+        font-size: 9.8pt;
+        color: #333;
+        margin-bottom: 2px;
+      }
+
+      .section {
+        margin-top: 14px;
+      }
+
+      .section-title {
+        font-size: 10.8pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        color: #2f5fa7;
+        margin-bottom: 6px;
+      }
+
+      .summary {
+        margin: 0;
+      }
+
+      .skill-line {
+        margin: 0 0 4px 0;
+      }
+
+      .job {
+        margin-top: 12px;
+      }
+
+      .job-header {
+        margin-bottom: 4px;
+      }
+
+      /* Title row: job title + project name inline */
+      .job-title-row {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .job-title {
+        font-weight: 700;
+        font-size: 11pt;
+        color: #111827;
+      }
+
+      .job-title-separator {
+        color: #9ca3af;
+        font-size: 10pt;
+      }
+
+      .project-name-inline {
+        font-size: 10pt;
+        font-weight: 400;
+        font-style: italic;
+        color: #4b6fa5;
+      }
+
+      .job-date {
+        font-size: 9.7pt;
+        color: #555;
+        margin-top: 1px;
+      }
+
+      .project-block {
+        margin-top: 8px;
+      }
+
+      ul {
+        margin: 4px 0 0 18px;
+        padding: 0;
+      }
+
+      li {
+        margin: 0 0 4px 0;
+      }
+
+      .education-entry {
+        margin-bottom: 6px;
+      }
+
+      .edu-school {
+        font-weight: 700;
+      }
+
+      .edu-detail {
+        display: block;
+        color: #444;
+        margin-top: 1px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <div class="top">
+        <div class="name">{{name}}</div>
+        <div class="contact-row">{{linkedin}}</div>
+        <div class="contact-row">{{location}}</div>
+        <div class="contact-row">{{email}} | {{phone}}</div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">About Me</div>
+        <p class="summary">{{summary}}</p>
+      </div>
+
+      <div class="section">
+        <div class="section-title">Skills</div>
+        {{skillLines}}
+      </div>
+
+      <div class="section"><div class="section-title">Experience</div>{{experience}}</div>
+      <div class="section"><div class="section-title">Education</div>{{education}}</div>
+    </div>
+  </body>
+</html>

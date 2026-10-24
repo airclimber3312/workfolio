@@ -48,13 +48,17 @@ def live_complete(root,name):
     return complete_files(target,['tokens.txt']) and all(any(p.is_file() and p.stat().st_size>0 for p in target.glob(prefix+'*.onnx')) for prefix in prefixes)
 
 
-def inventory(root):
+def inventory(root,settings=None):
     root=Path(root);result=[]
     def add(category,name,installed,detail=''):
         result.append({'id':category+':'+name,'category':category,'name':name,'installed':installed,'detail':detail})
+    from backend.storage.support import alignment_ready,silero_ready
+    language=(settings or {}).get('language') or 'en'
+    add('support','silero',silero_ready(root),'Voice detection support; download before first file transcription')
+    add('support','alignment:'+language,alignment_ready(root,language),'Word alignment for '+language+'; Auto language may need another language after detection')
     for model in model_info(root/'models'):add('transcription',model['name'],model['cached'],model['approximateSize'])
     add('transcription','canary-qwen-2.5b',hf_complete(root/'models'/'canary'/'hub',CANARY),'Requires separate NeMo runtime; see Settings')
-    for name in list(ZIPFORMER)+list(MOONSHINE)+list(ARTIFACTS)+['parakeet-tdt','whisper-turbo']:add('live',name,live_complete(root,name))
+    for name in ['nemotron-streaming']:add('live',name,live_complete(root,name))
     for name,repo in NOTES.items():
         target=root/'notes-model'/'local'/repo.split('/')[-1]
         installed=complete_files(target,['model.safetensors','config.json','tokenizer.json','tokenizer_config.json']) or any(complete_files(p,['model.safetensors','config.json','tokenizer.json','tokenizer_config.json']) for p in snapshots(root/'notes-model',repo))
@@ -68,16 +72,23 @@ def inventory(root):
 def prepare(root,key,token=None,settings=None):
     from backend.runtime.download_progress import enable,report_direct
     enable();root=Path(root)
-    known={m['id']:m for m in inventory(root)}
+    known={m['id']:m for m in inventory(root,settings)}
     if key not in known:raise ValueError('Unknown model.')
     if known[key]['installed']:return known[key]
     category,name=key.split(':',1)
     from huggingface_hub import snapshot_download
-    if category=='transcription':
+    if category=='support':
+        from backend.storage.support import prepare_alignment,prepare_silero
+        if name=='silero':prepare_silero(root)
+        else:prepare_alignment(root,name.split(':',1)[1])
+    elif category=='transcription':
         if name=='canary-qwen-2.5b':snapshot_download(CANARY,cache_dir=str(root/'models'/'canary'/'hub'))
         else:
             from faster_whisper.utils import download_model
             download_model(name,cache_dir=str(root/'models'))
+            from backend.storage.support import prepare_silero,prepare_alignment
+            prepare_silero(root)
+            if (settings or {}).get('align',True):prepare_alignment(root,(settings or {}).get('language') or 'en')
     elif category=='notes':model_directory(root,NOTES[name])
     elif category=='live':
         if name in ZIPFORMER:model_path(root,name)
@@ -98,7 +109,7 @@ def prepare(root,key,token=None,settings=None):
         engine=DiarizationPipeline(model_name=name,device='cpu',**args)
         del engine
 
-    result=next(m for m in inventory(root) if m['id']==key)
+    result=next(m for m in inventory(root,settings) if m['id']==key)
     if not result['installed']:raise ValueError('Model files are incomplete. Retry the download from Models.')
     return result
 

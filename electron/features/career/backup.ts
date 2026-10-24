@@ -8,6 +8,8 @@ import {
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 
 export const careerBackupSchema = z.object({
+  deletedJobs:z.record(z.string().uuid(),z.array(z.string().max(3000)).max(50000)).default({}),
+  globalBlacklist: z.array(z.string().max(500)).max(5000).default([]),
   profiles: z
     .array(
       z.object({
@@ -27,6 +29,16 @@ export function careerBackup(db: WorkspaceDatabase) {
       .all()
       .map((r) => JSON.parse(String(r.data)));
   return careerBackupSchema.parse({
+    deletedJobs:Object.fromEntries(db.connection.prepare("SELECT key,data FROM career_settings WHERE key LIKE 'deleted-jobs:%'").all().filter(row=>db.connection.prepare('SELECT 1 FROM career_profiles WHERE id=?').get(String(row.key).slice('deleted-jobs:'.length))).map(row=>[String(row.key).slice('deleted-jobs:'.length),JSON.parse(String(row.data))])),
+    globalBlacklist: JSON.parse(
+      String(
+        db.connection
+          .prepare(
+            "SELECT data FROM career_settings WHERE key='global_blacklist'",
+          )
+          .get()?.data || "[]",
+      ),
+    ),
     profiles: db.connection
       .prepare("SELECT data,private_data FROM career_profiles")
       .all()
@@ -52,6 +64,7 @@ export function restoreCareer(
   )
     throw new Error("Duplicate career IDs in backup.");
   if (
+    Object.keys(value.deletedJobs).some(id=>!profiles.has(id)) ||
     value.applications.some((a) => !profiles.has(a.profileId)) ||
     value.documents.some(
       (d) => applications.get(d.applicationId) !== d.profileId,
@@ -60,6 +73,13 @@ export function restoreCareer(
   )
     throw new Error("Invalid career profile associations in backup.");
   db.connection.exec("DELETE FROM career_profiles;");
+  db.connection.prepare("DELETE FROM career_settings WHERE key LIKE 'deleted-jobs:%'").run();
+  for(const [id,urls] of Object.entries(value.deletedJobs))db.connection.prepare('INSERT INTO career_settings(key,data) VALUES(?,?)').run('deleted-jobs:'+id,JSON.stringify(urls));
+  db.connection
+    .prepare(
+      "INSERT INTO career_settings(key,data) VALUES('global_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+    )
+    .run(JSON.stringify(value.globalBlacklist));
   // OAuth sessions are deliberately never restored or backed up.
   db.connection
     .prepare("DELETE FROM career_secrets WHERE key LIKE 'google:%'")
@@ -71,7 +91,11 @@ export function restoreCareer(
       )
       .run(
         profile.id,
-        JSON.stringify({ ...profile, workbookApproved: false }),
+        JSON.stringify({
+          ...profile,
+          workbookApproved: false,
+          documentDirectory: "",
+        }),
         privateData,
       );
   for (const a of value.applications)

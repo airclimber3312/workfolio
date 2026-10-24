@@ -8,6 +8,7 @@ import { app } from 'electron';
 import type { BackendEvent, Settings } from '../../shared/schema';
 
 export class Backend extends EventEmitter {
+  assistant?: (data:Record<string,unknown>)=>Promise<unknown>;
   private child?: ChildProcessWithoutNullStreams;
   private starting?: Promise<void>;
   private pending = new Map<string, {resolve: (data: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout}>();
@@ -84,6 +85,7 @@ export class Backend extends EventEmitter {
     this.preparingRequests++;
     try {
     await this.beforeRequest?.(type,data);
+    if(type==='makeNotes'&&this.assistant&&typeof data.model==='string'&&/^(poe|openai|openrouter|claude):/.test(data.model))return await this.assistant(data);
     await this.ready();
     const requestId = randomUUID();
     return await new Promise((resolve, reject) => {

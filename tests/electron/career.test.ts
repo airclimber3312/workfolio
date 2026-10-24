@@ -220,11 +220,11 @@ describe("career workspace boundaries", () => {
         "Logs",
         "Info",
       ]);
-      expect(book.getWorksheet("Logs")!.getCell("J2").type).toBe(
+      expect(book.getWorksheet("Logs")!.getCell("J4").type).toBe(
         ExcelJS.ValueType.String,
       );
       book.addWorksheet("Keep me").getCell("A1").value = "Do not change";
-      book.getWorksheet("Logs")!.getCell("C2").value = "Edited in sheet";
+      book.getWorksheet("Logs")!.getCell("C4").value = "Edited in sheet";
       await book.xlsx.writeFile(file);
       expect(await service.pull(profile.id)).toBe(1);
       expect(f.repo.application(profile.id, job.id).title).toBe(
@@ -240,7 +240,7 @@ describe("career workspace boundaries", () => {
       expect(book.getWorksheet("Keep me")!.getCell("A1").text).toBe(
         "Do not change",
       );
-      expect(book.getWorksheet("Logs")!.getCell("J2").text).toBe(
+      expect(book.getWorksheet("Logs")!.getCell("J4").text).toBe(
         "Edited in app",
       );
       expect(
@@ -257,7 +257,7 @@ describe("career workspace boundaries", () => {
     const f = fixture();
     try {
       const one = f.repo.saveProfile(p(), {
-          ssn: "private-ssn",
+          ssn: "000-00-1234",
           dlNumber: "private-dl",
           emailPassword: "private-password",
           applicationPassword: "private-application",
@@ -279,7 +279,7 @@ describe("career workspace boundaries", () => {
         resumeHtml: "<p>Resume</p>",
         coverHtml: "<p>Cover</p>",
       });
-      expect(f.repo.privateProfile(one.id).ssn).toBe("private-ssn");
+      expect(f.repo.privateProfile(one.id).ssn).toBe("1234");
       expect(JSON.stringify(f.repo.profiles())).not.toContain("private-");
       expect(
         String(
@@ -329,13 +329,7 @@ describe("career workspace boundaries", () => {
     expect(imported[0].description).toBe(job.description);
     expect(imported[0].comment).toBe(job.comment);
     expect(() => parseTsv('"unfinished')).toThrow("Unclosed");
-    expect(() =>
-      importLogRows(
-        profile.id,
-        [logHeaders, ...[1, 2].map(() => applicationRow(job, 0))],
-        [job],
-      ),
-    ).toThrow("Duplicate");
+    expect(importLogRows(profile.id,[logHeaders,...[1,2].map(()=>applicationRow(job,0))],[job])).toHaveLength(1);
   });
   it("applies blacklist expiration, allowed stacks and configurable salary/bid math", () => {
     const profile = {
@@ -444,7 +438,7 @@ describe("career workspace boundaries", () => {
       ),
     ).not.toMatch(/src=|javascript:/);
   });
-  it("preserves unrelated remote rows and writes RAW values, including formula-like input", async () => {
+  it("preserves unrelated remote rows and keeps formula-like input as literal strings", async () => {
     const f = fixture();
     try {
       const profile = f.repo.saveProfile({ ...p(), sheetId: "test-sheet" }),
@@ -463,10 +457,10 @@ describe("career workspace boundaries", () => {
       const google = {
         request: vi.fn(async (_id, url, method, body) => {
           calls.push({ url, method, body });
-          if (url.endsWith("?fields=sheets.properties"))
+          if (url.includes("?fields=sheets"))
             return {
               sheets: ["Overview", "Blacklist", "Logs", "Info"].map(
-                (title) => ({ properties: { title } }),
+                (title,i) => ({ properties: { title,sheetId:i } }),
               ),
             };
           if (url.includes("/values/")) return { values: remote };
@@ -474,17 +468,12 @@ describe("career workspace boundaries", () => {
         }),
       };
       await new CareerSheets(f.repo, google as any).push(profile.id);
-      const update = calls.find((c) => c.url.endsWith("/values:batchUpdate"));
-      expect(update.body.valueInputOption).toBe("RAW");
-      expect(
-        update.body.data.some((d: any) => d.range === "'Logs'!A3:W3"),
-      ).toBe(true);
-      expect(
-        update.body.data.some((d: any) => d.range === "'Logs'!A2:W2"),
-      ).toBe(false);
-      expect(JSON.stringify(update.body)).toContain(
-        job.company.replace(/"/g, '\\"'),
-      );
+      const update=calls.find(c=>c.url.endsWith(':batchUpdate')&&c.body.requests.some((r:any)=>r.updateCells));
+      const cells=update.body.requests.filter((r:any)=>r.updateCells?.range.sheetId===2).flatMap((r:any)=>r.updateCells.rows.flatMap((row:any)=>row.values));
+      expect(cells.some((cell:any)=>cell.userEnteredValue.stringValue===job.company)).toBe(true);
+      expect(cells.some((cell:any)=>cell.userEnteredValue.stringValue==='Keep remote')).toBe(true);
+      expect(cells.some((cell:any)=>cell.userEnteredValue.formulaValue?.includes('HYPERLINK'))).toBe(false);
+
     } finally {
       f.dispose();
     }

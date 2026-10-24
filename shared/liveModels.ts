@@ -1,4 +1,4 @@
-export const liveModels = [
+const legacyLiveModels = [
   {id:'zipformer-en', label:'Zipformer English', hint:'Stateful streaming · CPU / CUDA', cpuOnly:false},
   {id:'zipformer-en-small', label:'Zipformer English · lightweight 20M', hint:'Stateful streaming · CPU / CUDA', cpuOnly:false},
   {id:'zipformer-zh-en', label:'Zipformer Chinese + English', hint:'Stateful streaming · CPU / CUDA', cpuOnly:false},
@@ -13,5 +13,6 @@ export const liveModels = [
   {id:'qwen3-asr', label:'Qwen3-ASR · 0.6B INT8 phrase captions', hint:'Multilingual · after a pause, up to 15s · CPU / CUDA; not stateful streaming', cpuOnly:false},
   {id:'whisper-turbo', label:'Whisper Large V3 Turbo · phrase captions', hint:'Multilingual · after a pause, up to 15s · CPU / CUDA; not stateful streaming', cpuOnly:false},
 ] as const;
-export const liveModelIds = liveModels.map(model=>model.id) as [typeof liveModels[number]['id'], ...typeof liveModels[number]['id'][]];
+export const liveModelIds = legacyLiveModels.map(model=>model.id) as [typeof legacyLiveModels[number]['id'], ...typeof legacyLiveModels[number]['id'][]];
+export const liveModels=legacyLiveModels.filter(model=>model.id==='nemotron-streaming');
 export const liveModelInfo = (id:string)=>liveModels.find(model=>model.id===id)||liveModels[0];

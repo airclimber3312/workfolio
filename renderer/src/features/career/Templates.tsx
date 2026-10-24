@@ -32,13 +32,65 @@ export function Templates({
             "{{name}}, {{fullName}}, {{contact}}, {{email}}, {{phone}}, {{city}}, {{state}}, {{linkedin}}, {{github}}, {{company}}, {{jobTitle}}, {{summary}}, {{skills}}, {{date}}, {{resume}}, {{coverLetter}}"
           }
         </code>
-        .
+        . Repeating sections:{" "}
+        <code>{"{{experience}}, {{education}}, {{skillLines}}"}</code>. Your
+        uploaded Apps Script-style template is converted automatically; no
+        template scripts run.
       </p>
       <p>
         Scripts, forms and external resources are removed or blocked. Embed
         images as data URLs. CSS and print layouts are retained.
       </p>
+      <div className="career-template-gallery">
+        {[
+          ["original", "Your original blue layout"],
+          ["slate", "Slate"],
+          ["emerald", "Emerald"],
+          ["classic", "Classic serif"],
+          ["compact", "Compact"],
+          ["minimal", "Minimal"],
+        ].map(([id, name]) => (
+          <article key={id}>
+            <h3>{name}</h3>
+            <p>
+              Same structured content, with an optional presentation variant.
+            </p>
+            {(["resume", "cover"] as const).map((kind) => (
+              <button
+                key={kind}
+                disabled={busy}
+                onClick={() =>
+                  void perform("Template added to this profile.", async () => {
+                    await window.desktop.careerTemplatePreset(
+                      profileId,
+                      kind,
+                      id,
+                    );
+                    await refresh();
+                  })
+                }
+              >
+                Add {kind === "cover" ? "cover letter" : "resume"}
+              </button>
+            ))}
+          </article>
+        ))}
+      </div>
       <div className="career-actions">
+        {(["resume", "cover"] as const).map((kind) => (
+          <button
+            key={"sample" + kind}
+            disabled={busy}
+            onClick={() =>
+              void perform("", async () => {
+                const file = await window.desktop.careerSampleTemplate(kind);
+                return file ? "Sample template saved." : undefined;
+              })
+            }
+          >
+            Download sample {kind === "cover" ? "cover letter" : "resume"}
+          </button>
+        ))}
         {(["resume", "cover"] as const).map((kind) => (
           <button
             key={kind}
@@ -78,6 +130,24 @@ export function Templates({
             }
           >
             <Trash2 size={14} />
+          </button>
+          <button
+            disabled={busy}
+            onClick={() =>
+              void perform("Profile default template saved.", async () => {
+                const snapshot = await window.desktop.careerSnapshot(profileId),
+                  p = snapshot.profiles.find((p) => p.id === profileId)!;
+                await window.desktop.careerSaveProfile({
+                  ...p,
+                  [t.kind === "resume"
+                    ? "defaultResumeTemplate"
+                    : "defaultCoverTemplate"]: t.id,
+                });
+                await refresh();
+              })
+            }
+          >
+            Use for this profile
           </button>
         </div>
       ))}

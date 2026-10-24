@@ -1,10 +1,13 @@
 import ExcelJS from "exceljs";
+import {mergeInfoSheet} from './infoSync';
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { CareerProfile, CareerApplication } from "../../../shared/career";
 import type { CareerRepository } from "./repository";
-import { overview } from "./jobs";
+import { applyWorkbookLayout, infoRows } from "./workbookLayout";
+import { paymentPeriod } from "../../../shared/careerWorkbook";
+import { isRedColor } from "./clipboard";
 import {
   importLogRows,
   logHeaders,
@@ -20,57 +23,64 @@ const key = (s: unknown) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 export function workbookTables(p: CareerProfile, apps: CareerApplication[]) {
-  const days = overview(p, apps);
+  const period = paymentPeriod(p, apps),
+    specific = p.blacklist.filter((b) => b.scope !== "temporary" && !b.until),
+    temporary = p.blacklist.filter((b) => b.scope === "temporary" || b.until);
   return {
     Overview: [
-      ["Date", "Total jobs", "Applied", "Bid rate", "Bid cost"],
-      ...days.map((r) => [r.date, r.total, r.applied, p.bidRate, r.bidCost]),
-      [
-        "Total",
-        apps.length,
-        days.reduce((n, r) => n + r.applied, 0),
-        "",
-        days.reduce((n, r) => n + r.bidCost, 0),
-      ],
-      [
-        "Hours per year",
-        p.hoursPerYear,
-        "Salary adjustment %",
-        p.salaryAdjustmentPercent,
-        "",
-      ],
+      ["Date", p.preferredName || p.name, ""],
+      ...period.days.map((d) => [d.date, d.applied, d.adjustment || ""]),
+      ["Total", period.count, ""],
+      [],
+      ["", period.fee, ""],
     ],
-    Info: [
-      ["Name", p.name],
-      ["Preferred Name", p.preferredName],
-      ["Email", p.email],
-      ["Phone", p.phone],
-      ["Current Company", p.currentCompany],
-      ["Street Address", p.street],
-      ["City", p.city],
-      ["State", p.state],
-      ["Postal Code", p.postalCode],
-      ["LinkedIn Profile", p.linkedin],
-      ["Github Link", p.github],
-      ["School", p.education],
-      ["Time Zone", p.timezone],
-      ["Tech Stack", p.skills.join(", ")],
-    ],
+    Info: [["", ""], ...infoRows(p)],
     Blacklist: [
-      ["Company", "Until (YYYY-MM-DD)", "Reason", "", "Allowed Tech Stacks"],
-      ["", "", "", "", ""],
+      ["Company", "", "", "", ""],
+      [
+        "Global blacklist",
+        "Profile blacklist",
+        "Temporary blacklist",
+        "",
+        "Allowed Tech Stacks",
+      ],
       ...Array.from(
-        { length: Math.max(1, p.blacklist.length, p.allowedStacks.length) },
+        {
+          length: Math.max(
+            1,
+            p.globalBlacklist.length,
+            specific.length,
+            temporary.length,
+            p.allowedStacks.length,
+          ),
+        },
         (_, i) => [
-          p.blacklist[i]?.company || "",
-          p.blacklist[i]?.until || "",
-          p.blacklist[i]?.reason || "",
+          p.globalBlacklist[i] || "",
+          specific[i]?.company || "",
+          temporary[i]?.company || "",
           "",
           p.allowedStacks[i] || "",
         ],
       ),
     ],
   };
+}
+export function excludedRows(sheet: ExcelJS.Worksheet) {
+  const excluded = new Set<string>();
+  sheet.eachRow((row) => {
+    const cell = row.getCell(5),
+      font = cell.font,
+      fill = cell.fill as ExcelJS.FillPattern | undefined;
+    const struck =
+      font?.strike ||
+      (font?.color?.argb && isRedColor(String(font.color.argb))) ||
+      (fill?.fgColor?.argb && isRedColor(String(fill.fgColor.argb)));
+    if (struck) {
+      const value = String(cellText(cell.value));
+      if (/^https:\/\//.test(value)) excluded.add(value);
+    }
+  });
+  return excluded;
 }
 function cellText(value: ExcelJS.CellValue): unknown {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
@@ -123,12 +133,17 @@ export function importWorkbookTables(
   logs: unknown[][],
   blacklist: unknown[][],
   info: unknown[][],
+  excluded: Set<string> = new Set(),
 ) {
+  excluded=new Set([...excluded,...repo.deletedApplicationUrls(p.id)]);
   const apps = logs.some((r) => r.some((c) => key(c) === "jobtitle"))
-    ? importLogRows(p.id, logs, repo.applications(p.id))
+    ? importLogRows(p.id, logs, repo.applications(p.id), { excluded })
     : [];
-  const { blacklist: blocks, allowedStacks: stacks } =
-    parseBlacklistRows(blacklist);
+  const {
+    blacklist: blocks,
+    allowedStacks: stacks,
+    globalBlacklist,
+  } = parseBlacklistRows(blacklist);
   const fields: Record<string, keyof CareerProfile> = {
       name: "name",
       preferredname: "preferredName",
@@ -144,6 +159,15 @@ export function importWorkbookTables(
       school: "education",
       timezone: "timezone",
       techstack: "skills",
+      degree: "degree",
+      discipline: "discipline",
+      educationdate: "educationDates",
+      noticeperiod: "noticePeriod",
+      ssnlast4: "ssnLast4",
+      ssn: "ssnLast4",
+      bidprompt:'tailoringPrompt',
+      ethnicity: "ethnicity",
+      citystate: "city",
     },
     patch: Record<string, unknown> = {};
   for (const row of info) {
@@ -157,8 +181,30 @@ export function importWorkbookTables(
               .filter(Boolean)
           : String(row[1]);
   }
+  if(typeof patch.city==='string'&&patch.city.includes(',')){
+    const parts=patch.city.split(',');patch.city=parts[0].trim();patch.state=parts.slice(1).join(',').trim();
+  }
+  for(const row of info){
+    if(key(row[0])==='salaryrange'){
+      const values=String(row[1]||'').match(/\d[\d,]*(?:\.\d+)?\s*k?/gi)||[];
+      const amount=(value:string)=>Number(value.replace(/[,k\s]/gi,''))*(/k/i.test(value)?1000:1);
+      if(values.length>=2){patch.salaryMin=amount(values[0]!);patch.salaryMax=amount(values[1]!);}
+    }
+  }
   repo.db.transaction(() => {
+    for (const existing of repo.applications(p.id))
+      if (excluded.has(existing.url))
+        repo.saveApplication({
+          ...existing,
+          excluded: true,
+          validity: "Invalid",
+          validityReason: "Excluded red/struck-through application link.",
+        });
     for (const a of apps) repo.saveApplication(a);
+    if (globalBlacklist) repo.setGlobalBlacklist(globalBlacklist);
+    const privateRows=Object.fromEntries(info.map(row=>[key(row[0]),String(row[1]??'')]));
+    const privatePatch={...(privateRows.dob?{dob:privateRows.dob}:{}),...(privateRows.password?{applicationPassword:privateRows.password}:{}),...(patch.ssnLast4?{ssn:String(patch.ssnLast4)}:{})};
+    const privateData=Object.keys(privatePatch).length?{...repo.privateProfile(p.id),...privatePatch}:undefined;
     repo.saveProfile({
       ...p,
       ...patch,
@@ -166,7 +212,7 @@ export function importWorkbookTables(
       allowedStacks: stacks,
       lastSynced: Date.now(),
       syncError: "",
-    });
+    },privateData);
   });
   return apps.length;
 }
@@ -196,6 +242,7 @@ export class CareerWorkbook {
       worksheetRows(book.getWorksheet("Logs")!),
       worksheetRows(book.getWorksheet("Blacklist")!),
       worksheetRows(book.getWorksheet("Info")!),
+      excludedRows(book.getWorksheet("Logs")!),
     );
   }
   async create(id: string, target: string) {
@@ -249,75 +296,21 @@ export class CareerWorkbook {
       throw new Error(
         "Logs row 1 must match the supported fifteen-column template. No file changed.",
       );
-    sheet.getRow(1).values = logHeaders;
-    const normalizedDate = (v: unknown) => {
-      const s = String(v || ""),
-        m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
-      return m
-        ? m[3] + "-" + m[1].padStart(2, "0") + "-" + m[2].padStart(2, "0")
-        : s;
-    };
-    let next = 2;
-    while (next <= remote.length && remote[next - 1].some(Boolean)) next++;
-    const claimed = new Set<number>();
-    apps.forEach((a, i) => {
-      const existing = remote.findIndex(
-        (r, j) =>
-          j > 0 &&
-          (r[15] === a.id ||
-            (!r[15] &&
-              r[4] === a.url &&
-              r[2] === a.title &&
-              normalizedDate(r[1]) === a.date)),
-      );
-      let row = existing < 0 ? next : existing + 1;
-      if (existing < 0) {
-        while (
-          remote[next - 1]?.some(Boolean) ||
-          claimed.has(next) ||
-          Array.from(
-            { length: 23 },
-            (_, i) => sheet.getRow(next).getCell(i + 1).isMerged,
-          ).some(Boolean)
-        )
-          next++;
-        row = next++;
-      }
-      if (claimed.has(row))
-        throw new Error(
-          "Duplicate workbook job identity. Resolve duplicates before pushing.",
-        );
-      if (row > 50000)
-        throw new Error(
-          "Logs exceeds 50,000 rows. Split the workbook before pushing.",
-        );
-      claimed.add(row);
-      const values = applicationRow(a, i);
-      values.forEach((value, col) => {
-        sheet.getRow(row).getCell(col + 1).value = value;
-      });
-    });
-    for (const [name, rows] of Object.entries(workbookTables(p, apps))) {
-      const tab = book.getWorksheet(name)!;
-      const columns = name === "Info" ? 2 : 5;
-      for (let r = 1; r <= Math.max(rows.length, tab.rowCount); r++)
-        for (let c = 1; c <= columns; c++)
-          tab.getRow(r).getCell(c).value = rows[r - 1]?.[c - 1] ?? null;
-    }
-    for (const name of tabs) {
-      const tab = book.getWorksheet(name)!;
-      tab.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
-      tab.getRow(1).fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FF315A64" },
-      };
-      tab.getRow(1).height = 24;
-      if (!tab.getColumn(1).width) tab.getColumn(1).width = 16;
-      for (let col = 2; col <= Math.min(tab.columnCount, 23); col++)
-        if (!tab.getColumn(col).width)
-          tab.getColumn(col).width = col === 6 ? 60 : 25;
-    }
+    const excluded = new Set([...excludedRows(sheet),...this.repo.deletedApplicationUrls(id)]),
+      merged = new Map<string, CareerApplication>();
+    if (remote.some((r) => r.some(Boolean)))
+      for (const a of importLogRows(id, remote, apps, { excluded }))
+        merged.set(a.id, a);
+    for (const a of apps)
+      if (!a.excluded && !excluded.has(a.url)) merged.set(a.id, a);
+    let dob = "",applicationPassword='';
+    try {
+      const privateData=this.repo.privateProfile(id);dob=privateData.dob;applicationPassword=privateData.applicationPassword;
+    } catch {}
+    const originalInfo=worksheetRows(book.getWorksheet('Info')!);
+    applyWorkbookLayout(book, p, [...merged.values()], dob);
+    if(applicationPassword)book.getWorksheet('Info')!.addRow(['Password:',applicationPassword]);
+    mergeInfoSheet(book.getWorksheet('Info')!,originalInfo);
     const bytes = Buffer.from(await book.xlsx.writeBuffer()),
       temp = target + "." + randomUUID() + ".tmp";
     try {

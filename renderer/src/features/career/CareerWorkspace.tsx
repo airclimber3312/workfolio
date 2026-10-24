@@ -1,3 +1,10 @@
+import { BatchWorkspace } from "./BatchWorkspace";
+import { ProfileAI } from "./ProfileAI";
+import {
+  paymentPeriod,
+  displayDate,
+  countColor,
+} from "../../../../shared/careerWorkbook";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   UsersRound,
@@ -24,6 +31,8 @@ import { Templates } from "./Templates";
 import "../../styles/career.css";
 
 const tabs = [
+  { id: "batch", label: "Batch automation", icon: LayoutDashboard },
+  { id: "ai", label: "Models & prompts", icon: FileText },
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "jobs", label: "Applications", icon: BriefcaseBusiness },
@@ -35,7 +44,7 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
     [id, setId] = useState(""),
     [query, setQuery] = useState(""),
     [status, setStatus] = useState(""),
-    [tab, setTab] = useState("overview"),
+    [tab, setTab] = useState("batch"),
     [busy, setBusy] = useState(""),
     [revision, setRevision] = useState(0);
   const selected = useRef(""),
@@ -56,6 +65,41 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
       setData(await window.desktop.careerSnapshot(next || undefined));
     } else setData(result);
   }, []);
+  useEffect(() => {
+    let active = true,
+      wasRunning = false;
+    const timer = setInterval(() => {
+      void window.desktop
+        .careerBatchSnapshot()
+        .then((batch) => {
+          if (!active) return;
+          if (
+            (batch.running || wasRunning) &&
+            !dirty.current &&
+            !operation.current
+          )
+            void refresh();
+          if (wasRunning && !batch.running) {
+            const failed = batch.tasks.filter(
+              (t) => t.state === "Error",
+            ).length;
+            state.setNotice(
+              failed
+                ? "Career batch finished with " +
+                    failed +
+                    " failed tasks. See Batch activity for details."
+                : "Career batch completed.",
+            );
+          }
+          wasRunning = batch.running;
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [refresh]);
   useEffect(() => {
     alive.current = true;
     void refresh().catch((e) => state.setError((e as Error).message));
@@ -80,6 +124,7 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
           "",
         ),
       );
+      void refresh().catch(() => {});
     } finally {
       operation.current = false;
       setBusy("");
@@ -112,91 +157,59 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
     );
   return (
     <div className="career-workspace">
-      <aside className="card career-profiles">
-        <div className="card-heading">
-          <div>
-            <h2>
-              <UsersRound size={17} /> Profiles
-            </h2>
-            <small>Independent workspaces</small>
-          </div>
-          <button
-            aria-label="Create profile"
-            title="Create profile"
+      <div className="career-profile-switcher">
+        <label>
+          Profile
+          <select
+            aria-label="Current profile"
+            value={id}
             disabled={!!busy}
-            onClick={() =>
-              void perform("Profile created.", async () => {
-                if (!discard()) return false;
-                const value = await window.desktop.careerSaveProfile(
-                  blankProfile(),
-                  privateSchema.parse({
-                    applicationPassword: await window.desktop.careerPassword(),
-                  }),
-                );
-                selected.current = value.id;
-                setId(value.id);
-                setTab("profile");
-                await refresh();
-              })
+            onChange={(e) =>
+              void perform("", () => changeProfile(e.target.value))
             }
           >
-            <Plus size={16} />
-          </button>
-        </div>
-        <div className="search-box">
-          <Search size={15} />
-          <input
-            aria-label="Search profiles"
-            value={query}
-            placeholder="Find a profile…"
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        <select
-          aria-label="Filter profile status"
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
+            <option value="" disabled>
+              Select profile
+            </option>
+            {(data?.profiles || []).map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.preferredName || profile.name} / {profile.status}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={!!busy}
+          aria-label="Create profile"
+          onClick={() =>
+            void perform("Profile created.", async () => {
+              if (!discard()) return false;
+              const profile = await window.desktop.careerSaveProfile(
+                blankProfile(),
+                privateSchema.parse({
+                  applicationPassword: await window.desktop.careerPassword(),
+                }),
+              );
+              selected.current = profile.id;
+              setId(profile.id);
+              setTab("profile");
+              await refresh();
+            })
+          }
         >
-          <option value="">All profile statuses</option>
-          {profileStates.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-        <div className="career-profile-scroll">
-          {profiles.map((profile) => (
-            <button
-              disabled={!!busy}
-              className={
-                "career-profile-row" + (id === profile.id ? " selected" : "")
-              }
-              key={profile.id}
-              onClick={() => void perform("", () => changeProfile(profile.id))}
-            >
-              <span className="career-avatar">
-                {(profile.preferredName || profile.name)
-                  .split(/\s+/)
-                  .map((s) => s[0])
-                  .join("")
-                  .slice(0, 2)
-                  .toUpperCase()}
-              </span>
-              <span>
-                <b>{profile.preferredName || profile.name}</b>
-                <small>
-                  {profile.name !== profile.preferredName &&
-                  profile.preferredName
-                    ? profile.name
-                    : profile.email || "Add profile details"}
-                </small>
-                <i className={"career-status " + profile.status.toLowerCase()}>
-                  {profile.status}
-                </i>
-              </span>
-            </button>
-          ))}
-        </div>
-        <small>{data?.profiles.length || 0} profiles · locally stored</small>
-      </aside>
+          <Plus size={15} />
+          New profile
+        </button>
+        {p?.linkedinHtml && (
+          <button
+            onClick={() =>
+              void perform("", () => window.desktop.careerViewLinkedin(p.id))
+            }
+          >
+            View LinkedIn
+          </button>
+        )}
+      </div>
       <div className="career-main">
         {busy && (
           <div className="career-progress" role="status">
@@ -278,11 +291,25 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
                 </button>
               ))}
             </nav>
+            {tab === "batch" && (
+              <BatchWorkspace perform={perform} onUpdated={refresh} />
+            )}
+            {tab === "ai" && (
+              <ProfileAI
+                key={p.id + ":" + p.updatedAt}
+                profile={p}
+                perform={perform}
+                refresh={refresh}
+              />
+            )}
             {tab === "overview" && (
               <Overview
                 data={data}
                 profileId={p.id}
                 openJobs={() => setTab("jobs")}
+                perform={perform}
+                refresh={refresh}
+                busy={!!busy}
               />
             )}
             {tab === "profile" && (
@@ -345,114 +372,128 @@ function Overview({
   data,
   profileId,
   openJobs,
+  perform,
+  refresh,
+  busy,
 }: {
   data: CareerSnapshot;
   profileId: string;
   openJobs: () => void;
+  perform: (message: string, action: () => Promise<unknown>) => Promise<void>;
+  refresh: () => Promise<void>;
+  busy: boolean;
 }) {
   const p = data.profiles.find((p) => p.id === profileId)!,
-    apps = data.applications,
-    dates = [...new Set(apps.map((a) => a.date))].sort().reverse(),
-    applied = apps.filter((a) =>
-      ["Applied", "Interview", "Offer"].includes(a.status),
-    ).length;
+    period = paymentPeriod(p, data.applications),
+    save = (patch: Partial<typeof p>) =>
+      void perform("Payment settings saved.", async () => {
+        await window.desktop.careerSaveProfile({ ...p, ...patch });
+        await refresh();
+      });
   return (
-    <>
-      <div className="career-metrics">
-        {[
-          { label: "Applications", value: apps.length },
-          { label: "Applied / in progress", value: applied },
-          { label: "Generated versions", value: data.documents.length },
-          {
-            label: "Bid cost (USD)",
-            value: "$" + (applied * p.bidRate).toFixed(2),
-          },
-        ].map((m) => (
-          <div key={m.label}>
-            <small>{m.label}</small>
-            <strong>{m.value}</strong>
-          </div>
-        ))}
+    <section className="card career-payment">
+      <div className="career-payment-controls">
+        <h2>Payment overview</h2>
+        <input
+          aria-label="Payment period start"
+          type="date"
+          value={period.start}
+          disabled={busy}
+          onChange={(e) => save({ payPeriodStart: e.target.value })}
+        />
+        <select
+          aria-label="Payment frequency"
+          value={p.payPeriodWeeks}
+          disabled={busy}
+          onChange={(e) =>
+            save({ payPeriodWeeks: Number(e.target.value) as 1 | 2 })
+          }
+        >
+          <option value={1}>Weekly</option>
+          <option value={2}>Biweekly</option>
+        </select>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={p.includeWeekends}
+            disabled={busy}
+            onChange={(e) => save({ includeWeekends: e.target.checked })}
+          />
+          Weekends
+        </label>
+        <button onClick={openJobs}>Application logs</button>
       </div>
-      <section className="card">
-        <div className="card-heading">
-          <div>
-            <h2>Daily activity</h2>
-            <p>Application progress and bid cost, grouped by date.</p>
-          </div>
-          <button onClick={openJobs}>Manage applications</button>
-        </div>
-        {dates.length ? (
-          <div className="career-table-scroll">
-            <table className="career-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Jobs</th>
-                  <th>Applied</th>
-                  <th>Bid cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dates.map((date) => {
-                  const jobs = apps.filter((a) => a.date === date),
-                    count = jobs.filter((a) =>
-                      ["Applied", "Interview", "Offer"].includes(a.status),
-                    ).length;
-                  return (
-                    <tr key={date}>
-                      <td>
-                        {new Date(date + "T12:00:00").toLocaleDateString(
-                          "en-US",
-                          { dateStyle: "medium" },
-                        )}
-                      </td>
-                      <td>{jobs.length}</td>
-                      <td>{count}</td>
-                      <td>${(count * p.bidRate).toFixed(2)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="career-empty">
-            Your first application starts the timeline.
-          </div>
-        )}
-      </section>
-      <section className="card">
-        <h2>Profile readiness</h2>
-        <div className="career-readiness">
-          {[
-            ["Contact information", !!p.email && !!p.phone],
-            ["Verified work experience", !!p.experience.trim()],
-            ["Education", !!p.education.trim()],
-            [
-              "Poe generation",
-              data.config.poeConfigured && !!data.config.model,
-            ],
-            [
-              "Workbook sync",
-              p.workbookMode === "Local file"
-                ? !!p.workbookPath && p.workbookApproved
-                : data.googleConnected && !!p.sheetId,
-            ],
-          ].map(([label, ready]) => (
-            <div key={String(label)}>
-              <span>{label}</span>
-              <span className={ready ? "career-ready" : ""}>
-                {ready ? "Ready" : "Needs setup"}
-              </span>
-            </div>
+      <table className="career-payment-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>{p.preferredName || p.name}</th>
+            <th>Adjustment</th>
+          </tr>
+        </thead>
+        <tbody>
+          {period.days.map((day) => (
+            <tr key={day.date}>
+              <td>{displayDate(day.date)}</td>
+              <td
+                style={{ background: countColor(day.applied), color: "#111" }}
+              >
+                {day.applied}
+              </td>
+              <td>
+                <input
+                  aria-label={"Count adjustment " + day.date}
+                  type="number"
+                  defaultValue={day.adjustment || ""}
+                  disabled={busy}
+                  onBlur={(e) => {
+                    const count = Number(e.target.value) || 0;
+                    if (count !== day.adjustment)
+                      save({
+                        paymentAdjustments: [
+                          ...p.paymentAdjustments.filter(
+                            (x) => x.date !== day.date,
+                          ),
+                          { date: day.date, count },
+                        ],
+                      });
+                  }}
+                />
+              </td>
+            </tr>
           ))}
-        </div>
-        <small>
-          Preparing → Ready → Active → Paused → Retired or Archived. Set the
-          state that fits your workflow.
-        </small>
-      </section>
-    </>
+        </tbody>
+        <tfoot>
+          <tr>
+            <th>Total</th>
+            <th>{period.count}</th>
+            <td />
+          </tr>
+        </tfoot>
+      </table>
+      <div className="career-payment-fee">
+        <span>Current fee to pay</span>
+        <strong>${period.fee.toFixed(2)}</strong>
+        <label>
+          Fee per applied job{" "}
+          <input
+            aria-label="Fee per applied job"
+            type="number"
+            min="0"
+            step="0.01"
+            defaultValue={p.bidRate}
+            key={p.bidRate}
+            onBlur={(e) => {
+              if (Number(e.target.value) !== p.bidRate)
+                save({ bidRate: Number(e.target.value) });
+            }}
+          />
+        </label>
+      </div>
+      <small>
+        Only Apply Status = Applied counts. Adjustments are added to the total.
+        Color scale: 0 / 25 / 50.
+      </small>
+    </section>
   );
 }

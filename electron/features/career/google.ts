@@ -3,6 +3,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { shell } from "electron";
 import type { CareerRepository } from "./repository";
 import { apiJson } from "./poe";
+import {serviceAccessToken} from './serviceAccount';
 
 type Token = {
   access_token: string;
@@ -17,9 +18,10 @@ const scopes = [
 export class CareerGoogle {
   private refreshing = new Map<string, Promise<string>>();
   private connecting = new Set<string>();
+  private serviceToken?:{source:string;token:string;expiresAt:number};
   constructor(private repo: CareerRepository) {}
   connected(id: string) {
-    return this.repo.hasSecret("google:" + id);
+    return this.repo.hasSecret('google-service-account') || this.repo.hasSecret("google:" + id);
   }
   async connect(id: string) {
     this.repo.profile(id);
@@ -146,6 +148,13 @@ export class CareerGoogle {
   }
   async token(id: string): Promise<string> {
     this.repo.profile(id);
+    if(this.repo.hasSecret?.('google-service-account')&&!this.repo.hasSecret?.('google:'+id)){
+      const source=this.repo.secret('google-service-account');
+      if(this.serviceToken?.source===source&&this.serviceToken.expiresAt>Date.now())return this.serviceToken.token;
+      const token=await serviceAccessToken(source);
+      this.serviceToken={source,token,expiresAt:Date.now()+50*60000};
+      return token;
+    }
     const saved = this.repo.secret("google:" + id);
     if (!saved) throw new Error("Connect Google for this profile first.");
     const token = JSON.parse(saved) as Token;
@@ -210,6 +219,7 @@ export class CareerGoogle {
     });
   }
   async uploadPdf(id: string, name: string, bytes: Buffer, fileId?: string) {
+    const folder=this.repo.profile(id).driveFolderId;
     const token = await this.token(id),
       boundary = "workfolio-" + randomBytes(16).toString("hex");
     const body = Buffer.concat([
@@ -217,7 +227,7 @@ export class CareerGoogle {
         "--" +
           boundary +
           "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-          JSON.stringify({ name, mimeType: "application/pdf" }) +
+          JSON.stringify({ name, mimeType: "application/pdf",...(!fileId&&folder?{parents:[folder]}:{}) }) +
           "\r\n--" +
           boundary +
           "\r\nContent-Type: application/pdf\r\n\r\n",
@@ -229,7 +239,7 @@ export class CareerGoogle {
     const r = await apiJson(
       "https://www.googleapis.com/upload/drive/v3/files" +
         (fileId ? "/" + fileId : "") +
-        "?uploadType=multipart&fields=id,webViewLink",
+        "?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink",
       {
         method: fileId ? "PATCH" : "POST",
         headers: {

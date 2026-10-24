@@ -1,3 +1,4 @@
+import { EmploymentTables, BlacklistTables } from "./ProfileTables";
 import { useState, type ReactNode } from "react";
 import DOMPurify from "dompurify";
 import { Save, Lock, FileUp, Trash2, KeyRound } from "lucide-react";
@@ -70,11 +71,7 @@ export function ProfileEditor({
 }) {
   const [skills, setSkills] = useState(profile.skills.join(", ")),
     [stacks, setStacks] = useState(profile.allowedStacks.join(", ")),
-    [blacklist, setBlacklist] = useState(
-      profile.blacklist
-        .map((b) => [b.company, b.until, b.reason].join(" | "))
-        .join("\n"),
-    );
+    [globalCompanies, setGlobalCompanies] = useState(profile.globalBlacklist);
   const [p, setP] = useState(profile),
     [privateData, setPrivate] = useState<PrivateProfile | null>(null),
     [reveal, setReveal] = useState(false);
@@ -119,17 +116,10 @@ export function ProfileEditor({
                 .split(",")
                 .map((s) => s.trim())
                 .filter(Boolean),
-              blacklist: blacklist
-                .split("\n")
-                .map((line) => {
-                  const [company = "", until = "", reason = ""] = line
-                    .split("|")
-                    .map((v) => v.trim());
-                  return { company, until, reason };
-                })
-                .filter((b) => b.company),
+              blacklist: p.blacklist.filter((b) => b.company.trim()),
             },
             privateData || undefined,
+            globalCompanies.map((s) => s.trim()).filter(Boolean),
           );
           onDirty(false);
           await onSaved();
@@ -229,11 +219,16 @@ export function ProfileEditor({
           <summary>Professional background</summary>
           <div className="career-form-grid">
             {area("summary", "Professional summary")}
-            {area(
-              "experience",
-              "Verified experience · employers, roles, dates and achievements",
+            <div className="wide">
+              <EmploymentTables profile={p} onChange={update} />
+            </div>
+            {(p.experience || p.education) && (
+              <details className="wide">
+                <summary>Previously entered background</summary>
+                {area("experience", "Previously entered work history")}
+                {area("education", "Previously entered education")}
+              </details>
             )}
-            {area("education", "Education · schools, degrees and dates")}
             <Field label="Skills · comma separated" wide>
               <input
                 value={skills}
@@ -304,8 +299,8 @@ export function ProfileEditor({
             <Lock size={14} /> Private identity & passwords
           </summary>
           <p>
-            Encrypted using your OS account. These values are excluded from AI
-            prompts, clipboard job logs and Google Sheets.
+            Encrypted using your OS account. Date of birth, last four SSN digits and the application password sync with the linked Info tab. All private values are excluded from AI
+            prompts and clipboard job logs.
           </p>
           {!privateData ? (
             <button
@@ -345,7 +340,7 @@ export function ProfileEditor({
                     key={key}
                     label={
                       [
-                        "SSN",
+                        "SSN (last 4 digits)",
                         "Driver’s license number",
                         "License state / province",
                         "Date of birth",
@@ -450,29 +445,16 @@ export function ProfileEditor({
         </details>
         <details className="career-section">
           <summary>Company blacklist & allowed technology stacks</summary>
-          <p>
-            One company per line: Company | optional expiry YYYY-MM-DD | reason.
-            Empty allowed stacks permits any stack.
-          </p>
-          <Field label="Blacklisted companies">
-            <textarea
-              rows={7}
-              value={blacklist}
-              onChange={(e) => {
-                setBlacklist(e.target.value);
-                onDirty(true);
-              }}
-            />
-          </Field>
-          <Field label="Allowed stacks · comma separated">
-            <input
-              value={stacks}
-              onChange={(e) => {
-                setStacks(e.target.value);
-                onDirty(true);
-              }}
-            />
-          </Field>
+          <BlacklistTables
+            profile={p}
+            globalCompanies={globalCompanies}
+            onGlobal={(v) => {
+              setGlobalCompanies(v);
+              onDirty(true);
+            }}
+            onChange={(v) => update("blacklist", v)}
+          />
+          <Field label="Allowed technology stacks"><div className="toggle-row">{[...new Set(['Golang','Java','Node.js','Python','Not Valid','React','Angular','Data','AI','DevOps',...profile.allowedStacks])].map(stack=><label key={stack}><input type="checkbox" checked={stacks.split(',').map(s=>s.trim()).includes(stack)} onChange={e=>{const values=stacks.split(',').map(s=>s.trim()).filter(Boolean);setStacks((e.target.checked?[...values,stack]:values.filter(s=>s!==stack)).join(', '));onDirty(true);}}/>{stack}</label>)}</div></Field>
         </details>
         <div className="career-form-actions">
           <button className="primary">

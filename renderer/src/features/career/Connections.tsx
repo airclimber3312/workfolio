@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound, Link, RefreshCw, ExternalLink } from "lucide-react";
+import { Link, RefreshCw, ExternalLink } from "lucide-react";
 import type { CareerConfig, CareerProfile } from "../../../../shared/career";
 import { Field } from "./ProfileEditor";
 
@@ -22,24 +22,20 @@ export function Connections({
   perform: Perform;
   refresh: () => Promise<void>;
 }) {
-  const [model, setModel] = useState(config.model),
-    [poeKey, setPoeKey] = useState(""),
-    [clientId, setClientId] = useState(config.googleClientId),
+  const [clientId, setClientId] = useState(config.googleClientId),
     [secret, setSecret] = useState(""),
-    [models, setModels] = useState<string[]>([]),
     [sheetId, setSheetId] = useState(profile?.sheetId || ""),
+    [driveFolder,setDriveFolder]=useState(profile?.driveFolderId||""),
     [templateId, setTemplateId] = useState(profile?.templateSheetId || ""),
     [autoSync, setAutoSync] = useState(profile?.autoSync || false);
   const extractId = (value: string) =>
     value.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/)?.[1] || value.trim();
   const saveConfig = async () => {
     await window.desktop.careerConfig({
-      model,
+      model: config.model,
       googleClientId: clientId,
-      ...(poeKey ? { poeKey } : {}),
       ...(secret ? { googleClientSecret: secret } : {}),
     });
-    setPoeKey("");
     setSecret("");
     await refresh();
   };
@@ -55,86 +51,10 @@ export function Connections({
   return (
     <div className="career-connections">
       <section className="card">
-        <div className="card-heading">
-          <div>
-            <h2>
-              <KeyRound size={16} /> Poe generation
-            </h2>
-            <p>
-              API calls use your Poe account. Only professional profile
-              information and the job description are sent.
-            </p>
-          </div>
-          <span className="badge">
-            {config.poeConfigured ? "Key saved" : "Not configured"}
-          </span>
-        </div>
-        <fieldset disabled={busy} className="career-fieldset">
-          <div className="career-form-grid">
-            <Field label="Poe API key · leave blank to keep saved key">
-              <input
-                type="password"
-                autoComplete="off"
-                value={poeKey}
-                onChange={(e) => setPoeKey(e.target.value)}
-              />
-            </Field>
-            <Field label="Poe model / bot name">
-              <input
-                list="career-poe-models"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder="Enter a text model name"
-              />
-              <datalist id="career-poe-models">
-                {models.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-            </Field>
-          </div>
-          <div className="career-actions">
-            <button
-              className="primary"
-              onClick={() =>
-                void perform("AI connection settings saved.", saveConfig)
-              }
-            >
-              Save connection
-            </button>
-            <button
-              disabled={!config.poeConfigured && !poeKey}
-              onClick={() =>
-                void perform("", async () => {
-                  await saveConfig();
-                  const names = await window.desktop.careerTestPoe();
-                  setModels(names);
-                  return (
-                    "Poe connection verified. " +
-                    names.length +
-                    " models available."
-                  );
-                })
-              }
-            >
-              Test & load models
-            </button>
-            <button
-              onClick={() =>
-                void perform("Poe key removed.", async () => {
-                  await window.desktop.careerConfig({
-                    model,
-                    googleClientId: clientId,
-                    removePoe: true,
-                  });
-                  await refresh();
-                })
-              }
-            >
-              Remove key
-            </button>
-          </div>
-        </fieldset>
+        <h2>Workbook connections</h2>
+        <p>
+          Connect each profile's Google Sheet and Drive output folder below. Import a service-account key once for all profiles. Select document and salary models in Models & prompts.
+        </p>
       </section>
       {profile && (
         <LocalWorkbook
@@ -144,8 +64,8 @@ export function Connections({
           refresh={refresh}
         />
       )}
-      <details className="card">
-        <summary>Optional · direct Google Sheets / Drive API</summary>
+      <details className="card" open={!!config.serviceAccountEmail||profile?.workbookMode==='Google API'}>
+        <summary>Google Sheets / Drive API</summary>
         <div className="card-heading">
           <div>
             <h2>
@@ -161,7 +81,7 @@ export function Connections({
             {connected ? "Connected" : "Disconnected"}
           </span>
         </div>
-        <fieldset disabled={busy} className="career-fieldset">
+        <fieldset disabled={busy} className="career-fieldset"><section><h3>Service account</h3><p>{config.serviceAccountEmail||'Import your Google service account JSON key.'}</p><small>Share each profile workbook and output folder with this account. Import a different key to change accounts. Credentials are stored with OS encryption on this computer.</small><div className="button-row"><button onClick={()=>void perform('Service account updated.',async()=>{await window.desktop.careerServiceAccount('import');await refresh();})}>Import / replace JSON key</button><button disabled={!config.serviceAccountEmail} onClick={()=>void perform('Service account removed.',async()=>{await window.desktop.careerServiceAccount('remove');await refresh();})}>Remove service account</button></div></section>
           <details>
             <summary>Google developer configuration</summary>
             <p>
@@ -223,7 +143,7 @@ export function Connections({
                     onChange={(e) => setSheetId(e.target.value)}
                   />
                 </Field>
-                <Field label="Template spreadsheet URL or ID · optional">
+                <Field label="Resume / cover letter Drive folder URL or ID"><input aria-label="Drive output folder" value={driveFolder} onChange={e=>setDriveFolder(e.target.value)}/></Field><Field label="Template spreadsheet URL or ID · optional">
                   <input
                     value={templateId}
                     onChange={(e) => setTemplateId(e.target.value)}
@@ -245,6 +165,8 @@ export function Connections({
                       await window.desktop.careerSaveProfile({
                         ...profile,
                         sheetId: extractId(sheetId),
+                        driveFolderId:driveFolder.match(/\/folders\/([A-Za-z0-9_-]+)/)?.[1]||driveFolder.trim(),
+                        workbookMode:'Google API',
                         templateSheetId: extractId(templateId),
                         autoSync,
                       });
@@ -295,7 +217,7 @@ export function Connections({
                 {profile.lastSynced
                   ? new Date(profile.lastSynced).toLocaleString("en-US")
                   : "Never"}
-                . Private identity values and passwords are not synced.
+                . Info sync includes date of birth, last four SSN digits and the application password. Other private identity fields stay local.
               </small>
               {profile.syncError && (
                 <p className="career-error">{profile.syncError}</p>
@@ -461,6 +383,48 @@ function LocalWorkbook({
           . Close the workbook in Excel before pushing. Cloud upload status is
           managed by Drive for desktop.
         </small>
+        <Field label="Generated resume / cover letter folder">
+          <input
+            readOnly
+            value={
+              profile.documentDirectory ||
+              "Workbook folder / Workfolio documents (or local app data)"
+            }
+          />
+        </Field>
+        <button
+          onClick={() =>
+            void perform("", async () => {
+              const folder = await window.desktop.careerSelectDocumentDirectory(
+                profile.id,
+              );
+              if (folder) {
+                await refresh();
+                return "Generated document folder saved.";
+              }
+            })
+          }
+        >
+          Choose document folder
+        </button>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={profile.autoUploadDocuments}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              void perform("Drive upload preference saved.", async () => {
+                await window.desktop.careerSaveProfile({
+                  ...profile,
+                  autoUploadDocuments: enabled,
+                });
+                await refresh();
+              });
+            }}
+          />
+          Upload tailored PDFs and fill Google Drive browser links automatically
+          (requires API connection)
+        </label>
         {profile.workbookPath && !profile.workbookApproved && (
           <p className="career-error">
             Reselect this workbook after restoring a backup to allow file

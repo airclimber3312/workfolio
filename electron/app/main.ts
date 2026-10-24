@@ -5,6 +5,8 @@ import {registerTranscriptPlayback} from '../features/transcription/playback';
 import {registerTranscriptRelink} from '../features/transcription/relink';
 import {registerBackup} from '../features/backup/register';
 import {registerCareer} from '../features/career/register';
+import {CloudNotes} from '../features/notes/cloud';
+import {CareerRepository} from '../features/career/repository';
 import { app, Tray, Menu, Notification, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -48,6 +50,8 @@ app.whenReady().then(() => {
   const streamingBackend = new Backend(store.root, () => settings, true);
   const noteRuntime=new LocalNoteRuntime(store.root,download=>update({download}),message=>log(message));
   const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(type==='makeNotes'&&modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
+  const cloudNotes=new CloudNotes(new CareerRepository(store.database));
+  notesBackend.assistant=data=>cloudNotes.generate(data);
   const update = (value: unknown) => { const notice=(value as {notice?:string})?.notice;if(notice&&!shuttingDown&&window&&!window.isVisible()&&Notification.isSupported())new Notification({title:'Workfolio',body:notice}).show();if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const jobStates=new Map<string,string>();
   const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});for(const job of jobs){const previous=jobStates.get(job.id);if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase(),noticeKind:job.state==='Failed'?'error':job.state==='Cancelled'?'info':'success'});jobStates.set(job.id,job.state);}}, message => log(message));
@@ -188,7 +192,7 @@ app.whenReady().then(() => {
     return {configured: store.tokenConfigured(), message: action === 'save' ? 'Token saved securely.' : 'Token removed.'};
   });
   handle('system', () => backend.request('system', {settings}));
-  const modelLibrary=registerModelLibrary(handle,backend,notesBackend,noteRuntime,()=>store.token(),{
+  const modelLibrary=registerModelLibrary(handle,backend,notesBackend,noteRuntime,()=>store.token(),{settings:()=>settings,
     beforeRemove:()=>{if(queue.busy()||queue.jobs.some(job=>job.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending())throw new Error('Finish or cancel recordings, jobs and AI operations before deleting models.');},
     confirmRemove:async model=>(await dialog.showMessageBox(window!,{type:'warning',buttons:['Cancel','Delete model'],defaultId:0,cancelId:0,message:`Delete ${model.name}?`,detail:'This removes downloaded model files. You can download them again from Models. Transcript and note content is kept. Shared speech components are kept when another downloaded model needs them.'+(model.name.startsWith('ollama:')?' This also removes the model from the local Ollama engine, which may be shared with other apps.':'')})).response===1,
     afterRemove:async()=>{await Promise.all([notesBackend.restartAndWait(),streamingBackend.restartAndWait()]);}

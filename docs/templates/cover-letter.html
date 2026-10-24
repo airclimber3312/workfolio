@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      @page {
+        size: letter;
+        margin: 0.65in 0.72in;
+      }
+
+      body {
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 11pt;
+        line-height: 1.5;
+        color: #1a1a1a;
+        margin: 0;
+        padding: 0;
+      }
+
+      .top {
+        border-top: 4px solid #2f5fa7;
+        padding-top: 12px;
+        margin-bottom: 20px;
+      }
+
+      .name {
+        font-size: 23pt;
+        font-weight: 700;
+        margin: 0 0 8px 0;
+        color: #0f172a;
+      }
+
+      .contact {
+        font-size: 10pt;
+        color: #333;
+        margin-bottom: 2px;
+      }
+
+      .content p {
+        margin: 0 0 12px 0;
+      }
+
+      .closing {
+        margin-top: 22px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="top">
+      <div class="name">{{name}}</div>
+      <div class="contact">{{linkedin}}</div>
+      <div class="contact">{{location}}</div>
+      <div class="contact">{{email}} | {{phone}}</div>
+    </div>
+
+    <div class="content">
+      {{coverLetterBody}}
+    </div>
+
+    <div class="closing">
+      <div>Best Regards,</div>
+      <div style="margin-top: 10px;">{{name}}</div>
+    </div>
+  </body>
+</html>

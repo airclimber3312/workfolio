@@ -10,6 +10,19 @@ const text = z.string().max(10000),
       .max(3000)
       .refine((v) => new URL(v).protocol === "https:", "Use an HTTPS URL."),
   ]);
+const documentUrl = z.union([
+  url,
+  z
+    .string()
+    .max(32768)
+    .refine((v) => {
+      try {
+        return new URL(v).protocol === "file:";
+      } catch {
+        return false;
+      }
+    }, "Use an HTTPS or generated file URL."),
+]);
 const dateValue = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -26,6 +39,15 @@ export const profileStates = [
   "Archived",
 ] as const;
 export const applicationStates = [
+  "Not Applied",
+  "Limit reached for application",
+  "Expired",
+  "Application was flagged Spam",
+  "Indeed violation",
+  "Already Applied",
+  "Site maintenance",
+  "Need 2 refs",
+  "Need Video Recording",
   "Saved",
   "Preparing",
   "Ready",
@@ -36,7 +58,41 @@ export const applicationStates = [
   "Withdrawn",
   "Invalid",
 ] as const;
+export const applyStatuses = [
+  "Applied",
+  "Not Applied",
+  "Invalid",
+  "Limit reached for application",
+  "Expired",
+  "Application was flagged Spam",
+  "Indeed violation",
+  "Already Applied",
+  "Site maintenance",
+  "Need 2 refs",
+  "Need Video Recording",
+] as const;
+export const careerProgress = [
+  "Saved",
+  "Preparing",
+  "Ready",
+  "Interview",
+  "Offer",
+  "Rejected",
+  "Withdrawn",
+] as const;
 export const profileSchema = z.object({
+  driveFolderId:z.string().regex(/^[A-Za-z0-9_-]*$/).max(300).default(''),
+  generationModel: short.default(""),
+  salaryModel: short.default(""),
+  useScriptBidMath: z.boolean().default(true),
+  bidRounding: z.number().min(1).max(100000).default(10000),
+  bidUpperAdd: z.number().min(0).max(500000).default(10000),
+  bidNormalSubtract: z.number().min(0).max(500000).default(20000),
+  bidWideSubtract: z.number().min(0).max(500000).default(30000),
+  tailoringPrompt: z.string().max(100000).default(""),
+  salaryPrompt: z.string().max(100000).default(""),
+  tailoringPromptName: short.default(""),
+  salaryPromptName: short.default(""),
   id: z.string().uuid(),
   name: short.min(1),
   preferredName: short.default(""),
@@ -68,6 +124,39 @@ export const profileSchema = z.object({
   currentCompany: short.default(""),
   summary: text.default(""),
   experience: text.default(""),
+  employment: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        company: short.min(1),
+        role: short.min(1),
+        dates: short,
+        projectName: short.optional(),
+        location: short.default(""),
+        details: text.default(""),
+      }),
+    )
+    .max(100)
+    .default([]),
+  educationRecords: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        school: short.min(1),
+        degree: short.default(""),
+        discipline: short.default(""),
+        dates: short.default(""),
+      }),
+    )
+    .max(30)
+    .default([]),
+  degree: short.default(""),
+  discipline: short.default(""),
+  educationDates: short.default(""),
+  ssnLast4: z
+    .string()
+    .regex(/^\d{0,4}$/)
+    .default(""),
   education: text.default(""),
   skills: z.array(short).max(200).default([]),
   noticePeriod: short.default(""),
@@ -80,12 +169,32 @@ export const profileSchema = z.object({
   hoursPerYear: z.number().min(1).max(10000).default(2080),
   salaryAdjustmentPercent: z.number().min(-90).max(500).default(0),
   bidRate: z.number().nonnegative().max(10000).default(0.05),
+  payPeriodWeeks: z.union([z.literal(1), z.literal(2)]).default(1),
+  payPeriodStart: z.union([z.literal(""), dateValue]).default(""),
+  includeWeekends: z.boolean().default(false),
+  paymentAdjustments: z
+    .array(
+      z.object({
+        date: dateValue,
+        count: z.number().int().min(-10000).max(10000),
+      }),
+    )
+    .max(1000)
+    .default([]),
+  globalBlacklist: z.array(short.min(1)).max(5000).default([]),
+  documentDirectory: z.string().max(32768).default(""),
+  autoUploadDocuments: z.boolean().default(false),
+  defaultResumeTemplate: z
+    .union([z.literal(""), z.string().uuid()])
+    .default(""),
+  defaultCoverTemplate: z.union([z.literal(""), z.string().uuid()]).default(""),
   blacklist: z
     .array(
       z.object({
         company: short.min(1),
         until: z.union([z.literal(""), dateValue]).default(""),
         reason: short.default(""),
+        scope: z.enum(["profile", "temporary"]).optional(),
       }),
     )
     .max(5000)
@@ -113,7 +222,7 @@ export const profileSchema = z.object({
 });
 export type CareerProfile = z.infer<typeof profileSchema>;
 export const privateSchema = z.object({
-  ssn: short.default(""),
+  ssn: short.default("").transform((v) => v.replace(/\D/g, "").slice(-4)),
   dlNumber: short.default(""),
   dlCountry: short.default("US"),
   dlState: short.default(""),
@@ -123,34 +232,59 @@ export const privateSchema = z.object({
   mvr: text.default(""),
 });
 export type PrivateProfile = z.infer<typeof privateSchema>;
-export const applicationSchema = z.object({
-  id: z.string().uuid(),
-  profileId: z.string().uuid(),
-  date: dateValue,
-  title: short.min(1),
-  company: short.min(1),
-  url: url,
-  description: z.string().max(100000).default(""),
-  stack: short.default(""),
-  status: z.enum(applicationStates).default("Saved"),
-  comment: text.default(""),
-  salaryMin: z.number().nonnegative().default(0),
-  salaryMax: z.number().nonnegative().default(0),
-  salaryPeriod: z.enum(["Annual", "Hourly"]).default("Annual"),
-  salarySource: z
-    .enum(["Not set", "Job description", "AI estimate", "Manual"])
-    .default("Not set"),
-  salaryExplanation: short.default(""),
-  resumeUrl: url.default(""),
-  coverUrl: url.default(""),
-  validity: z
-    .enum(["Unchecked", "Valid", "Invalid", "Uncertain"])
-    .default("Unchecked"),
-  validityReason: short.default(""),
-  checkedAt: z.number().optional(),
-  updatedAt: z.number(),
-  createdAt: z.number(),
-});
+export const applicationSchema = z.preprocess(
+  (raw: any) =>
+    raw && typeof raw === "object"
+      ? {
+          ...raw,
+          progress:
+            raw.progress ||
+            (careerProgress.includes(raw.status) ? raw.status : "Saved"),
+        }
+      : raw,
+  z.object({
+    id: z.string().uuid(),
+    profileId: z.string().uuid(),
+    date: dateValue,
+    title: short.min(1),
+    company: short.min(1),
+    url: url,
+    description: z.string().max(100000).default(""),
+    stack: short.default(""),
+    status: z
+      .enum(applicationStates)
+      .default("Not Applied")
+      .transform((v) =>
+        applyStatuses.includes(v as any)
+          ? (v as (typeof applyStatuses)[number])
+          : ("Not Applied" as const),
+      ),
+    progress: z.enum(careerProgress).default("Saved"),
+    comment: text.default(""),
+    excluded: z.boolean().default(false),
+    processingStatus: z
+      .enum(["Pending", "Processing", "DONE", "Error"])
+      .default("Pending"),
+    lastRunAt: z.number().optional(),
+    error: text.default(""),
+    salaryMin: z.number().nonnegative().default(0),
+    salaryMax: z.number().nonnegative().default(0),
+    salaryPeriod: z.enum(["Annual", "Hourly"]).default("Annual"),
+    salarySource: z
+      .enum(["Not set", "Job description", "AI estimate", "Manual"])
+      .default("Not set"),
+    salaryExplanation: short.default(""),
+    resumeUrl: documentUrl.default(""),
+    coverUrl: documentUrl.default(""),
+    validity: z
+      .enum(["Unchecked", "Valid", "Invalid", "Uncertain"])
+      .default("Unchecked"),
+    validityReason: short.default(""),
+    checkedAt: z.number().optional(),
+    updatedAt: z.number(),
+    createdAt: z.number(),
+  }),
+);
 export type CareerApplication = z.infer<typeof applicationSchema>;
 export const salaryEstimateSchema = z
   .object({
@@ -173,6 +307,8 @@ export const generatedSchema = z.object({
         company: short,
         role: short,
         dates: short,
+        experienceId: z.string().uuid().optional(),
+        projectName: short.optional(),
         bullets: z.array(text).max(30),
       }),
     )
@@ -202,6 +338,8 @@ export const documentSchema = z.object({
     .string()
     .regex(/^[A-Za-z0-9_-]+$/)
     .optional(),
+  resumePath: z.string().optional(),
+  coverPath: z.string().optional(),
 });
 export type CareerDocument = z.infer<typeof documentSchema>;
 export const templateSchema = z.object({
@@ -213,6 +351,7 @@ export const templateSchema = z.object({
 });
 export type CareerTemplate = z.infer<typeof templateSchema>;
 export interface CareerConfig {
+  serviceAccountEmail?:string;
   poeConfigured: boolean;
   model: string;
   googleClientId: string;
@@ -227,10 +366,37 @@ export interface CareerSnapshot {
   config: CareerConfig;
 }
 export interface CareerAPI {
+  careerTemplatePreset(
+    profile: string,
+    kind: "resume" | "cover",
+    preset: string,
+  ): Promise<void>;
+  careerBatchSnapshot(): Promise<CareerBatchSnapshot>;
+  careerBatchImport(
+    profiles: string[],
+    text: string,
+    html?: string,
+  ): Promise<{ imported: number; skipped: number; applications: string[] }>;
+  careerBatchStart(
+    action: "prepare" | "salary" | "tailor" | "sync" | "workflow",
+    profiles: string[],
+    applications?: string[],
+  ): Promise<void>;
+  careerBatchCancel(): Promise<void>;
+  careerBatchRemove(
+    profiles: string[],
+    applications?: string[],
+    flaggedOnly?: boolean,
+  ): Promise<number>;
+  careerPromptImport(
+    profile: string,
+    kind: "tailoring" | "salary",
+  ): Promise<boolean>;
   careerSnapshot(profileId?: string): Promise<CareerSnapshot>;
   careerSaveProfile(
     profile: CareerProfile,
     privateData?: PrivateProfile,
+    globalBlacklist?: string[],
   ): Promise<CareerProfile>;
   careerPrivate(profileId: string): Promise<PrivateProfile>;
   careerDeleteProfile(profileId: string): Promise<boolean>;
@@ -271,6 +437,7 @@ export interface CareerAPI {
     removePoe?: boolean;
   }): Promise<CareerConfig>;
   careerTestPoe(): Promise<string[]>;
+  careerServiceAccount(action:'import'|'remove'):Promise<{email:string}>;
   careerSheet(
     profileId: string,
     action: "connect" | "disconnect" | "create" | "pull" | "push" | "open",
@@ -287,9 +454,33 @@ export interface CareerAPI {
       | "unlink"
       | "clearTemplate",
   ): Promise<{ message: string } | null>;
-  careerImportRows(profileId: string, tsv: string): Promise<number>;
-  careerCopyRows(profileId: string): Promise<void>;
+  careerImportRows(
+    profileId: string,
+    tsv: string,
+    html?: string,
+  ): Promise<number>;
+  careerCopyRows(
+    profileId: string,
+    options?: { date?: string; ids?: string[]; headers?: boolean },
+  ): Promise<void>;
+  careerSelectDocumentDirectory(profileId: string): Promise<string | null>;
+  careerSampleTemplate(kind: "resume" | "cover"): Promise<string | null>;
+  careerViewLinkedin(profileId: string): Promise<void>;
   careerOpenUrl(url: string): Promise<void>;
+}
+export interface CareerBatchTask {
+  id: string;
+  profileId: string;
+  applicationId: string;
+  action: "prepare" | "salary" | "tailor" | "sync" | "workflow";
+  state: "Queued" | "Running" | "Done" | "Error" | "Cancelled";
+  error: string;
+}
+export interface CareerBatchSnapshot {
+  profiles: CareerProfile[];
+  applications: CareerApplication[];
+  tasks: CareerBatchTask[];
+  running: boolean;
 }
 
 export function blankProfile(): CareerProfile {

@@ -8,6 +8,10 @@ from backend.core.protocol import emit, add_secret
 from backend.core.settings import validate
 
 def run(message):
+    # Workers never download implicitly. Explicit downloads run in the supervisor.
+    os.environ['HF_HUB_OFFLINE']='1'
+    from huggingface_hub import constants
+    constants.HF_HUB_OFFLINE=True
     from backend.runtime.download_progress import enable
     enable(message['jobId'])
     settings = validate(message['settings'])
@@ -53,11 +57,18 @@ def run(message):
                 cache.write('transcription', transcription)
             else:
                 progress('transcription', .55, 'Reusing cached transcription')
-            device, _ = device_settings(settings)
+            from backend.runtime.gpu import torch_device
+            device = torch_device(settings.get('device', 'auto')) if settings.get('align') or settings.get('diarize') else 'cpu'
             if settings.get('align'):
                 if not aligned:
                     progress('alignment', .55, 'Aligning words')
-                    aligned = align(transcription, audio, device, model_root, progress)
+                    try:
+                        aligned = align(transcription, audio, device, model_root, progress)
+                    except (RuntimeError,OSError):
+                        if device!='cuda' or settings.get('device','auto')!='auto':raise
+                        device='cpu'
+                        progress('alignment',.55,'GPU alignment unavailable; retrying on CPU')
+                        aligned = align(transcription, audio, device, model_root, progress)
                     cache.write('aligned', aligned)
                 result = copy.deepcopy(aligned)
             else:

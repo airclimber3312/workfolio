@@ -1,8 +1,11 @@
+import { bidSalaryLabel } from "../../../shared/careerSalary";
 import { randomUUID } from "node:crypto";
 import {
   applicationSchema,
   type CareerApplication,
+  type CareerProfile,
 } from "../../../shared/career";
+import { displayDate, visibleLogHeaders } from "../../../shared/careerWorkbook";
 
 export const logHeaders = [
   "Num",
@@ -29,34 +32,42 @@ export const logHeaders = [
   "Salary Source",
   "Salary Notes",
 ];
-export function applicationRow(a: CareerApplication, index: number) {
+export function applicationRow(
+  a: CareerApplication,
+  index: number,
+  profile?: CareerProfile,
+) {
   return [
     index + 1,
-    a.date,
+    displayDate(a.date),
     a.title,
     a.company,
     a.url,
     a.description,
     a.stack,
-    (a.salarySource === "Job description"
-      ? "JD: "
-      : a.salarySource === "AI estimate"
-        ? "Est: "
-        : a.salarySource === "Manual"
-          ? "Manual: "
-          : "") +
-      "$" +
-      a.salaryMin +
-      " - $" +
-      a.salaryMax +
-      (a.salaryPeriod === "Hourly" ? " /hr" : " /year"),
+    profile
+      ? bidSalaryLabel(profile, a)
+      : (a.salarySource === "Job description"
+          ? "JD: "
+          : a.salarySource === "AI estimate"
+            ? "Est: "
+            : a.salarySource === "Manual"
+              ? "Manual: "
+              : "") +
+        "$" +
+        a.salaryMin +
+        " - $" +
+        a.salaryMax +
+        (a.salaryPeriod === "Hourly" ? " /hr" : " /year"),
     a.status,
     a.comment,
     a.resumeUrl,
     a.coverUrl,
-    new Date(a.updatedAt).toISOString(),
-    a.validityReason,
-    a.status === "Ready" ? "DONE" : a.status,
+    a.lastRunAt
+      ? displayDate(new Date(a.lastRunAt).toISOString().slice(0, 10))
+      : "",
+    a.error,
+    a.processingStatus,
     a.id,
     a.salaryMin,
     a.salaryMax,
@@ -117,6 +128,41 @@ export function parseTsv(text: string): string[][] {
 export const headerKey = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]/g, "");
 export function parseBlacklistRows(rows: unknown[][]) {
+  if (/global/i.test(String(rows[1]?.[0] || ""))) {
+    return {
+      globalBlacklist: rows
+        .slice(2)
+        .map((r) => String(r[0] || "").trim())
+        .filter(Boolean),
+      blacklist: rows.slice(2).flatMap((r) => [
+        ...(r[1]
+          ? [
+              {
+                company: String(r[1]),
+                until: "",
+                reason: "",
+                scope: "profile" as const,
+              },
+            ]
+          : []),
+        ...(r[2]
+          ? [
+              {
+                company: String(r[2]),
+                until: String(r[5] || ""),
+                reason: "",
+                scope: "temporary" as const,
+              },
+            ]
+          : []),
+      ]),
+      allowedStacks: rows
+        .slice(2)
+        .map((r) => String(r[4] || "").trim())
+        .filter(Boolean),
+    };
+  }
+
   const legacy = /specific\s*for|for\s*\d+\s*days/i.test(
       String(rows[1]?.[0] || "") + " " + String(rows[1]?.[1] || ""),
     ),
@@ -165,19 +211,32 @@ export function importLogRows(
   profileId: string,
   rows: unknown[][],
   existing: CareerApplication[],
+  options: { date?: string; excluded?: Set<string> } = {},
 ): CareerApplication[] {
   if (rows.length > 50000)
     throw new Error("Import at most 50,000 rows at a time.");
-  const headerIndex = rows.findIndex((r) =>
+  let headerIndex = rows.findIndex((r) =>
     r.some((c) => headerKey(String(c)) === "jobtitle"),
   );
-  if (headerIndex < 0)
-    throw new Error(
-      "Include the header row with Job Title, Company Name and Application Link.",
-    );
+  if (headerIndex < 0) {
+    if (rows.every((r) => r.length === 1 && /^https:\/\//.test(String(r[0])))) {
+      rows = [
+        visibleLogHeaders,
+        ...rows.map((r, i) => [
+          i + 1,
+          options.date || new Date().toLocaleDateString("en-CA"),
+          "Untitled job",
+          "To review",
+          r[0],
+        ]),
+      ];
+    } else rows = [visibleLogHeaders, ...rows];
+    headerIndex = 0;
+  }
   const headers = rows[headerIndex].map((c) => headerKey(String(c))),
     get = (r: unknown[], name: string) =>
       String(r[headers.indexOf(headerKey(name))] ?? "").trim();
+  const importedAt = Date.now();
   const results: CareerApplication[] = [];
   for (const row of rows.slice(headerIndex + 1)) {
     const title = get(row, "Job Title"),
@@ -185,7 +244,10 @@ export function importLogRows(
     if (!title || !company) continue;
     const raw = get(row, "Application Link"),
       dateRaw = get(row, "Date");
+    if (!raw && !get(row, "Workfolio ID")) continue;
     let date = dateRaw;
+    if (options.excluded?.has(raw)) continue;
+    if (!date) date = options.date || new Date().toLocaleDateString("en-CA");
     if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(dateRaw)) {
       const [m, d, y] = dateRaw.split("/");
       date = y + "-" + m.padStart(2, "0") + "-" + d.padStart(2, "0");
@@ -220,12 +282,24 @@ export function importLogRows(
       description: get(row, "Job Description"),
       stack: get(row, "Resume Type"),
       status: status || "Saved",
+      processingStatus: ["Pending", "Processing", "DONE", "Error"].includes(
+        get(row, "Status"),
+      )
+        ? get(row, "Status")
+        : old?.processingStatus || "Pending",
+      error: get(row, "Error"),
       comment: get(row, "Comment"),
       resumeUrl: get(row, "Resume Link"),
       coverUrl: get(row, "Cover Letter"),
-      salaryMin: Number(get(row, "Salary Min")) || salaryNums[0] || 0,
+      salaryMin:
+        Number(get(row, "Salary Min")) ||
+        salaryNums[salaryNums.length >= 4 ? 2 : 0] ||
+        0,
       salaryMax:
-        Number(get(row, "Salary Max")) || salaryNums[1] || salaryNums[0] || 0,
+        Number(get(row, "Salary Max")) ||
+        salaryNums[1] ||
+        salaryNums[salaryNums.length >= 4 ? 2 : 0] ||
+        0,
       salaryPeriod:
         get(row, "Salary Period") ||
         (/hour|\/hr/i.test(salary) ? "Hourly" : "Annual"),
@@ -239,7 +313,7 @@ export function importLogRows(
       salaryExplanation:
         get(row, "Salary Notes") || old?.salaryExplanation || "",
       validity: old?.validity || "Unchecked",
-      createdAt: old?.createdAt || Date.now(),
+      createdAt: old?.createdAt || importedAt + results.length * 0.001,
       updatedAt: Date.now(),
     });
     if (
@@ -252,9 +326,7 @@ export function importLogRows(
             r.title === a.title),
       )
     )
-      throw new Error(
-        "Duplicate job rows found; remove duplicates before importing.",
-      );
+      continue;
     results.push(a);
   }
   return results;

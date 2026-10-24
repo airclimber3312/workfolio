@@ -47,21 +47,55 @@ export class CareerRepository {
     readonly db: WorkspaceDatabase,
     readonly cipher: Cipher = osCipher,
   ) {}
+  deletedApplicationUrls(profileId:string):string[]{
+    const row=this.db.connection.prepare('SELECT data FROM career_settings WHERE key=?').get('deleted-jobs:'+profileId);
+    return row?JSON.parse(String(row.data)):[];
+  }
+  private setDeletedApplicationUrls(profileId:string,urls:string[]){
+    this.db.connection.prepare('INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run('deleted-jobs:'+profileId,JSON.stringify([...new Set(urls)]));
+  }
+  globalBlacklist(): string[] {
+    const row = this.db.connection
+      .prepare("SELECT data FROM career_settings WHERE key='global_blacklist'")
+      .get();
+    return row ? JSON.parse(String(row.data)) : [];
+  }
+  setGlobalBlacklist(values: string[]) {
+    this.db.connection
+      .prepare(
+        "INSERT INTO career_settings(key,data) VALUES('global_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+      )
+      .run(
+        JSON.stringify([
+          ...new Set(values.map((v) => v.trim()).filter(Boolean)),
+        ]),
+      );
+  }
   profiles(): CareerProfile[] {
     return this.db.connection
       .prepare(
         "SELECT data FROM career_profiles ORDER BY json_extract(data,'$.updatedAt') DESC",
       )
       .all()
-      .map((r) => profileSchema.parse(JSON.parse(String(r.data))));
+      .map((r) => ({
+        ...profileSchema.parse(JSON.parse(String(r.data))),
+        globalBlacklist: this.globalBlacklist(),
+      }));
   }
   profile(id: string) {
-    const p = this.profiles().find((p) => p.id === id);
-    if (!p) throw new Error("Profile not found.");
-    return p;
+    const row = this.db.connection
+      .prepare("SELECT data FROM career_profiles WHERE id=?")
+      .get(id);
+    if (!row) throw new Error("Profile not found.");
+    return {
+      ...profileSchema.parse(JSON.parse(String(row.data))),
+      globalBlacklist: this.globalBlacklist(),
+    };
   }
   saveProfile(input: CareerProfile, privateData?: PrivateProfile) {
     const p = profileSchema.parse({ ...input, updatedAt: Date.now() });
+    p.globalBlacklist = [];
+    if (privateData) p.ssnLast4 = privateSchema.parse(privateData).ssn;
     const old = this.db.connection
       .prepare("SELECT private_data FROM career_profiles WHERE id=?")
       .get(p.id);
@@ -94,6 +128,7 @@ export class CareerRepository {
         .prepare("DELETE FROM career_profiles WHERE id=?")
         .run(id);
       this.removeSecret("google:" + id);
+        this.db.connection.prepare('DELETE FROM career_settings WHERE key=?').run('deleted-jobs:'+id);
     });
   }
   applications(profileId: string): CareerApplication[] {
@@ -103,12 +138,34 @@ export class CareerRepository {
         "SELECT data FROM career_applications WHERE profile_id=? ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.createdAt') DESC",
       )
       .all(profileId)
-      .map((r) => applicationSchema.parse(JSON.parse(String(r.data))));
+      .map((r) => {
+        const raw = JSON.parse(String(r.data));
+        return applicationSchema.parse({
+          ...raw,
+          progress:
+            raw.progress ||
+            ([
+              "Saved",
+              "Preparing",
+              "Ready",
+              "Interview",
+              "Offer",
+              "Rejected",
+              "Withdrawn",
+            ].includes(raw.status)
+              ? raw.status
+              : "Saved"),
+        });
+      });
   }
   application(profileId: string, id: string) {
-    const a = this.applications(profileId).find((a) => a.id === id);
-    if (!a) throw new Error("Application not found in this profile.");
-    return a;
+    const row = this.db.connection
+      .prepare(
+        "SELECT data FROM career_applications WHERE id=? AND profile_id=?",
+      )
+      .get(id, profileId);
+    if (!row) throw new Error("Application not found in this profile.");
+    return applicationSchema.parse(JSON.parse(String(row.data)));
   }
   saveApplication(input: CareerApplication) {
     const a = applicationSchema.parse({ ...input, updatedAt: Date.now() });
@@ -123,18 +180,26 @@ export class CareerRepository {
         "INSERT INTO career_applications(id,profile_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
       )
       .run(a.id, a.profileId, JSON.stringify(a));
+    const deleted=this.deletedApplicationUrls(a.profileId);
+    if(deleted.includes(a.url))this.setDeletedApplicationUrls(a.profileId,deleted.filter(url=>url!==a.url));
     return a;
   }
   deleteApplications(profileId: string, ids: string[]) {
+    const owns = this.db.connection.prepare(
+        "SELECT 1 FROM career_applications WHERE id=? AND profile_id=?",
+      ),
+      remove = this.db.connection.prepare(
+        "DELETE FROM career_applications WHERE id=? AND profile_id=?",
+      );
     this.db.transaction(() => {
+        const urls=this.deletedApplicationUrls(profileId);
       for (const id of ids) {
-        this.application(profileId, id);
-        this.db.connection
-          .prepare(
-            "DELETE FROM career_applications WHERE id=? AND profile_id=?",
-          )
-          .run(id, profileId);
+        if (!owns.get(id, profileId))
+          throw new Error("Application not found in this profile.");
+          urls.push(this.application(profileId,id).url);
+        remove.run(id, profileId);
       }
+        this.setDeletedApplicationUrls(profileId,urls);
     });
   }
   documents(profileId: string): CareerDocument[] {
@@ -171,6 +236,16 @@ export class CareerRepository {
       )
       .run(d.id, d.profileId, d.applicationId, JSON.stringify(d));
     return d;
+  }
+  documentPaths(id: string, resumePath: string, coverPath: string) {
+    const d = documentSchema.parse({
+      ...this.document(id),
+      resumePath,
+      coverPath,
+    });
+    this.db.connection
+      .prepare("UPDATE career_documents SET data=? WHERE id=?")
+      .run(JSON.stringify(d), id);
   }
   templates(profileId: string): CareerTemplate[] {
     this.profile(profileId);

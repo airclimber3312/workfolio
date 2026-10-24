@@ -46,8 +46,8 @@ def start(message, root):
     if provider == 'auto':
         provider = 'cpu'
         if 'cuda' in sherpa_onnx.__version__:
-            import torch
-            if torch.cuda.is_available():
+            from backend.runtime.gpu import driver_available
+            if driver_available():
                 provider = 'cuda'
     if provider == 'cuda' and 'cuda' not in sherpa_onnx.__version__:
         raise ValueError('Live GPU recognition needs the CUDA-enabled sherpa-onnx wheel. Choose CPU or install the CUDA streaming runtime; Whisper CUDA support is separate.')
@@ -92,7 +92,7 @@ def start(message, root):
                     rule3_min_utterance_length=20, provider=device)
             try:
                 _recognizers[key] = initialize(provider)
-            except RuntimeError as error:
+            except (RuntimeError,OSError) as error:
                 if provider != 'cuda' or requested != 'auto':
                     raise ValueError('Could not initialize live transcription on ' + provider.upper() + '. The model is downloaded. Check Diagnostics; for a GPU runtime error, choose CPU or Auto in recording settings.') from error
                 from backend.core.protocol import emit

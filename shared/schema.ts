@@ -41,10 +41,10 @@ export const settingsSchema = z.object({
   recordSourceAudio: z.boolean().default(true),
   recordMicrophoneDeviceId: z.string().max(1024).default(''),
   recordScreen: z.boolean().default(true),
-  liveModel: z.enum(liveModelIds).default('zipformer-en'),
+  liveModel: z.enum(liveModelIds).default('nemotron-streaming'),
   liveDevice: z.enum(['auto', 'cpu', 'cuda']).default('auto'),
   autoNotes: z.boolean().default(true),
-  notesModel: noteModelSchema.default('qwen-1.5b'),
+  notesModel: noteModelSchema.default('ollama:phi4-mini'),
   notesDevice: z.enum(['auto','cpu','cuda']).default('auto'),
   recordingNotesPrompt: z.string().max(4000).default(''),
   closeBehavior: z.enum(['tray','quit']).default('tray'),
@@ -75,4 +75,4 @@ export interface Job { title?: string; mediaDeleted?: boolean; tags?: string[]; 
 export interface LogEntry { time: number; level: 'normal' | 'debug'; message: string; jobId?: string }
 export interface BackendEvent { type: string; jobId?: string; requestId?: string; stage?: string; progress?: number; message?: string; data?: unknown; outputs?: string[]; cacheKey?: string; error?: string; details?: string }
 export interface ModelInfo { name: string; cached: boolean; size: number; path: string; approximateSize: string; lastUsed?: number }
-export interface SystemInfo { python: string; ffmpeg: {path: string | null; version?: string}; packages: Record<string, {version: string | null; working: boolean; error?: string}>; cuda: boolean; cudaVersion?: string; gpu?: {name: string; total: number; free: number}; computeTypes: Record<string, string[]>; models: string[]; languages: Record<string, string>; fixes: string[] }
+export interface SystemInfo { nvidiaDetected?:boolean; nvidiaDriver?:string; cudaRuntimes?:{torch:boolean;transcription:boolean;live:boolean}; python: string; ffmpeg: {path: string | null; version?: string}; packages: Record<string, {version: string | null; working: boolean; error?: string}>; cuda: boolean; cudaVersion?: string; gpu?: {name: string; total: number; free: number}; computeTypes: Record<string, string[]>; models: string[]; languages: Record<string, string>; fixes: string[] }

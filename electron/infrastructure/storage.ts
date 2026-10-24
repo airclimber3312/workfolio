@@ -8,7 +8,7 @@ import { defaults, settingsSchema, type Job, type Settings } from '../../shared/
 export class Storage {
   readonly database:WorkspaceDatabase;
   constructor(readonly root: string) { this.database=new WorkspaceDatabase(root); }
-  settings(): Settings { const value=this.database.settings() as Record<string,unknown>|undefined;const migrated=value&&value.recordSourceAudio===undefined?{...value,recordSourceAudio:value.recordSystemAudio??true,recordSystemAudio:false}:value;const parsed = settingsSchema.safeParse(migrated && !migrated.workspaceVersion ? {...migrated,workspaceVersion:2,theme:'light',transcriptView:'flow'} : migrated); return parsed.success ? parsed.data : structuredClone(defaults); }
+  settings(): Settings { const value=this.database.settings() as Record<string,unknown>|undefined;const migrated=value&&value.recordSourceAudio===undefined?{...value,recordSourceAudio:value.recordSystemAudio??true,recordSystemAudio:false}:value;const parsed = settingsSchema.safeParse(migrated && !migrated.workspaceVersion ? {...migrated,workspaceVersion:2,theme:'light',transcriptView:'flow'} : migrated); return parsed.success ? {...parsed.data,liveModel:'nemotron-streaming',notesModel:/^(poe|openai|openrouter|claude):/.test(parsed.data.notesModel)?parsed.data.notesModel:'ollama:phi4-mini',diarizationModel:'pyannote/speaker-diarization-community-1',vadMethod:'silero'} : structuredClone(defaults); }
   saveSettings(value: unknown) { const settings = settingsSchema.parse(value); this.database.setSettings(settings); return settings; }
   jobs(): Job[] {
     const value = this.database.list<Job>('jobs');

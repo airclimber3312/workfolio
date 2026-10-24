@@ -71,6 +71,7 @@ class StreamingStateTest(unittest.TestCase):
 
 class StreamingStartupTest(unittest.TestCase):
     def setUp(self):
+        driver=patch('backend.runtime.gpu.driver_available',return_value=True);driver.start();self.addCleanup(driver.stop)
         availability=patch('backend.storage.library.live_complete',return_value=True);availability.start();self.addCleanup(availability.stop)
         live._recognizers.clear()
         live._gpu_unavailable.clear()

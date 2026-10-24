@@ -1,4 +1,20 @@
-import { dialog, clipboard, shell, type BrowserWindow } from "electron";
+import { presetHtml, templatePresets } from "./templatePresets";
+import {serviceCredentials} from './serviceAccount';
+import {
+  dialog,
+  clipboard,
+  shell,
+  BrowserWindow,
+  ClipboardItem,
+} from "electron";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { normalizeTemplate } from "./templateImport";
+import { sampleResumeHtml, sampleCoverHtml } from "./sampleTemplates";
+import { excludedClipboardLinks } from "./clipboard";
+import {
+  profileToday,
+  visibleLogHeaders,
+} from "../../../shared/careerWorkbook";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -20,7 +36,9 @@ import {
   applicationRow,
 } from "./sheets";
 import { CareerWorkbook } from "./workbook";
-import { generateCareer, poeModels } from "./poe";
+import { generateCareer, generateSalary, poeModels } from "./poe";
+import { registerCareerBatch } from "./batch";
+import { jobRuleReasons } from "../../../shared/careerRules";
 import { blockedReason, validateApplication } from "./jobs";
 import {
   renderDocument,
@@ -51,6 +69,7 @@ export function registerCareer(
       : sheets.push(id);
   const config = () => ({
     ...repo.config(),
+    serviceAccountEmail:repo.hasSecret('google-service-account')?JSON.parse(repo.secret('google-service-account')).client_email:'',
     poeConfigured: repo.hasSecret("poe"),
     googleSecretConfigured: repo.hasSecret("google-client-secret"),
   });
@@ -82,20 +101,32 @@ export function registerCareer(
       config: config(),
     };
   });
-  handle("career:profile:save", (value, privateData) => {
+  handle("career:profile:save", (value, privateData, globalBlacklist) => {
     const p = profileSchema.parse(value);
     unlocked(p.id);
     const old = repo.profiles().find((x) => x.id === p.id);
     if (
       p.workbookPath !== (old?.workbookPath || "") ||
       p.templateWorkbookPath !== (old?.templateWorkbookPath || "") ||
-      p.workbookApproved !== (old?.workbookApproved || false)
+      p.workbookApproved !== (old?.workbookApproved || false) ||
+      p.documentDirectory !== (old?.documentDirectory || "")
     )
       throw new Error("Choose workbook paths using the file picker.");
-    return repo.saveProfile(
-      p,
-      privateData === undefined ? undefined : privateSchema.parse(privateData),
-    );
+    return repo.db.transaction(() => {
+      if (globalBlacklist !== undefined)
+        repo.setGlobalBlacklist(
+          z
+            .array(z.string().trim().min(1).max(500))
+            .max(5000)
+            .parse(globalBlacklist),
+        );
+      return repo.saveProfile(
+        p,
+        privateData === undefined
+          ? undefined
+          : privateSchema.parse(privateData),
+      );
+    });
   });
   handle("career:private", (value) => repo.privateProfile(uuid.parse(value)));
   handle("career:password", () => strongPassword());
@@ -163,7 +194,12 @@ export function registerCareer(
       return result;
     });
   });
-  handle("career:generate", async (profile, application, resumeId, coverId) => {
+  const generate = async (
+    profile: string,
+    application: string,
+    resumeId?: string,
+    coverId?: string,
+  ) => {
     const id = uuid.parse(profile),
       appId = uuid.parse(application),
       resume = resumeId ? uuid.parse(resumeId) : undefined,
@@ -171,7 +207,9 @@ export function registerCareer(
     return locked(id, async () => {
       const p = repo.profile(id),
         a = repo.application(id, appId),
-        reason = blockedReason(p, a);
+        reason =
+          jobRuleReasons(p, repo.applications(id)).get(a.id)?.join("; ") ||
+          blockedReason(p, a);
       if (reason) throw new Error(reason);
       if (a.validity !== "Valid")
         throw new Error(
@@ -179,7 +217,7 @@ export function registerCareer(
         );
       if (!a.description.trim())
         throw new Error("Add the job description before generating.");
-      if (!p.experience.trim())
+      if (!p.experience.trim() && !p.employment.length)
         throw new Error(
           "Add verified work experience to this profile before generating.",
         );
@@ -190,10 +228,30 @@ export function registerCareer(
           if (!t) throw new Error("Template not found in this profile.");
           return t.html;
         };
-      const resumeHtml = find(resume, "resume"),
-        coverHtml = find(cover, "cover"),
-        model = repo.config().model,
+      const resumeHtml = find(
+          resume || p.defaultResumeTemplate || undefined,
+          "resume",
+        ),
+        coverHtml = find(cover || p.defaultCoverTemplate || undefined, "cover"),
+        model = p.generationModel || repo.config().model;
+      repo.saveApplication({
+        ...a,
+        processingStatus: "Processing",
+        lastRunAt: Date.now(),
+        error: "",
+      });
+      let result;
+      try {
         result = await generateCareer(repo.secret("poe"), model, p, a);
+      } catch (error) {
+        repo.saveApplication({
+          ...repo.application(id, appId),
+          processingStatus: "Error",
+          error: (error as Error).message,
+          lastRunAt: Date.now(),
+        });
+        throw error;
+      }
       const document = repo.db.transaction(() => {
         const d = repo.saveDocument({
           id: randomUUID(),
@@ -218,14 +276,34 @@ export function registerCareer(
         repo.saveApplication({
           ...a,
           ...salary,
-          status:
-            a.status === "Saved" || a.status === "Preparing"
+          progress:
+            a.progress === "Saved" || a.progress === "Preparing"
               ? "Ready"
-              : a.status,
+              : a.progress,
+          processingStatus: "DONE",
+          lastRunAt: Date.now(),
+          error: "",
         });
         return d;
       });
       let syncError: string | undefined;
+      try {
+        await saveGeneratedFiles(document.id);
+      } catch (error) {
+        syncError = "File export failed: " + (error as Error).message;
+      }
+      if (p.autoUploadDocuments) {
+        try {
+          await uploadDocumentFiles(document.id, false);
+        } catch (error) {
+          syncError = [
+            syncError,
+            "Drive upload failed: " + (error as Error).message,
+          ]
+            .filter(Boolean)
+            .join(" ");
+        }
+      }
       if (p.autoSync && hasWorkbook(p)) {
         try {
           await sync(id);
@@ -234,44 +312,138 @@ export function registerCareer(
           repo.saveProfile({ ...repo.profile(id), syncError });
         }
       }
-      return { document, syncError };
+      return { document: repo.document(document.id), syncError };
     });
-  });
+  };
+  handle("career:generate", generate);
+  async function saveGeneratedFiles(id: string) {
+    const d = repo.document(id),
+      p = repo.profile(d.profileId),
+      a = repo.application(p.id, d.applicationId),
+      root =
+        p.documentDirectory ||
+        (p.workbookPath && p.workbookApproved
+          ? path.join(path.dirname(p.workbookPath), "Workfolio documents")
+          : path.join(db.root, "career-documents")),
+      folder = path.join(root, p.id, d.id);
+    await fs.promises.mkdir(folder, { recursive: true });
+    const name = (p.preferredName || p.name)
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+      .slice(0, 80);
+    const resumePath = path.join(folder, name + "-resume.pdf"),
+      coverPath = path.join(folder, name + "-cover-letter.pdf");
+    for (const [html, pdf] of [
+      [d.resumeHtml, resumePath],
+      [d.coverHtml, coverPath],
+    ]) {
+      await fs.promises.writeFile(pdf, await printDocument(html));
+      await fs.promises.writeFile(
+        pdf.replace(/\.pdf$/, ".html"),
+        secureHtml(html),
+      );
+    }
+    repo.documentPaths(id, resumePath, coverPath);
+    repo.saveApplication({
+      ...a,
+      resumeUrl: pathToFileURL(resumePath).href,
+      coverUrl: pathToFileURL(coverPath).href,
+    });
+  }
+  async function uploadDocumentFiles(value: string, syncAfter = true) {
+    const d = repo.document(uuid.parse(value));
+    const p = repo.profile(d.profileId),
+      a = repo.application(d.profileId, d.applicationId);
+    await google.token(p.id);
+    const urls: { resumeUrl: string; coverUrl: string } = {
+      resumeUrl: a.resumeUrl,
+      coverUrl: a.coverUrl,
+    };
+    for (const kind of ["resume", "cover"] as const) {
+      const bytes = await printDocument(
+          kind === "resume" ? d.resumeHtml : d.coverHtml,
+        ),
+        file = await google.uploadPdf(
+          p.id,
+          [p.preferredName || p.name, a.company, kind].join("-") + ".pdf",
+          bytes,
+          kind === "resume" ? d.resumeDriveId : d.coverDriveId,
+        );
+      repo.documentDriveId(d.id, kind, file.id);
+      urls[kind === "resume" ? "resumeUrl" : "coverUrl"] = file.url;
+      repo.saveApplication({ ...repo.application(p.id, a.id), ...urls });
+    }
+    let syncError: string | undefined;
+    if (syncAfter && p.autoSync && hasWorkbook(p)) {
+      try {
+        await sync(p.id);
+      } catch (error) {
+        syncError = (error as Error).message;
+        repo.saveProfile({ ...repo.profile(p.id), syncError });
+      }
+    }
+    return { ...urls, syncError };
+  }
   handle("career:drive:upload", async (value) => {
     const d = repo.document(uuid.parse(value));
-    return locked(d.profileId, async () => {
-      const p = repo.profile(d.profileId),
-        a = repo.application(d.profileId, d.applicationId);
-      await google.token(p.id);
-      const urls: { resumeUrl: string; coverUrl: string } = {
-        resumeUrl: a.resumeUrl,
-        coverUrl: a.coverUrl,
-      };
-      for (const kind of ["resume", "cover"] as const) {
-        const bytes = await printDocument(
-            kind === "resume" ? d.resumeHtml : d.coverHtml,
-          ),
-          file = await google.uploadPdf(
-            p.id,
-            [p.preferredName || p.name, a.company, kind].join("-") + ".pdf",
-            bytes,
-            kind === "resume" ? d.resumeDriveId : d.coverDriveId,
-          );
-        repo.documentDriveId(d.id, kind, file.id);
-        urls[kind === "resume" ? "resumeUrl" : "coverUrl"] = file.url;
-        repo.saveApplication({ ...repo.application(p.id, a.id), ...urls });
-      }
-      let syncError: string | undefined;
-      if (p.autoSync && hasWorkbook(p)) {
-        try {
-          await sync(p.id);
-        } catch (error) {
-          syncError = (error as Error).message;
-          repo.saveProfile({ ...repo.profile(p.id), syncError });
-        }
-      }
-      return { ...urls, syncError };
+    return locked(d.profileId, () => uploadDocumentFiles(d.id));
+  });
+  handle("career:documents:directory", async (value) => {
+    const id = uuid.parse(value);
+    unlocked(id);
+    const chosen = await dialog.showOpenDialog(window(), {
+      title: "Choose generated document folder",
+      properties: ["openDirectory", "createDirectory"],
     });
+    if (chosen.canceled) return null;
+    repo.saveProfile({
+      ...repo.profile(id),
+      documentDirectory: chosen.filePaths[0],
+    });
+    return chosen.filePaths[0];
+  });
+  handle("career:template:sample", async (value) => {
+    const kind = z.enum(["resume", "cover"]).parse(value),
+      chosen = await dialog.showSaveDialog(window(), {
+        defaultPath:
+          kind === "resume"
+            ? "resume-template.html"
+            : "cover-letter-template.html",
+        filters: [{ name: "HTML template", extensions: ["html"] }],
+      });
+    if (chosen.canceled || !chosen.filePath) return null;
+    await fs.promises.writeFile(
+      chosen.filePath,
+      kind === "resume" ? sampleResumeHtml : sampleCoverHtml,
+      "utf8",
+    );
+    return chosen.filePath;
+  });
+  handle("career:linkedin:view", (value) => {
+    const p = repo.profile(uuid.parse(value));
+    if (!p.linkedinHtml)
+      throw new Error("Import a saved LinkedIn HTML file first.");
+    const viewer = new BrowserWindow({
+      title: (p.preferredName || p.name) + " · LinkedIn snapshot",
+      width: 1100,
+      height: 850,
+      autoHideMenuBar: true,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        javascript: false,
+        partition: "linkedin-" + randomUUID(),
+      },
+    });
+    viewer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    viewer.webContents.on("will-navigate", (e) => e.preventDefault());
+    viewer.webContents.session.webRequest.onBeforeRequest((details, cb) =>
+      cb({ cancel: !details.url.startsWith("data:text/html") }),
+    );
+    void viewer.loadURL(
+      "data:text/html;charset=utf-8," +
+        encodeURIComponent(secureHtml(p.linkedinHtml)),
+    );
   });
   handle("career:export", async (value, documentKind, fileFormat) => {
     const d = repo.document(uuid.parse(value)),
@@ -310,7 +482,10 @@ export function registerCareer(
     const file = selected.filePaths[0];
     if (fs.statSync(file).size > 2_000_000)
       throw new Error("Choose an HTML file smaller than 2 MB.");
-    const html = sanitizeDocument(fs.readFileSync(file, "utf8"));
+    const raw = fs.readFileSync(file, "utf8");
+    const html = sanitizeDocument(
+      kind === "linkedin" ? raw : normalizeTemplate(raw, kind),
+    );
     unlocked(id);
     if (kind === "linkedin") {
       const text = await extractLinkedinText(html);
@@ -320,7 +495,11 @@ export function registerCareer(
         linkedinText: text,
       });
     }
-    if (!/\{\{(content|resume|coverLetter)\}\}/.test(html))
+    if (
+      !/\{\{(content|resume|coverLetter|coverLetterBody|experience)\}\}/.test(
+        html,
+      )
+    )
       throw new Error(
         "Add {{content}}, {{resume}} or {{coverLetter}} to the HTML template where generated content belongs.",
       );
@@ -332,10 +511,34 @@ export function registerCareer(
       html,
     });
   });
+  handle("career:template:preset", (profile, kind, value) => {
+    const id = uuid.parse(profile),
+      type = z.enum(["resume", "cover"]).parse(kind),
+      preset = z.string().parse(value);
+    unlocked(id);
+    repo.profile(id);
+    const html = presetHtml(type, preset);
+    repo.saveTemplate({
+      id: randomUUID(),
+      profileId: id,
+      name: templatePresets[preset].name + " " + type,
+      kind: type,
+      html,
+    });
+  });
   handle("career:template:delete", (profile, value) => {
     const id = uuid.parse(profile);
     unlocked(id);
-    repo.deleteTemplate(id, uuid.parse(value));
+    const key = uuid.parse(value),
+      p = repo.profile(id);
+    repo.deleteTemplate(id, key);
+    repo.saveProfile({
+      ...p,
+      defaultResumeTemplate:
+        p.defaultResumeTemplate === key ? "" : p.defaultResumeTemplate,
+      defaultCoverTemplate:
+        p.defaultCoverTemplate === key ? "" : p.defaultCoverTemplate,
+    });
   });
   handle("career:workbook", async (profile, value) => {
     const id = uuid.parse(profile),
@@ -488,6 +691,19 @@ export function registerCareer(
     return config();
   });
   handle("career:poe:test", () => poeModels(repo.secret("poe")));
+  handle('career:serviceAccount',async value=>{
+    const action=z.enum(['import','remove']).parse(value);
+    if(busy.size||batch.running())throw new Error('Wait for profile operations to finish before changing credentials.');
+    if(action==='remove'){repo.removeSecret('google-service-account');return {email:''};}
+    const result=await dialog.showOpenDialog(window(),{title:'Import Google service account JSON key',properties:['openFile'],filters:[{name:'Google service account key',extensions:['json']}]});
+    if(result.canceled)return {email:config().serviceAccountEmail};
+    const file=result.filePaths[0],stat=await fs.promises.stat(file);
+    if(!stat.isFile()||stat.size>100000)throw new Error('Choose a service account JSON file smaller than 100 KB.');
+    const credentials=serviceCredentials(JSON.parse(await fs.promises.readFile(file,'utf8')));
+    if(busy.size||batch.running())throw new Error('Wait for profile operations to finish before changing credentials.');
+    repo.setSecret('google-service-account',JSON.stringify(credentials));
+    return {email:credentials.client_email};
+  });
   handle("career:sheet", async (profile, value) => {
     const id = uuid.parse(profile),
       action = z
@@ -535,34 +751,135 @@ export function registerCareer(
       }
     });
   });
-  handle("career:rows:import", (profile, value) => {
+  handle("career:rows:import", (profile, value, html) => {
     const id = uuid.parse(profile);
     unlocked(id);
     const rows = importLogRows(
       id,
       parseTsv(z.string().max(10_000_000).parse(value)),
       repo.applications(id),
+      {
+        date: profileToday(repo.profile(id)),
+        excluded: html
+          ? excludedClipboardLinks(z.string().max(10_000_000).parse(html))
+          : undefined,
+      },
     );
     repo.db.transaction(() => {
       for (const row of rows) repo.saveApplication(row);
     });
     return rows.length;
   });
-  handle("career:rows:copy", (profile) => {
+  handle("career:rows:copy", (profile, input) => {
     const id = uuid.parse(profile);
-    clipboard.writeText(
-      serializeTsv(
-        [logHeaders, ...repo.applications(id).map(applicationRow)],
-        true,
+    const options = z
+        .object({
+          date: z.string().optional(),
+          ids: z.array(uuid).optional(),
+          headers: z.boolean().optional(),
+        })
+        .parse(input || {}),
+      all = repo.applications(id),
+      rules = jobRuleReasons(repo.profile(id), all),
+      apps = all.filter(
+        (a) =>
+          !a.excluded &&
+          !rules.get(a.id)?.length &&
+          (!options.date || a.date === options.date) &&
+          (!options.ids || options.ids.includes(a.id)),
       ),
-    );
+      rows = [
+        ...(options.headers === false ? [] : [visibleLogHeaders]),
+        ...apps.map((a, i) =>
+          applicationRow(a, i, repo.profile(id)).slice(0, 15),
+        ),
+      ];
+    return clipboard.write([
+      new ClipboardItem({
+        "text/plain": serializeTsv(rows, true),
+        "text/html":
+          "<table>" +
+          rows
+            .map(
+              (row) =>
+                "<tr>" +
+                row
+                  .map(
+                    (v) =>
+                      "<td>" +
+                      String(v ?? "").replace(
+                        /[&<>"']/g,
+                        (c) =>
+                          ({
+                            "&": "&amp;",
+                            "<": "&lt;",
+                            ">": "&gt;",
+                            '"': "&quot;",
+                            "'": "&#39;",
+                          })[c]!,
+                      ) +
+                      "</td>",
+                  )
+                  .join("") +
+                "</tr>",
+            )
+            .join("") +
+          "</table>",
+      }),
+    ]);
   });
   handle("career:url", async (value) => {
     const url = z.string().url().max(3000).parse(value),
       u = new URL(url);
+    if (u.protocol === "file:") {
+      const file = fileURLToPath(u),
+        known = repo
+          .profiles()
+          .flatMap((p) => repo.documents(p.id))
+          .some((d) => [d.resumePath, d.coverPath].includes(file));
+      if (!known)
+        throw new Error(
+          "Only generated documents can be opened through file links.",
+        );
+      const error = await shell.openPath(file);
+      if (error)
+        throw new Error(
+          "Generated document is missing or unavailable. Export it again from the saved version.",
+        );
+      return;
+    }
     if (u.protocol !== "https:" || u.username || u.password)
       throw new Error("Use an HTTPS URL without credentials.");
     await shell.openExternal(url);
   });
-  return { busy: () => busy.size > 0 };
+  const batch = registerCareerBatch(handle, repo, window, {
+    unlocked,
+    locked,
+    generate,
+    sync,
+    salary: async (id, key) =>
+      locked(id, async () => {
+        const p = repo.profile(id),
+          a = repo.application(id, key);
+        const reason = jobRuleReasons(p, repo.applications(id))
+          .get(key)
+          ?.join("; ");
+        if (reason) throw new Error(reason);
+        const result = await generateSalary(
+          repo.secret("poe"),
+          p.salaryModel || p.generationModel || repo.config().model,
+          p,
+          a,
+        );
+        repo.saveApplication({
+          ...a,
+          salaryMin: result.min,
+          salaryMax: result.max,
+          salaryPeriod: result.period,
+          salarySource: result.source,
+          salaryExplanation: result.explanation,
+        });
+      }),
+  });
+  return { busy: () => busy.size > 0 || batch.running() };
 }

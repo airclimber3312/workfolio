@@ -4,11 +4,11 @@ import type {Backend} from '../../infrastructure/backend';
 import type {LocalNoteRuntime} from '../notes/localRuntime';
 import {z} from 'zod';
 
-export function registerModelLibrary(handle:(channel:string,callback:(...args:any[])=>any)=>void,backend:Backend,notes:Backend,runtime:LocalNoteRuntime,token:()=>string,options:{beforeRemove?:()=>void;confirmRemove?:(model:LibraryModel)=>Promise<boolean>;afterRemove?:()=>void|Promise<void>}={}) {
+export function registerModelLibrary(handle:(channel:string,callback:(...args:any[])=>any)=>void,backend:Backend,notes:Backend,runtime:LocalNoteRuntime,token:()=>string,options:{beforeRemove?:()=>void;confirmRemove?:(model:LibraryModel)=>Promise<boolean>;afterRemove?:()=>void|Promise<void>;settings?:()=>import('../../../shared/schema').Settings}={}) {
   let removing=false;
   const downloads=new Map<string,Promise<unknown>>();
   const inventory=async():Promise<LibraryModel[]>=>{
-    const models:LibraryModel[]=await backend.request('modelLibrary');
+    const models:LibraryModel[]=await backend.request('modelLibrary',{settings:options.settings?.()});
     let installed:string[]=[],detail='Download from Models to set up the local engine.';
     try {
       await runtime.ensure(false);
@@ -17,7 +17,7 @@ export function registerModelLibrary(handle:(channel:string,callback:(...args:an
       const data=await response.json() as {models?:{name:string}[]};installed=(data.models||[]).map(m=>m.name);detail='Local Ollama engine';
     }catch { /* An absent engine is normal before the first explicit download. */ }
     models.push(...noteModels.filter(m=>m.id.startsWith('ollama:')).map(m=>({id:'notes:'+m.id,name:m.id,category:'notes' as const,installed:installed.some(name=>name===m.id.slice(7)||name===m.id.slice(7)+':latest'),detail,manual:m.id==='ollama:llama4:scout'})));
-    return models;
+    return models.filter(model=>model.category==='support'||model.category==='transcription'||model.category==='live'&&model.name==='nemotron-streaming'||model.category==='notes'&&model.name==='ollama:phi4-mini'||model.category==='diarization'&&model.name==='pyannote/speaker-diarization-community-1');
   };
   handle('models:library',inventory);
   handle('models:download',async value=>{
@@ -30,7 +30,7 @@ export function registerModelLibrary(handle:(channel:string,callback:(...args:an
         const model=noteModelSchema.parse(id.slice(6));
         if(model==='ollama:llama4:scout')throw new Error('Install this 67 GB model manually after checking available disk and memory: ollama pull llama4:scout');
         await notes.request('noteModelPrepare',{model});
-      }else await backend.request('modelDownload',{id,token:id.startsWith('diarization:')?token():undefined});
+      }else await backend.request('modelDownload',{id,settings:options.settings?.(),token:id.startsWith('diarization:')?token():undefined});
       const ready=await inventory();if(!ready.some(model=>model.id===id&&model.installed))throw new Error('The model is not ready after download. Check Diagnostics and retry.');return ready;
     })();
     downloads.set(id,action);try{return await action;}finally{downloads.delete(id);}

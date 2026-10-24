@@ -18,6 +18,13 @@ def _check(settings):
     from backend.runtime.environment import configure_libraries
     configure_libraries(settings)
     result = {'python': sys.version.split()[0], 'ffmpeg': {'path': None}, 'packages': {}, 'cuda': False, 'computeTypes': {}, 'models': [], 'languages': {}, 'fixes': []}
+    from backend.runtime.gpu import driver_available,hardware_info
+    hardware=hardware_info()
+    result['nvidiaDetected']=bool(hardware) or driver_available()
+    if hardware:
+        result['gpu']={key:hardware[key] for key in ('name','total','free')}
+        result['nvidiaDriver']=hardware['driver']
+    result['cudaRuntimes']={'torch':False,'transcription':False,'live':False}
     try:
         path = executable('ffmpeg', settings.get('ffmpegPath', ''))
         version = subprocess.run([path, '-version'], capture_output=True, timeout=10, creationflags=CREATE_NO_WINDOW).stdout.decode(errors='replace').splitlines()[0]
@@ -36,6 +43,7 @@ def _check(settings):
             item['working'] = True
             if package == 'torch':
                 result['cuda'] = imported.cuda.is_available()
+                result['cudaRuntimes']['torch']=result['cuda']
                 result['cudaVersion'] = imported.version.cuda
                 if result['cuda']:
                     free, total = imported.cuda.mem_get_info()
@@ -44,12 +52,18 @@ def _check(settings):
                 result['computeTypes']['cpu'] = sorted(imported.get_supported_compute_types('cpu'))
                 if imported.get_cuda_device_count():
                     result['computeTypes']['cuda'] = sorted(imported.get_supported_compute_types('cuda'))
+                    result['cudaRuntimes']['transcription']=True
+            if package=='sherpa-onnx':
+                result['cudaRuntimes']['live']='cuda' in imported.__version__ and result['nvidiaDetected']
         except Exception as error:
+            if package=='torch':
+                result['cuda']=False
+                result['cudaRuntimes']['torch']=False
             item['error'] = friendly_error(error)
             result['fixes'].append(f'{package}: {item["error"]}')
         result['packages'][package] = item
     if not result['cuda']:
-        result['fixes'].append('CUDA is not available. Auto will use CPU. For NVIDIA acceleration, install a compatible CUDA-enabled PyTorch build and the required CTranslate2 CUDA libraries; see README.')
+        result['fixes'].append(('NVIDIA hardware is detected, but the bundled PyTorch runtime cannot use its driver. Update the NVIDIA display driver; installing a different CUDA toolkit alone does not change the bundled runtime. ' if result['nvidiaDetected'] else 'No usable NVIDIA driver was detected. Install the NVIDIA display driver if this computer has an NVIDIA GPU. ')+'Auto uses CPU when a runtime cannot initialize. Live captions, file transcription and speaker detection use separate GPU runtimes; see the checks above.')
     try:
         from faster_whisper.utils import available_models
         from faster_whisper.tokenizer import _LANGUAGE_CODES

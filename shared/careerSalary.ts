@@ -1,7 +1,5 @@
 import type { CareerApplication, CareerProfile } from "./career";
-export function salaryFromDescription(
-  description: string,
-):
+export function salaryFromDescription(description: string):
   | {
       min: number;
       max: number;
@@ -45,4 +43,60 @@ export function adjustedSalary(p: CareerProfile, a: CareerApplication) {
     hourlyMin: (a.salaryMin * period * factor) / p.hoursPerYear,
     hourlyMax: (a.salaryMax * period * factor) / p.hoursPerYear,
   };
+}
+/** Mirrors the executable branches in the supplied salary script (not its conflicting comments). */
+export function bidSalary(p: CareerProfile, a: CareerApplication) {
+  const raw = adjustedSalary(p, a),
+    min = raw.annualMin,
+    max = raw.annualMax,
+    mid = (min + max) / 2,
+    spread = max - min;
+  if (!p.useScriptBidMath) return { min, max, rawMin: min, rawMax: max };
+  let low: number, high: number;
+  if (spread >= 100000) {
+    low = mid + 10000;
+    high = mid + 30000;
+  } else if (mid >= 200000) {
+    low = mid;
+    high = mid + p.bidUpperAdd;
+  } else if (spread >= 60000) {
+    low = max - p.bidWideSubtract;
+    high = max + p.bidUpperAdd;
+  } else if (spread <= 10000) {
+    low = max;
+    high = max + p.bidUpperAdd;
+  } else {
+    low = max - p.bidNormalSubtract;
+    high = max + p.bidUpperAdd;
+  }
+  const floor = (n: number) => Math.floor(n / p.bidRounding) * p.bidRounding;
+  let rounded = floor(low);
+  if (rounded < floor(min))
+    rounded = Math.ceil(low / p.bidRounding) * p.bidRounding;
+  return {
+    min: Math.max(min, rounded),
+    max: Math.max(min, rounded, floor(high)),
+    rawMin: min,
+    rawMax: max,
+  };
+}
+export function bidSalaryLabel(p: CareerProfile, a: CareerApplication) {
+  if (!a.salaryMin) return "";
+  const value = bidSalary(p, a),
+    k = (n: number) => "$" + Number((n / 1000).toFixed(1)) + "k";
+  return (
+    (a.salarySource === "Job description"
+      ? "JD: "
+      : a.salarySource === "Manual"
+        ? "Manual: "
+        : "Est: ") +
+    k(value.min) +
+    " - " +
+    k(value.max) +
+    " (" +
+    k(value.rawMin) +
+    " - " +
+    k(value.rawMax) +
+    ")"
+  );
 }

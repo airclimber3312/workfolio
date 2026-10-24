@@ -1,0 +1,68 @@
+import type { CareerApplication, CareerProfile } from "./career";
+const companyKey = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/(incorporated|corporation|llc|inc|corp)$/, "");
+export function normalizedJobUrl(raw: string) {
+  try {
+    const u = new URL(raw);
+    u.hash = "";
+    for (const key of [...u.searchParams.keys()])
+      if (/^utm_|^(source|ref|referrer)$/i.test(key))
+        u.searchParams.delete(key);
+    return u.href.replace(/\/$/, "");
+  } catch {
+    return raw.trim().toLowerCase();
+  }
+}
+/** Same six rejection rules as the supplied Apps Script, evaluated without spreadsheet recalculation. */
+export function jobRuleReasons(
+  profile: CareerProfile,
+  applications: CareerApplication[],
+): Map<string, string[]> {
+  const reasons = new Map<string, string[]>(),
+    urls = new Set<string>(),
+    pairs = new Set<string>(),
+    companies = new Map<string, number>();
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: profile.timezone,
+  }).format(new Date());
+  for (const a of [...applications].sort(
+    (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+  )) {
+    const why: string[] = [],
+      company = companyKey(a.company),
+      url = normalizedJobUrl(a.url),
+      pair = a.title.trim().toLowerCase() + "|" + company,
+      count = (companies.get(company) || 0) + 1;
+    if (a.excluded) why.push("Excluded by source formatting");
+    if (/micro1/i.test(a.url)) why.push("micro1 link");
+    if (url && urls.has(url)) why.push("Duplicate application link");
+    if (a.title && a.company && pairs.has(pair))
+      why.push("Duplicate job title and company");
+    if (
+      profile.globalBlacklist.some((v) => companyKey(v) === company) ||
+      profile.blacklist.some(
+        (v) =>
+          companyKey(v.company) === company && (!v.until || v.until >= today),
+      )
+    )
+      why.push("Blacklisted company");
+    if (company && count > 3)
+      why.push("More than three jobs from this company");
+    if (
+      a.stack &&
+      profile.allowedStacks.length &&
+      !profile.allowedStacks.some((v) =>
+        a.stack.toLowerCase().startsWith(v.toLowerCase()),
+      )
+    )
+      why.push("Resume type is not allowed");
+    reasons.set(a.id, why);
+    if (url) urls.add(url);
+    pairs.add(pair);
+    companies.set(company, count);
+  }
+  return reasons;
+}

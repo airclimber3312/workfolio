@@ -1,3 +1,9 @@
+import ExcelJS from "exceljs";
+import {mergeInfoSheet} from './infoSync';
+import {resolveWorkbookTabs,quotedTab} from './sheetTabs';
+import { applyWorkbookLayout } from "./workbookLayout";
+import { googleLayoutRequests } from "./googleLayout";
+import { importWorkbookTables } from "./workbook";
 import type { CareerProfile } from "../../../shared/career";
 import type { CareerRepository } from "./repository";
 import type { CareerGoogle } from "./google";
@@ -20,6 +26,7 @@ export {
 
 const base = "https://sheets.googleapis.com/v4/spreadsheets/";
 export class CareerSheets {
+  private names=new Map<string,Record<string,string>>();
   constructor(
     private repo: CareerRepository,
     private google: CareerGoogle,
@@ -42,10 +49,11 @@ export class CareerSheets {
           base + p.templateSheetId + "?fields=sheets.properties",
         ),
         tabs = ["Overview", "Blacklist", "Logs", "Info"];
+      const templateNames=resolveWorkbookTabs(template);
       if (
         tabs.some(
           (title) =>
-            !template.sheets?.some((s: any) => s.properties.title === title),
+            !templateNames[title],
         )
       )
         throw new Error(
@@ -59,7 +67,7 @@ export class CareerSheets {
       const requests: any[] = [];
       for (const title of tabs) {
         const source = template.sheets.find(
-          (s: any) => s.properties.title === title,
+          (s: any) => s.properties.title === templateNames[title],
         ).properties;
         const copied = await this.google.request(
           id,
@@ -115,213 +123,110 @@ export class CareerSheets {
         id,
         this.sheet(p) + "?fields=sheets.properties",
       );
-    const existing = new Set(
-        (metadata.sheets || []).map((s: any) => s.properties.title),
-      ),
+    const names=resolveWorkbookTabs(metadata);
+    this.names.set(p.sheetId,names);
+    const existing = new Set(Object.keys(names)),
       missing = ["Overview", "Blacklist", "Logs", "Info"].filter(
         (t) => !existing.has(t),
       );
-    if (missing.length)
+    if (missing.length){
       await this.google.request(id, this.sheet(p) + ":batchUpdate", "POST", {
         requests: missing.map((title) => ({
           addSheet: { properties: { title } },
         })),
       });
+      for(const name of missing)names[name]=name;
+    }
   }
   async readRows(id: string, tab: string) {
     const p = this.repo.profile(id);
+    if(!this.names.has(p.sheetId))await this.ensureTabs(id);
+    const title=this.names.get(p.sheetId)?.[tab]||tab;
     const result = await this.google.request(
       id,
       this.sheet(p) +
         "/values/" +
-        encodeURIComponent("'" + tab + "'!A1:W50000"),
+        encodeURIComponent(quotedTab(title)+"!A1:Y50000"),
     );
     return (result.values || []) as unknown[][];
   }
-  async pull(id: string) {
+  private async excludedLinks(id: string) {
+    const profile=this.repo.profile(id);
+    if(!this.names.has(profile.sheetId))await this.ensureTabs(id);
+    const range=quotedTab(this.names.get(profile.sheetId)?.Logs||'Logs')+'!E1:E50000';
     const p = this.repo.profile(id),
-      logs = await this.readRows(id, "Logs"),
-      apps = importLogRows(id, logs, this.repo.applications(id));
-    const blacklist = await this.readRows(id, "Blacklist"),
-      info = await this.readRows(id, "Info");
-    const { blacklist: importedBlocks, allowedStacks: importedStacks } =
-      parseBlacklistRows(blacklist);
-    const fields: Record<string, keyof CareerProfile> = {
-      name: "name",
-      preferredname: "preferredName",
-      email: "email",
-      phone: "phone",
-      currentcompany: "currentCompany",
-      streetaddress: "street",
-      city: "city",
-      state: "state",
-      postalcode: "postalCode",
-      linkedinprofile: "linkedin",
-      githublink: "github",
-      school: "education",
-      timezone: "timezone",
-      techstack: "skills",
-    };
-    const patch: Record<string, unknown> = {};
-    for (const row of info) {
-      const key = fields[headerKey(String(row[0] || ""))];
-      if (key && row[1])
-        patch[key] =
-          key === "skills"
-            ? String(row[1])
-                .split(",")
-                .map((x) => x.trim())
-                .filter(Boolean)
-            : String(row[1]);
-    }
-    this.repo.db.transaction(() => {
-      for (const a of apps) this.repo.saveApplication(a);
-      this.repo.saveProfile({
-        ...p,
-        ...patch,
-        blacklist: importedBlocks,
-        allowedStacks: importedStacks,
-        lastSynced: Date.now(),
-        syncError: "",
-      });
-    });
-    return apps.length;
+      data = await this.google.request(
+        id,
+        this.sheet(p) +
+          "?includeGridData=true&ranges="+encodeURIComponent(range)+"&fields=sheets.data.rowData.values(hyperlink,formattedValue,effectiveFormat)",
+      );
+    const excluded = new Set<string>();
+    for (const sheet of data.sheets || [])
+      for (const block of sheet.data || [])
+        for (const row of block.rowData || [])
+          for (const cell of row.values || []) {
+            const f = cell.effectiveFormat,
+              colors = [f?.backgroundColor, f?.textFormat?.foregroundColor],
+              red = colors.some(
+                (c) =>
+                  c &&
+                  (c.red || 0) > 0.6 &&
+                  (c.red || 0) > (c.green || 0) + 0.1 &&
+                  (c.red || 0) > (c.blue || 0) + 0.1,
+              );
+            if (f?.textFormat?.strikethrough || red) {
+              const value = cell.hyperlink || cell.formattedValue;
+              if (value) excluded.add(value);
+            }
+          }
+    return excluded;
+  }
+  async pull(id: string) {
+    await this.ensureTabs(id);
+    const p = this.repo.profile(id);
+    const blacklist=await this.readRows(id,'Blacklist');
+    if(blacklist[1]&&blacklist[1][4])blacklist[1][0]='Global blacklist';
+    return importWorkbookTables(
+      this.repo,
+      p,
+      await this.readRows(id, "Logs"),
+      blacklist,
+      await this.readRows(id, "Info"),
+      await this.excludedLinks(id),
+    );
   }
   async push(id: string) {
-    const p = this.repo.profile(id);
     await this.ensureTabs(id);
-    const apps = this.repo.applications(id),
-      remote = await this.readRows(id, "Logs");
-    if (
-      remote.length &&
-      !remote[0].some((c) => headerKey(String(c)) === "jobtitle")
-    )
-      throw new Error(
-        "Logs must have its column headers in row 1. No rows changed.",
-      );
-    if (
-      remote.length &&
-      logHeaders
-        .slice(0, 15)
-        .some((h, i) => headerKey(String(remote[0][i] || "")) !== headerKey(h))
-    )
-      throw new Error(
-        "Logs columns do not match the supported template. Import/copy into a new Workfolio workbook first; no rows changed.",
-      );
-    const updates: { range: string; values: unknown[][] }[] = [];
-    if (!remote.length)
-      updates.push({ range: "'Logs'!A1:W1", values: [logHeaders] });
-    else
-      updates.push({ range: "'Logs'!P1:W1", values: [logHeaders.slice(15)] });
-    let next = Math.max(2, remote.length + 1);
-    const claimed = new Set<number>();
-    const normalizeDate = (value: unknown) => {
-      const s = String(value || ""),
-        m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
-      return m
-        ? m[3] + "-" + m[1].padStart(2, "0") + "-" + m[2].padStart(2, "0")
-        : s;
-    };
-    apps.forEach((a, index) => {
-      let match = remote.findIndex(
-        (r, i) =>
-          i > 0 &&
-          (String(r[15] || "") === a.id ||
-            (!r[15] &&
-              String(r[4] || "") === a.url &&
-              String(r[2] || "") === a.title &&
-              normalizeDate(r[1]) === a.date)),
-      );
-      const row = match < 0 ? next++ : match + 1;
-      if (claimed.has(row))
-        throw new Error(
-          "Ambiguous spreadsheet job rows. Pull and resolve duplicates first.",
-        );
-      claimed.add(row);
-      updates.push({
-        range: "'Logs'!A" + row + ":W" + row,
-        values: [applicationRow(a, index)],
-      });
-    });
-    const summary = overview(p, apps),
-      info = [
-        ["Name", p.name],
-        ["Preferred Name", p.preferredName],
-        ["Email", p.email],
-        ["Phone", p.phone],
-        ["Current Company", p.currentCompany],
-        ["Street Address", p.street],
-        ["City", p.city],
-        ["State", p.state],
-        ["Postal Code", p.postalCode],
-        ["LinkedIn Profile", p.linkedin],
-        ["Github Link", p.github],
-        ["School", p.education],
-        ["Time Zone", p.timezone],
-        ["Tech Stack", p.skills.join(", ")],
-      ];
-    updates.push(
-      { range: "'Info'!A1:B14", values: info },
-      {
-        range: "'Overview'!A1:E" + (summary.length + 3),
-        values: [
-          ["Date", "Total jobs", "Applied", "Bid rate", "Bid cost"],
-          ...summary.map((r) => [
-            r.date,
-            r.total,
-            r.applied,
-            p.bidRate,
-            r.bidCost,
-          ]),
-          [
-            "Total",
-            apps.length,
-            summary.reduce((n, r) => n + r.applied, 0),
-            "",
-            summary.reduce((n, r) => n + r.bidCost, 0),
-          ],
-          [
-            "Hours per year",
-            p.hoursPerYear,
-            "Annual salary target",
-            p.salaryMin,
-            p.salaryMax,
-          ],
-        ],
-      },
-    );
-    const count = Math.max(1, p.blacklist.length, p.allowedStacks.length);
-    updates.push({
-      range: "'Blacklist'!A1:E" + (count + 2),
-      values: [
-        ["Company", "Until (YYYY-MM-DD)", "Reason", "", "Allowed Tech Stacks"],
-        ["", "", "", "", ""],
-        ...Array.from({ length: count }, (_, i) => [
-          p.blacklist[i]?.company || "",
-          p.blacklist[i]?.until || "",
-          p.blacklist[i]?.reason || "",
-          "",
-          p.allowedStacks[i] || "",
-        ]),
-      ],
-    });
-    // Pad app-owned summary/rule ranges so removed values do not survive a later pull.
-    for (const tab of ["Overview", "Blacklist"]) {
-      const old = await this.readRows(id, tab),
-        update = updates.find((u) => u.range.startsWith("'" + tab + "'!"))!;
-      if (old.length > update.values.length) {
-        while (update.values.length < old.length)
-          update.values.push(["", "", "", "", ""]);
-        update.range = "'" + tab + "'!A1:E" + update.values.length;
-      }
-    }
-    // RAW prevents company names, descriptions or clipboard cells from becoming spreadsheet formulas.
-    await this.google.request(
+    const p = this.repo.profile(id),
+      local = this.repo.applications(id),
+      remote = await this.readRows(id, "Logs"),
+      excluded = new Set([...await this.excludedLinks(id),...this.repo.deletedApplicationUrls(id)]),
+      combined = new Map<string, (typeof local)[number]>();
+    if (remote.some((r) => r.some(Boolean)))
+      for (const a of importLogRows(id, remote, local, { excluded }))
+        combined.set(a.id, a);
+    for (const a of local)
+      if (!a.excluded && !excluded.has(a.url)) combined.set(a.id, a);
+    const book = new ExcelJS.Workbook();
+    for (const name of ["Overview", "Blacklist", "Logs", "Info"])
+      book.addWorksheet(name);
+    let dob = "",applicationPassword='';
+    try {
+      const privateData=this.repo.privateProfile(id);dob=privateData.dob;applicationPassword=privateData.applicationPassword;
+    } catch {}
+    applyWorkbookLayout(book, p, [...combined.values()], dob);
+    if(applicationPassword)book.getWorksheet('Info')!.addRow(['Password:',applicationPassword]);
+    mergeInfoSheet(book.getWorksheet('Info')!,await this.readRows(id,'Info'));
+    const metadata = await this.google.request(
       id,
-      this.sheet(p) + "/values:batchUpdate",
-      "POST",
-      { valueInputOption: "RAW", data: updates },
+      this.sheet(p) +
+        "?fields=sheets(properties,conditionalFormats),namedRanges",
     );
+    const names=this.names.get(p.sheetId)||{};
+    const canonical={...metadata,sheets:(metadata.sheets||[]).map((sheet:any)=>({...sheet,properties:{...sheet.properties,title:Object.keys(names).find(key=>names[key]===sheet.properties.title)||sheet.properties.title}}))};
+    await this.google.request(id, this.sheet(p) + ":batchUpdate", "POST", {
+      requests: googleLayoutRequests(book, canonical,names),
+    });
     this.repo.saveProfile({
       ...this.repo.profile(id),
       lastSynced: Date.now(),

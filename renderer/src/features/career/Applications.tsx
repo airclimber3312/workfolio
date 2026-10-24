@@ -1,3 +1,4 @@
+import { jobRuleReasons } from "../../../../shared/careerRules";
 import { useMemo, useState } from "react";
 import DOMPurify from "dompurify";
 import {
@@ -6,16 +7,12 @@ import {
   Trash2,
   ExternalLink,
   Sparkles,
-  CheckCheck,
   FileDown,
-  Clipboard,
-  Upload,
-  ArrowLeft,
-  ArrowRight,
   Save,
 } from "lucide-react";
 import {
-  applicationStates,
+  applyStatuses as applicationStates,
+  careerProgress,
   blankApplication,
   type CareerApplication,
   type CareerProfile,
@@ -23,16 +20,53 @@ import {
   type CareerTemplate,
 } from "../../../../shared/career";
 import {
+  visibleLogHeaders,
+  displayDate,
+  profileToday,
+} from "../../../../shared/careerWorkbook";
+import {
   adjustedSalary,
+  bidSalaryLabel,
   salaryFromDescription,
 } from "../../../../shared/careerSalary";
 import { DateFilter } from "../../components/DateFilter";
 import { Field } from "./ProfileEditor";
-
 type Perform = (
   message: string,
   action: () => Promise<unknown>,
 ) => Promise<void>;
+function GridCell({
+  value,
+  onSave,
+  label,
+  type = "text",
+}: {
+  value: string;
+  onSave: (value: string) => void;
+  label: string;
+  type?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <input
+      className="career-grid-input"
+      aria-label={label}
+      type={type}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft !== value) onSave(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          setDraft(value);
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
 export function Applications({
   profile,
   applications,
@@ -44,332 +78,527 @@ export function Applications({
   refresh,
   onDirty,
 }: {
-  googleConnected: boolean;
   profile: CareerProfile;
   applications: CareerApplication[];
   documents: CareerDocument[];
   templates: CareerTemplate[];
+  googleConnected: boolean;
   busy: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
   onDirty: (dirty: boolean) => void;
 }) {
   const [query, setQuery] = useState(""),
-    [date, setDate] = useState(""),
+    [date, setDate] = useState(profileToday(profile)),
     [status, setStatus] = useState(""),
-    [validOnly, setValidOnly] = useState(false),
     [page, setPage] = useState(0),
     [selected, setSelected] = useState(""),
     [checks, setChecks] = useState<string[]>([]),
     [paste, setPaste] = useState<string | null>(null),
     [dirty, setDirty] = useState(false);
+  const reasons = jobRuleReasons(profile, applications);
+  const [anchor, setAnchor] = useState("");
   const filtered = useMemo(
       () =>
         applications.filter(
           (a) =>
             (!date || a.date === date) &&
             (!status || a.status === status) &&
-            (!validOnly || a.validity === "Valid") &&
             [a.title, a.company, a.stack, a.url, a.comment]
               .join(" ")
               .toLowerCase()
               .includes(query.toLowerCase()),
         ),
-      [applications, date, status, validOnly, query],
+      [applications, date, status, query],
     ),
-    pages = Math.max(1, Math.ceil(filtered.length / 25)),
+    pages = Math.max(1, Math.ceil(filtered.length / 50)),
     currentPage = Math.min(page, pages - 1),
-    visible = filtered.slice(currentPage * 25, (currentPage + 1) * 25);
-  const choose = (id: string) => {
-    if (dirty && !window.confirm("Discard unsaved application changes?"))
-      return;
+    visible = filtered.slice(currentPage * 50, (currentPage + 1) * 50),
+    job = applications.find((a) => a.id === selected);
+  const save = (a: CareerApplication, patch: Partial<CareerApplication>) =>
+    void perform("Application saved.", async () => {
+      await window.desktop.careerSaveApplication({ ...a, ...patch });
+      await refresh();
+    });
+  const select = (id: string) => {
+    if (dirty && !window.confirm("Discard unsaved detail edits?")) return;
     setSelected(id);
     setDirty(false);
     onDirty(false);
   };
-  const changeDirty = (value: boolean) => {
-    setDirty(value);
-    onDirty(value);
-  };
-  const selectedJob = applications.find((a) => a.id === selected);
+  const importRows = (text: string, html = "") =>
+    void perform("", async () => {
+      const count = await window.desktop.careerImportRows(
+        profile.id,
+        text,
+        html,
+      );
+      await refresh();
+      return (
+        count +
+        " jobs pasted. Red/struck-through links excluded when formatting is available."
+      );
+    });
+  const copy = (today = false) =>
+    void perform("Rows copied to clipboard.", () =>
+      window.desktop.careerCopyRows(
+        profile.id,
+        today
+          ? { date: profileToday(profile), headers: false }
+          : {
+              ids: checks.length ? checks : filtered.map((a) => a.id),
+              headers: false,
+            },
+      ),
+    );
   return (
-    <div className="career-applications">
-      <section className="card career-job-list">
-        <div className="card-heading">
-          <div className="section-title">
-            <h2>Applications</h2>
-            <DateFilter
-              value={date}
-              label="applications"
-              onChange={(v) => {
-                setDate(v);
+    <div className="career-sheet-workspace">
+      <section className="card">
+        <div className="career-grid-toolbar">
+          <h2>Application logs</h2>
+          <DateFilter
+            value={date}
+            label="applications"
+            onChange={(v) => {
+              setDate(v);
+              setPage(0);
+            }}
+          />
+          <button
+            onClick={() => {
+              setDate(profileToday(profile));
+              setPage(0);
+            }}
+          >
+            Today
+          </button>
+          <div className="search-box">
+            <Search size={14} />
+            <input
+              aria-label="Search applications"
+              placeholder="Search jobs"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
                 setPage(0);
               }}
             />
           </div>
-          <button
-            disabled={busy}
-            title="Add application"
-            aria-label="Add application"
-            onClick={() =>
-              void perform("Application added.", async () => {
-                if (
-                  dirty &&
-                  !window.confirm("Discard unsaved application changes?")
-                )
-                  return;
-                const draft = blankApplication(profile.id);
-                draft.title = "New application";
-                draft.company = "Company";
-                const a = await window.desktop.careerSaveApplication(draft);
-                setSelected(a.id);
-                changeDirty(false);
-                await refresh();
-              })
-            }
-          >
-            <Plus size={16} />
-          </button>
-        </div>
-        <div className="search-box">
-          <Search size={15} />
-          <input
-            aria-label="Search applications"
-            placeholder="Search company, title or stack…"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setPage(0);
-            }}
-          />
-        </div>
-        <div className="career-filters">
           <select
             aria-label="Filter application status"
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPage(0);
-            }}
+            onChange={(e) => setStatus(e.target.value)}
           >
             <option value="">All statuses</option>
             {applicationStates.map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={validOnly}
-              onChange={(e) => {
-                setValidOnly(e.target.checked);
-                setPage(0);
-              }}
-            />
-            Valid links only
-          </label>
+          <button
+            disabled={busy}
+            aria-label="Add application"
+            onClick={() =>
+              void perform("Application added.", async () => {
+                const a = blankApplication(profile.id);
+                a.title = "New application";
+                a.company = "To review";
+                a.date = date || profileToday(profile);
+                const saved = await window.desktop.careerSaveApplication(a);
+                select(saved.id);
+                await refresh();
+              })
+            }
+          >
+            <Plus size={14} />
+          </button>
         </div>
         <div className="career-actions">
           <button
             disabled={busy || !visible.length}
-            onClick={() =>
-              setChecks([...new Set([...checks, ...visible.map((a) => a.id)])])
-            }
+            onClick={() => setChecks(visible.map((a) => a.id))}
           >
             Select shown
           </button>
           <button
             disabled={busy || !checks.length}
             onClick={() =>
-              void perform("Selected job links checked.", async () => {
+              void perform("Links checked.", async () => {
                 await window.desktop.careerValidate(profile.id, checks);
                 await refresh();
               })
             }
           >
-            <CheckCheck size={14} />
-            Check ({checks.length})
+            Check selected
           </button>
           <button
-            title="Delete selected applications"
+            disabled={busy || !checks.length}
+            onClick={() =>
+              void perform("Salary batch queued.", () =>
+                window.desktop.careerBatchStart("salary", [profile.id], checks),
+              )
+            }
+          >
+            Generate salaries
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => {
+              const ids = filtered
+                .filter((a) => reasons.get(a.id)?.length)
+                .map((a) => a.id);
+              if (
+                ids.length &&
+                confirm(
+                  "Remove " +
+                    ids.length +
+                    " flagged rows? Exported files are kept.",
+                )
+              )
+                void perform("Flagged rows removed.", async () => {
+                  await window.desktop.careerBatchRemove(
+                    [profile.id],
+                    ids,
+                    true,
+                  );
+                  await refresh();
+                });
+            }}
+          >
+            Remove flagged rows
+          </button>
+          <button
+            disabled={busy || !checks.length}
+            onClick={() =>
+              void perform("Tailoring batch queued.", async () => {
+                await window.desktop.careerBatchStart(
+                  "tailor",
+                  [profile.id],
+                  checks,
+                );
+                await refresh();
+              })
+            }
+          >
+            Tailor selected
+          </button>
+          <button
             disabled={busy || !checks.length}
             onClick={() => {
               if (
                 window.confirm(
-                  "Delete " +
-                    checks.length +
-                    " selected applications and their local generated documents? Exported files and Google Sheet rows are kept.",
+                  "Delete selected local job history and generated document records? Files are kept.",
                 )
               )
-                void perform("Selected applications deleted.", async () => {
+                void perform("Selected jobs deleted.", async () => {
                   await window.desktop.careerDeleteApplications(
                     profile.id,
                     checks,
                   );
                   setChecks([]);
-                  changeDirty(false);
                   await refresh();
                 });
             }}
           >
-            <Trash2 size={14} />
+            <Trash2 size={13} />
+            Delete selected
           </button>
-          {checks.length > 0 && (
-            <button onClick={() => setChecks([])}>Clear selection</button>
-          )}
+          <button disabled={busy} onClick={() => copy(false)}>
+            Copy selected / shown
+          </button>
+          <button disabled={busy} onClick={() => copy(true)}>
+            Copy today
+          </button>
+          <button disabled={busy} onClick={() => setPaste("")}>
+            Paste rows
+          </button>
+          <small>
+            {filtered.length} jobs - Ctrl+V to paste spreadsheet rows directly
+          </small>
         </div>
-        <small>{filtered.length} jobs</small>
-        <div className="career-job-scroll">
-          {visible.map((a, i) => (
-            <div key={a.id}>
-              {(i === 0 || visible[i - 1].date !== a.date) && (
-                <div className="career-date-group">
-                  {new Date(a.date + "T12:00:00").toLocaleDateString("en-US", {
-                    dateStyle: "medium",
-                  })}
-                </div>
-              )}
-              <div
-                className={
-                  "career-job-row" + (selected === a.id ? " selected" : "")
-                }
-              >
-                <input
-                  type="checkbox"
-                  aria-label={"Select " + a.title}
-                  checked={checks.includes(a.id)}
-                  onChange={(e) =>
-                    setChecks(
-                      e.target.checked
-                        ? [...checks, a.id]
-                        : checks.filter((id) => id !== a.id),
-                    )
+        <div
+          className="career-grid-scroll"
+          tabIndex={0}
+          aria-label="Application spreadsheet"
+          onPaste={(e) => {
+            if ((e.target as HTMLElement).closest("textarea")) return;
+            const text = e.clipboardData.getData("text/plain");
+            if (
+              !text.includes("\t") &&
+              !text.includes("\n") &&
+              (e.target as HTMLElement).tagName === "INPUT"
+            )
+              return;
+            e.preventDefault();
+            importRows(text, e.clipboardData.getData("text/html"));
+          }}
+        >
+          <table className="career-log-grid">
+            <thead>
+              <tr>
+                <th />
+                <th />
+                <th>Career progress (app only)</th>
+                {visibleLogHeaders.map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((a, i) => (
+                <tr
+                  key={a.id}
+                  className={
+                    (a.id === selected ? "selected " : "") +
+                    (reasons.get(a.id)?.length ? "flagged" : "")
                   }
-                />
-                <button onClick={() => choose(a.id)}>
-                  <b>{a.title}</b>
-                  <span>{a.company}</span>
-                  <small>
-                    {a.stack || "No stack"} · {a.status}{" "}
-                    <i
-                      className={"career-validity " + a.validity.toLowerCase()}
+                >
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={"Select " + a.title}
+                      checked={checks.includes(a.id)}
+                      onClick={(e) => {
+                        const from = visible.findIndex((v) => v.id === anchor),
+                          to = i,
+                          range =
+                            e.shiftKey && from >= 0
+                              ? visible
+                                  .slice(
+                                    Math.min(from, to),
+                                    Math.max(from, to) + 1,
+                                  )
+                                  .map((v) => v.id)
+                              : [a.id];
+                        setChecks((old) =>
+                          old.includes(a.id)
+                            ? old.filter((id) => !range.includes(id))
+                            : [...new Set([...old, ...range])],
+                        );
+                        setAnchor(a.id);
+                      }}
+                      onChange={() => {}}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      onClick={() => select(a.id)}
+                      aria-label={"Review " + a.title}
                     >
-                      {a.validity}
-                    </i>
-                  </small>
-                </button>
-              </div>
-            </div>
-          ))}
+                      Review
+                    </button>
+                  </td>
+                  <td>
+                    <select
+                      aria-label={"Career progress " + a.id}
+                      value={a.progress}
+                      onChange={(e) =>
+                        save(a, {
+                          progress: e.target
+                            .value as CareerApplication["progress"],
+                        })
+                      }
+                    >
+                      {careerProgress.map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>{currentPage * 50 + i + 1}</td>
+                  <td>
+                    <GridCell
+                      key={a.date}
+                      label={"Date " + a.id}
+                      value={a.date}
+                      type="date"
+                      onSave={(v) => save(a, { date: v })}
+                    />
+                  </td>
+                  <td>
+                    <GridCell
+                      key={a.title}
+                      label={"Job title " + a.id}
+                      value={a.title}
+                      onSave={(v) => save(a, { title: v })}
+                    />
+                  </td>
+                  <td>
+                    <GridCell
+                      key={a.company}
+                      label={"Company " + a.id}
+                      value={a.company}
+                      onSave={(v) => save(a, { company: v })}
+                    />
+                  </td>
+                  <td>
+                    <GridCell
+                      key={a.url}
+                      label={"Application link " + a.id}
+                      value={a.url}
+                      onSave={(v) => save(a, { url: v })}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      className="career-description-cell"
+                      title={a.description}
+                      onClick={() => select(a.id)}
+                    >
+                      {a.description || "Add job description"}
+                    </button>
+                  </td>
+                  <td>
+                    <select
+                      aria-label={"Resume type " + a.id}
+                      value={a.stack}
+                      onChange={(e) => save(a, { stack: e.target.value })}
+                    >
+                      <option value="">Select resume type</option>
+                      {[
+                        ...new Set(
+                          [
+                            a.stack,
+                            ...profile.allowedStacks,
+                            ...profile.skills,
+                          ].filter(Boolean),
+                        ),
+                      ].map((value) => (
+                        <option key={value}>{value}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>{bidSalaryLabel(profile, a)}</td>
+                  <td>
+                    <select
+                      aria-label={"Apply status " + a.id}
+                      value={a.status}
+                      disabled={busy}
+                      onChange={(e) =>
+                        save(a, {
+                          status: e.target.value as CareerApplication["status"],
+                        })
+                      }
+                    >
+                      {applicationStates.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <GridCell
+                      key={a.comment}
+                      label={"Comment " + a.id}
+                      value={a.comment}
+                      onSave={(v) => save(a, { comment: v })}
+                    />
+                  </td>
+                  <td>
+                    {a.resumeUrl && (
+                      <button
+                        className="career-link"
+                        onClick={() =>
+                          void perform("", () =>
+                            window.desktop.careerOpenUrl(a.resumeUrl),
+                          )
+                        }
+                      >
+                        Resume PDF
+                      </button>
+                    )}
+                  </td>
+                  <td>
+                    {a.coverUrl && (
+                      <button
+                        className="career-link"
+                        onClick={() =>
+                          void perform("", () =>
+                            window.desktop.careerOpenUrl(a.coverUrl),
+                          )
+                        }
+                      >
+                        Cover letter PDF
+                      </button>
+                    )}
+                  </td>
+                  <td>
+                    {a.lastRunAt
+                      ? new Date(a.lastRunAt).toLocaleDateString("en-US")
+                      : ""}
+                  </td>
+                  <td title={reasons.get(a.id)?.join("; ")}>
+                    {reasons.get(a.id)?.join("; ") || a.error}
+                  </td>
+                  <td>{a.processingStatus}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
           {!visible.length && (
             <div className="career-empty">
-              Add a job or paste rows copied from your sheet.
+              Paste today's rows from your sheet, or add a job.
             </div>
           )}
         </div>
         <div className="career-pagination">
           <button
-            aria-label="Previous application page"
-            disabled={currentPage === 0}
+            disabled={!currentPage}
             onClick={() => setPage(currentPage - 1)}
           >
-            <ArrowLeft size={14} />
+            Previous
           </button>
           <small>
             {currentPage + 1} / {pages}
           </small>
           <button
-            aria-label="Next application page"
             disabled={currentPage + 1 === pages}
             onClick={() => setPage(currentPage + 1)}
           >
-            <ArrowRight size={14} />
-          </button>
-        </div>
-        <div className="career-actions">
-          <button disabled={busy} onClick={() => setPaste("")}>
-            <Upload size={13} />
-            Paste sheet rows
-          </button>
-          <button
-            disabled={busy}
-            onClick={() =>
-              void perform("Job rows copied, including headers.", () =>
-                window.desktop.careerCopyRows(profile.id),
-              )
-            }
-          >
-            <Clipboard size={13} />
-            Copy to sheet
+            Next
           </button>
         </div>
       </section>
-      <section className="card career-job-detail">
-        {selectedJob ? (
+      {job && (
+        <details className="card career-review-panel" open>
+          <summary>{job.title} ? tailoring & document review</summary>
           <ApplicationEditor
-            key={selectedJob.id + ":" + selectedJob.updatedAt}
+            key={job.id + ":" + job.updatedAt}
             profile={profile}
-            application={selectedJob}
-            documents={documents.filter(
-              (d) => d.applicationId === selectedJob.id,
-            )}
+            application={job}
+            documents={documents.filter((d) => d.applicationId === job.id)}
             templates={templates}
             googleConnected={googleConnected}
             busy={busy}
             perform={perform}
             refresh={refresh}
-            onDirty={changeDirty}
+            onDirty={(v) => {
+              setDirty(v);
+              onDirty(v);
+            }}
           />
-        ) : (
-          <div className="career-empty">
-            <Sparkles size={30} />
-            <h2>A focused application, every time.</h2>
-            <p>
-              Select a job to check its link, tailor documents and track your
-              next step.
-            </p>
-          </div>
-        )}
-      </section>
+        </details>
+      )}
       {paste !== null && (
         <div className="modal-backdrop">
-          <div
-            className="modal career-import"
-            role="dialog"
-            aria-label="Import sheet rows"
-          >
-            <h2>Paste rows from Google Sheets</h2>
+          <div className="modal career-import">
+            <h2>Paste spreadsheet rows</h2>
             <p>
-              Include the header row. Multiline and quoted cells are supported.
-              Existing rows match by Workfolio ID or link, title and date;
-              imports update matches.
+              Paste 15 columns with or without headers, or one job URL per row.
+              Direct Ctrl+V in the table also preserves red-link exclusion.
             </p>
             <textarea
-              rows={12}
+              rows={10}
               value={paste}
               onChange={(e) => setPaste(e.target.value)}
-              placeholder="Num&#9;Date&#9;Job Title&#9;Company Name&#9;Application Link…"
             />
             <div className="career-actions">
-              <button disabled={busy} onClick={() => setPaste(null)}>
-                Cancel
-              </button>
+              <button onClick={() => setPaste(null)}>Cancel</button>
               <button
-                className="primary"
-                disabled={busy || !paste.trim()}
-                onClick={() =>
-                  void perform("", async () => {
-                    const n = await window.desktop.careerImportRows(
-                      profile.id,
-                      paste,
-                    );
-                    setPaste(null);
-                    await refresh();
-                    return n + " job rows imported.";
-                  })
-                }
+                disabled={busy || !paste}
+                onClick={() => {
+                  importRows(paste);
+                  setPaste(null);
+                }}
               >
-                Import rows
+                Import
               </button>
             </div>
           </div>
@@ -685,7 +914,7 @@ function ApplicationEditor({
                   onDirty(false);
                   await refresh();
                   return r.syncError
-                    ? "Documents saved locally. Sheet sync failed: " +
+                    ? "Documents saved locally. Synchronization warning: " +
                         r.syncError
                     : "Resume and cover letter generated and saved.";
                 })
@@ -814,7 +1043,7 @@ function ApplicationEditor({
                   );
                   await refresh();
                   return uploaded.syncError
-                    ? "PDFs uploaded and links saved. Sheet sync failed: " +
+                    ? "PDFs uploaded and links saved. Synchronization warning: " +
                         uploaded.syncError
                     : "PDFs uploaded to Drive and document links saved.";
                 })
