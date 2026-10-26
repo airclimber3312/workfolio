@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
   applyStatuses,
@@ -15,7 +15,7 @@ export function SheetJobs({
   profiles,
   applications,
   tasks,
-  busy,
+  busy: externalBusy,
   perform,
   refresh,
   batchMode = true,
@@ -42,6 +42,14 @@ export function SheetJobs({
       ),
     ),
     [query, setQuery] = useState(""),
+    [searchAcrossDates, setSearchAcrossDates] = useState(false),
+    [searchBusy, setSearchBusy] = useState(false),
+    [searchError, setSearchError] = useState(""),
+    [searchResult, setSearchResult] = useState<{
+      key: string;
+      applications: CareerApplication[];
+      next: Record<string, number | null>;
+    }>(),
     [selected, setSelected] = useState<string[]>([]),
     [editing, setEditing] = useState<CareerApplication>(),
     [editingOriginal, setEditingOriginal] = useState<CareerApplication>(),
@@ -57,6 +65,14 @@ export function SheetJobs({
   const savedCopyPreference = batchMode
     ? batchAutoWorkflowAfterCopy
     : !!profiles[0]?.autoWorkflowAfterCopy;
+  const busy = externalBusy || searchBusy;
+  const searchSequence = useRef(0);
+  useEffect(
+    () => () => {
+      searchSequence.current++;
+    },
+    [],
+  );
   useEffect(() => {
     setRunAfterCopy(savedCopyPreference);
   }, [savedCopyPreference, batchMode, profiles[0]?.id]);
@@ -78,29 +94,114 @@ export function SheetJobs({
         ),
       [profiles, applications],
     );
-  const rows = applications.filter(
+  const searchKey = ids.join("|") + "\n" + query.trim().toLowerCase();
+  const currentSearch =
+    searchResult?.key === searchKey ? searchResult : undefined;
+  const liveJobs = new Map(applications.map((a) => [a.id, a]));
+  const searched = searchAcrossDates
+    ? (currentSearch?.applications || []).map((a) => {
+        const live = liveJobs.get(a.id);
+        return live && live.updatedAt >= a.updatedAt ? live : a;
+      })
+    : applications;
+  const rows = searched.filter(
     (a) =>
-      (!date || a.date === date) &&
+      (searchAcrossDates || a.date === date) &&
       (!onlyFailed ||
         a.processingStatus === "Failed" ||
         tasks.some((t) => t.applicationId === a.id && t.state === "Error")) &&
-      [a.title, a.company, a.stack, a.url]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
+      (searchAcrossDates ||
+        [a.title, a.company, a.stack, a.url]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.toLowerCase())),
   );
   const visible = rows.slice(page * 75, (page + 1) * 75),
     days = [...new Set(visible.map((a) => a.date))].sort().reverse(),
     selectedRows = rows.filter((a) => selected.includes(a.id)),
     selection = selected.length
       ? selectedRows.map((a) => a.id)
-      : date
+      : !searchAcrossDates && date
         ? rows.map((a) => a.id)
         : [];
+  useEffect(() => {
+    const ids = new Set(applications.map((app) => app.id));
+    setSearchResult((previous) =>
+      previous && previous.applications.some((app) => !ids.has(app.id))
+        ? {
+            ...previous,
+            applications: previous.applications.filter((app) =>
+              ids.has(app.id),
+            ),
+          }
+        : previous,
+    );
+  }, [applications]);
+  useEffect(() => {
+    setPage((previous) =>
+      Math.min(previous, Math.max(0, Math.ceil(rows.length / 75) - 1)),
+    );
+  }, [rows.length]);
   const activeTasks = tasks.filter(
     (t) => ids.includes(t.profileId) && ["Running", "Queued"].includes(t.state),
   );
   const hasActive = activeTasks.length > 0;
+  const hasMoreSearch =
+    !!currentSearch &&
+    Object.values(currentSearch.next).some((value) => value !== null);
+  const searchJobs = async (more = false) => {
+    if (busy || query.trim().length < 2 || !ids.length) return;
+    const sequence = ++searchSequence.current;
+    const previous = more ? currentSearch : undefined;
+    setSearchBusy(true);
+    setSearchError("");
+    try {
+      const results = await Promise.all(
+        profiles.map(async (profile) => {
+          if (previous?.next[profile.id] === null)
+            return { id: profile.id, result: null };
+          return {
+            id: profile.id,
+            result: await window.desktop.careerSearchJobs(
+              profile.id,
+              query.trim(),
+              previous?.next[profile.id] || 0,
+            ),
+          };
+        }),
+      );
+      if (sequence !== searchSequence.current) return;
+      const jobs = new Map(
+        (previous?.applications || []).map((a) => [a.id, a]),
+      );
+      const next = { ...previous?.next };
+      for (const { id, result } of results) {
+        if (!result) continue;
+        for (const app of result.applications) jobs.set(app.id, app);
+        next[id] = result.hasMore ? result.nextOffset : null;
+      }
+      setSearchResult({
+        key: searchKey,
+        applications: [...jobs.values()],
+        next,
+      });
+      if (!more) {
+        setPage(0);
+        setSelected([]);
+      } else setPage(Math.floor((previous?.applications.length || 0) / 75));
+      await refresh();
+    } catch (error) {
+      if (sequence === searchSequence.current)
+        setSearchError(
+          (error as Error).message.replace(
+            /^Error invoking remote method '[^']+': Error: /,
+            "",
+          ),
+        );
+    } finally {
+      if (sequence === searchSequence.current) setSearchBusy(false);
+    }
+  };
   const missingTemplates = profiles.some(
     (p) => !p.defaultResumeTemplate || !p.defaultCoverTemplate,
   );
@@ -137,7 +238,12 @@ export function SheetJobs({
         : selection;
       if (
         !targets.length &&
-        !(action === "workflow" && date && !selected.length)
+        !(
+          action === "workflow" &&
+          !searchAcrossDates &&
+          date &&
+          !selected.length
+        )
       )
         throw new Error("No matching job rows.");
       await window.desktop.careerBatchStart(
@@ -145,7 +251,10 @@ export function SheetJobs({
         ids,
         [...new Set(targets)],
         action === "workflow" && !failed
-          ? { date: date || undefined, allForDate: !selected.length && !!date }
+          ? {
+              date: searchAcrossDates ? undefined : date || undefined,
+              allForDate: !searchAcrossDates && !selected.length && !!date,
+            }
           : undefined,
       );
       await refresh();
@@ -223,7 +332,9 @@ export function SheetJobs({
             {batchMode && (
               <button
                 className="primary"
-                disabled={busy || hasActive || !ids.length || !date}
+                disabled={
+                  busy || hasActive || !ids.length || !date || searchAcrossDates
+                }
                 onClick={copyClipboard}
               >
                 Copy clipboard to selected profiles
@@ -371,7 +482,7 @@ export function SheetJobs({
             <h3>Links</h3>
             <button
               className="primary"
-              disabled={busy || hasActive || !date}
+              disabled={busy || hasActive || !date || searchAcrossDates}
               onClick={copyClipboard}
             >
               Copy clipboard for selected date
@@ -385,6 +496,7 @@ export function SheetJobs({
               type="date"
               aria-label={batchMode ? "Batch date" : "Job date"}
               value={date}
+              disabled={searchAcrossDates || busy}
               onChange={(e) => {
                 setDate(e.target.value);
                 setPage(0);
@@ -392,27 +504,49 @@ export function SheetJobs({
               }}
             />
           </label>
-          <button
-            onClick={() => {
-              setDate("");
-              setPage(0);
-              setSelected([]);
-            }}
-          >
-            All dates
-          </button>
+          <label className="native-check">
+            <input
+              type="checkbox"
+              checked={searchAcrossDates}
+              disabled={busy}
+              onChange={(e) => {
+                setSearchAcrossDates(e.target.checked);
+                setPage(0);
+                setSelected([]);
+                setSearchError("");
+              }}
+            />
+            Search across all dates
+          </label>
           <label>
             Search jobs
             <input
               aria-label="Search Google Sheet jobs"
               value={query}
+              disabled={busy}
+              maxLength={200}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && searchAcrossDates) {
+                  e.preventDefault();
+                  void searchJobs();
+                }
+              }}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setPage(0);
+                setSelected([]);
               }}
               placeholder="Title, company, stack or link"
             />
           </label>
+          {searchAcrossDates && (
+            <button
+              disabled={busy || query.trim().length < 2 || !ids.length}
+              onClick={() => void searchJobs()}
+            >
+              {searchBusy ? "Searching Sheets..." : "Search Sheets"}
+            </button>
+          )}
           <label className="native-check">
             <input
               type="checkbox"
@@ -425,10 +559,20 @@ export function SheetJobs({
             Failed jobs only
           </label>
         </div>
+        {searchAcrossDates && (
+          <p className="muted" role="status" aria-live="polite">
+            {searchBusy
+              ? "Searching Links and Links - old in Google Sheets; loading matching jobs only..."
+              : currentSearch
+                ? `${rows.length} matching jobs loaded${hasMoreSearch ? "; more matches available" : ""}. Check jobs to run actions across dates.`
+                : "Enter at least two characters and press Search Sheets. Only matching jobs are downloaded."}
+          </p>
+        )}
+        {!!searchError && <p role="alert">{searchError}</p>}
         <p className="muted">
           {selected.length
             ? `${selection.length} selected jobs`
-            : date
+            : !searchAcrossDates && date
               ? `${selection.length} jobs on the selected date`
               : "Select jobs or choose a date to run an action."}
         </p>
@@ -459,7 +603,9 @@ export function SheetJobs({
                 </select>
               </label>
               <button
-                disabled={busy || hasActive || !date || !ids.length}
+                disabled={
+                  busy || hasActive || !date || !ids.length || searchAcrossDates
+                }
                 onClick={() =>
                   void perform(
                     "Selected date sorted by tech stack.",
@@ -562,8 +708,9 @@ export function SheetJobs({
           <div className="native-empty">
             <h3>No jobs in this view</h3>
             <p>
-              Sync this date to read Google Sheets, or use Add links to insert
-              jobs for the selected day.
+              {searchAcrossDates
+                ? "Search Google Sheets to find matching jobs across dates."
+                : "Choose and sync a date, or copy clipboard rows for the selected day."}
             </p>
           </div>
         )}
@@ -834,6 +981,11 @@ export function SheetJobs({
               Next
             </button>
           </div>
+        )}
+        {searchAcrossDates && hasMoreSearch && (
+          <button disabled={busy} onClick={() => void searchJobs(true)}>
+            Load more matches
+          </button>
         )}
       </section>
       {editing && (

@@ -247,6 +247,55 @@ export class CareerRepository {
         a.profileId,
       );
   }
+  /** Clear only generation fields; never deserialize or rewrite the job description in JavaScript. */
+  clearGenerationResults(
+    profileId: string,
+    rows: { id: string; sheetRow: number; sheetTab: string }[],
+    kind: "salary" | "documents" | "all",
+  ) {
+    const patch: Record<string, unknown> = {
+      processingStatus: "Ready",
+      error: "",
+      lastRunAt: 0,
+    };
+    if (kind !== "documents")
+      Object.assign(patch, {
+        salaryText: "",
+        salaryMin: 0,
+        salaryMax: 0,
+        salarySource: "Not set",
+        salaryExplanation: "",
+      });
+    if (kind !== "salary")
+      Object.assign(patch, { resumeUrl: "", coverUrl: "" });
+    const args = Object.entries(patch).flatMap(([key, value]) => [
+      "$." + key,
+      value,
+    ]);
+    const pairs = Object.keys(patch)
+      .map(() => "?,?")
+      .join(",");
+    const update = this.db.connection.prepare(
+      `UPDATE career_applications SET data=json_set(data,${pairs},'$.sheetRow',?,'$.sheetTab',?,'$.updatedAt',?) WHERE id=? AND profile_id=?`,
+    );
+    this.db.transaction(() => {
+      for (const row of rows)
+        update.run(
+          ...(args as any[]),
+          row.sheetRow,
+          row.sheetTab,
+          Date.now(),
+          row.id,
+          profileId,
+        );
+      if (kind !== "salary" && rows.length)
+        this.db.connection
+          .prepare(
+            `DELETE FROM career_documents WHERE profile_id=? AND application_id IN (${rows.map(() => "?").join(",")})`,
+          )
+          .run(profileId, ...rows.map((row) => row.id));
+    });
+  }
   deleteApplications(profileId: string, ids: string[]) {
     const owns = this.db.connection.prepare(
         "SELECT json_extract(data,'$.url') AS url FROM career_applications WHERE id=? AND profile_id=?",

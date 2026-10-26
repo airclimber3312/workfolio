@@ -92,7 +92,7 @@ it("keeps original profile facts but uses exactly the selected HTML's camelCase 
   );
   const contract = resumeJsonContract(resume, cover, p);
   const response = contract.example;
-  response.data.observeAiInvestigationHtml = "Verified project bullet";
+  response.data.observeAiInvestigationAchievements = "Verified project bullet";
   let sent: any;
   const fetcher = vi.fn(async (_url, init) => {
     sent = JSON.parse(init.body);
@@ -474,4 +474,67 @@ it("rejects array and object AI fields even for names that previously implied fo
       }),
     ).rejects.toMatchObject({ code: "INVALID_MODEL_JSON" });
   }
+});
+
+it("keeps Aaron's active templates and every Done prompt example on the exact same text-only keys", () => {
+  const resume = fs.readFileSync(path.join(root, "resume.html"), "utf8"),
+    cover = fs.readFileSync(path.join(root, "cover-letter.html"), "utf8"),
+    prompt = fs.readFileSync(
+      path.join(root, "resume-cover-prompt.txt"),
+      "utf8",
+    );
+  const contract = resumeJsonContract(resume, cover, fixture().p);
+  const examples = [
+    ...prompt.matchAll(
+      /\{\n  "status": "Done",\n  "data": \{[\s\S]*?\n  \}\n\}/g,
+    ),
+  ].map((match) => JSON.parse(match[0]));
+  expect(examples.length).toBe(2);
+  for (const example of examples) {
+    expect(Object.keys(example.data).sort()).toEqual(
+      [...contract.fields].sort(),
+    );
+    expect(
+      Object.values(example.data).every((value) => typeof value === "string"),
+    ).toBe(true);
+  }
+  expect(contract.fields.some((key) => key.endsWith("Html"))).toBe(false);
+  expect(contract.fields).toContain("observeAiInvestigationAchievements");
+  expect(contract.fields.some((key) => /Achievement\d+$/.test(key))).toBe(
+    false,
+  );
+  expect(resume).toContain("white-space: pre-line");
+  expect(cover).toContain('class="content text-lines"');
+  expect(prompt).not.toContain("bold EVERY");
+});
+
+it("keeps all project bullets in one text value and preserves decoded JSON newlines", () => {
+  const { p, a } = fixture();
+  const resume = fs.readFileSync(path.join(root, "resume.html"), "utf8"),
+    cover = fs.readFileSync(path.join(root, "cover-letter.html"), "utf8"),
+    prompt = fs.readFileSync(
+      path.join(root, "resume-cover-prompt.txt"),
+      "utf8",
+    );
+  const line = prompt
+    .split("\n")
+    .find((line) => line.startsWith("Example of one field's JSON value: "))!;
+  const bullets = JSON.parse(
+    line.slice("Example of one field's JSON value: ".length),
+  );
+  expect(bullets).toBe(
+    "\u2022 Designed reliable service interfaces.\n\u2022 Improved operational visibility.",
+  );
+  const result = resumeJsonContract(resume, cover, p).example;
+  result.data.observeAiInvestigationAchievements = bullets;
+  const html = renderDocument(
+    p,
+    a,
+    generatedSchema.parse(result),
+    "resume",
+    resume,
+  );
+  expect(html).toContain(bullets);
+  expect(html).toContain("white-space: pre-line");
+  expect(html).not.toContain("Achievement1");
 });

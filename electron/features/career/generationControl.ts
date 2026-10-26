@@ -33,6 +33,7 @@ export const isRateLimitError = (error: unknown) => httpStatus(error) === 429;
 // Scope batch policy to its asynchronous request chain, including Google calls.
 export const generationControl = new AsyncLocalStorage<{
   onRateLimit?: (error: Error) => void;
+  logResponse?: (body: string, httpStatus: number) => Promise<void>;
   signal: AbortSignal;
 }>();
 

@@ -3,12 +3,15 @@ import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
   careerReadClipboard: () => ipcRenderer.invoke("career:clipboard:read"),
-  careerSnapshot: (id,options) => ipcRenderer.invoke("career:snapshot", id, options),
-  careerReadOverview: id => ipcRenderer.invoke("career:overview:read", id),
+  careerSnapshot: (id, options) =>
+    ipcRenderer.invoke("career:snapshot", id, options),
+  careerReadOverview: (id) => ipcRenderer.invoke("career:overview:read", id),
   careerSaveChoices: (choices) =>
     ipcRenderer.invoke("career:choices:save", choices),
   careerSyncDate: (id, date) =>
     ipcRenderer.invoke("career:date:sync", id, date),
+  careerSearchJobs: (id, query, offset) =>
+    ipcRenderer.invoke("career:jobs:search", id, query, offset),
   careerRefreshTab: (id, tab) =>
     ipcRenderer.invoke("career:tab:refresh", id, tab),
   careerReadPrivate: (id) => ipcRenderer.invoke("career:private", id),

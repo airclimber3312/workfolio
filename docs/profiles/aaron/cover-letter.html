@@ -87,6 +87,18 @@
       strong {
         color: #243e4b;
       }
+      .text-lines,
+      .project-achievements {
+        white-space: pre-line;
+      }
+      .project-technologies {
+        margin: 6px 0 10px;
+        font-size: 9pt;
+        color: #526575;
+      }
+      .project-achievements {
+        margin-bottom: 12px;
+      }
     </style>
   </head>
   <body>
@@ -95,17 +107,17 @@
       <div class="title">Staff Software Engineer</div>
       <div class="location-contact">
         San Mateo, CA, 94403<br />
-      alexlew899@yahoo.com | (805) 516-8048
-       | <a href="https://www.linkedin.com/in/aaron-lew-6b3418216/">LinkedIn</a>
-       | <a href="https://github.com/aaronlew02">GitHub</a>
+        alexlew899@yahoo.com | (805) 516-8048 |
+        <a href="https://www.linkedin.com/in/aaron-lew-6b3418216/">LinkedIn</a>
+        | <a href="https://github.com/aaronlew02">GitHub</a>
       </div>
     </div>
     <div class="letter-date">{{data.today}}</div>
     <div class="letter-label">Cover Letter</div>
-    <div class="content">{{data.coverLetterBody}}</div>
+    <div class="content text-lines">{{data.coverLetterText}}</div>
     <div class="closing">
       <div>Best Regards,</div>
-      <div class="signature-name">{{data.name}}</div>
+      <div class="signature-name">Aaron Lew</div>
       <div class="signature-title">Staff Software Engineer</div>
     </div>
   </body>

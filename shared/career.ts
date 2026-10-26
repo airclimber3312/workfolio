@@ -477,14 +477,26 @@ export interface CareerSnapshot {
 }
 export interface CareerAPI {
   careerReadClipboard(): Promise<{ text: string; html: string }>;
-  careerSnapshot(profile?: string, options?:{includeApplications?:boolean}): Promise<CareerSnapshot>;
-  careerReadOverview(profile:string):Promise<string[][]>;
+  careerSnapshot(
+    profile?: string,
+    options?: { includeApplications?: boolean },
+  ): Promise<CareerSnapshot>;
+  careerReadOverview(profile: string): Promise<string[][]>;
   careerSaveChoices(choices: CareerChoices): Promise<CareerChoices>;
   careerRefreshTab(
     profile: string,
     tab: "Overview" | "Blacklist" | "Info" | "Links",
   ): Promise<number | NativeSheetSummary>;
   careerSyncDate(profile: string, date: string): Promise<number>;
+  careerSearchJobs(
+    profile: string,
+    query: string,
+    offset?: number,
+  ): Promise<{
+    applications: CareerApplication[];
+    hasMore: boolean;
+    nextOffset: number;
+  }>;
   careerReadPrivate(profile: string): Promise<PrivateProfile>;
   careerProfileDocuments(profile: string): Promise<ProfileDocument[]>;
   careerImportProfileDocuments(profile: string): Promise<ProfileDocument[]>;

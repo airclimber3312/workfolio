@@ -1,6 +1,12 @@
+import { careerResponseLogger } from "./responseLog";
+import { emitCareerLog } from "./workerHost";
 import { profileTemplateValues } from "../../../shared/careerTemplateData";
 import { selectedProfileTemplates } from "../../../shared/careerJson";
-import { isCareerNotValid } from "./generationControl";
+import {
+  isCareerNotValid,
+  CareerNotValidError,
+  generationControl,
+} from "./generationControl";
 import { birthdayForSheet, ssnLastFour } from "../../../shared/careerIdentity";
 import { fileURLToPath } from "node:url";
 import {
@@ -72,12 +78,25 @@ export function registerCareer(
   handle: Handle,
   db: WorkspaceDatabase,
   window: () => BrowserWindow,
+  emitLog: (
+    message: string,
+    level?: "normal" | "debug",
+  ) => void | Promise<void> = emitCareerLog,
 ) {
+  const debug = (message: string) => {
+    if (!(db.settings() as { debug?: boolean } | undefined)?.debug) return;
+    try {
+      void Promise.resolve(emitLog(message, "debug")).catch(() => {});
+    } catch {
+      /* Diagnostics cannot interrupt work. */
+    }
+  };
   const repo = new CareerRepository(db),
-    google = new CareerGoogle(repo),
-    sheets = new NativeCareerSheets(repo, google),
+    google = new CareerGoogle(repo, debug),
+    sheets = new NativeCareerSheets(repo, google, { report: emitLog, debug }),
     busy = new Set<string>();
   const profileDocuments = new ProfileDocuments(repo);
+  const responseLogger = careerResponseLogger(repo, emitLog);
   // Discard credentials and configuration for the removed Google-user flow.
   db.transaction(() => {
     db.connection
@@ -258,6 +277,12 @@ export function registerCareer(
   handle("career:overview:read", (value) =>
     sheets.readOverview(uuid.parse(value)),
   );
+  handle("career:jobs:search", (value, query, offset) => {
+    const id = uuid.parse(value);
+    const term = z.string().trim().min(2).max(200).parse(query);
+    const start = z.number().int().min(0).max(1000000).default(0).parse(offset);
+    return locked(id, () => sheets.searchJobs(id, term, start));
+  });
   handle("career:snapshot", (value, optionsValue) => {
     const options = z
       .object({ includeApplications: z.boolean().optional() })
@@ -588,9 +613,7 @@ export function registerCareer(
     )
       throw new Error("The edited job does not match its original row.");
     return locked(a.profileId, async () => {
-      const old = choice
-        ? await sheets.readApplication(a.profileId, a.id)
-        : repo.application(a.profileId, a.id);
+      const old = repo.application(a.profileId, a.id, !!choice);
       const updated = choice ? { ...old, [choice]: a[choice] } : a;
       const baseline = expected || old;
       const desiredRow = applicationRow(updated, 0, repo.profile(a.profileId)),
@@ -609,7 +632,8 @@ export function registerCareer(
         changed,
         choice ? undefined : [baseline],
       );
-      if (!choice) await sheets.syncDate(a.profileId, a.date);
+      if (!choice && updated.date !== baseline.date)
+        await sheets.syncDate(a.profileId, a.date);
       return repo.application(a.profileId, a.id);
     });
   });
@@ -635,7 +659,31 @@ export function registerCareer(
     if (selection.headers) rows.unshift([...visibleLogHeaders]);
     await writeCareerClipboard(serializeTsv(rows, true));
   });
+  const invalidJobs = new Map<string, string>();
+  const directGenerations = new Set<string>();
+  const jobKey = (id: string, key: string) => id + ":" + key;
+  function markNotValid(id: string, key: string, reason: string) {
+    const message = reason || "This job does not fit this profile and prompt.";
+    invalidJobs.set(jobKey(id, key), message);
+    repo.saveApplication({
+      ...repo.application(id, key),
+      processingStatus: "Not Valid",
+      error: message,
+      lastRunAt: Date.now(),
+    });
+  }
+  function assertEligible(id: string, key: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const app = repo.application(id, key, true);
+    if (app.processingStatus === "Not Valid")
+      invalidJobs.set(jobKey(id, key), app.error);
+    if (invalidJobs.has(jobKey(id, key)))
+      throw new CareerNotValidError(
+        invalidJobs.get(jobKey(id, key)) || undefined,
+      );
+  }
   async function status(id: string, app: CareerApplication) {
+    if (app.processingStatus !== "Not Valid") assertEligible(id, app.id);
     await sheets.updateApplications(id, [app], [12, 13, 14]);
   }
   async function saveDocuments(
@@ -647,13 +695,14 @@ export function registerCareer(
     const d = repo.document(id),
       p = repo.profile(d.profileId),
       app = repo.application(p.id, d.applicationId);
+    assertEligible(p.id, d.applicationId, signal);
     await validateOutputFolder(p.outputFolder);
     if (!p.driveFolderId)
       throw new Error(
         "Set the Google Drive folder matching your local synced output folder in Edit connection.",
       );
     for (const kind of ["resume", "cover"] as const) {
-      signal?.throwIfAborted();
+      assertEligible(p.id, d.applicationId, signal);
       progress?.(
         kind === "resume"
           ? "Rendering and saving resume locally"
@@ -661,9 +710,9 @@ export function registerCareer(
       );
       const html = kind === "resume" ? d.resumeHtml : d.coverHtml;
       await saveProfileHtml(p.outputFolder, p, app, kind, html);
-      signal?.throwIfAborted();
+      assertEligible(p.id, d.applicationId, signal);
       const bytes = await printDocument(html);
-      signal?.throwIfAborted();
+      assertEligible(p.id, d.applicationId, signal);
       const file = await saveProfilePdf(p.outputFolder, p, app, kind, bytes);
       const saved = repo.document(id);
       repo.documentPaths(
@@ -683,6 +732,7 @@ export function registerCareer(
         bytes,
         signal,
       );
+      assertEligible(p.id, d.applicationId, signal);
       repo.documentDriveId(id, kind, remote.id);
       const field = kind === "resume" ? "resumeUrl" : "coverUrl",
         url = remote.url;
@@ -691,7 +741,7 @@ export function registerCareer(
         [field]: url,
       });
       await locked(p.id, async () => {
-        signal?.throwIfAborted();
+        assertEligible(p.id, d.applicationId, signal);
         try {
           await sheets.updateApplications(
             p.id,
@@ -725,10 +775,11 @@ export function registerCareer(
     manageStatus = true,
     reuseGenerated = false,
   ) {
-    signal?.throwIfAborted();
+    assertEligible(id, key, signal);
     progress?.("Reading job for resume and cover letter");
     const a = await locked(id, () => sheets.readApplication(id, key)),
       p = repo.profile(id);
+    assertEligible(id, key, signal);
     if (!a.description.trim())
       throw new Error("Add a job description before generating.");
     if (
@@ -797,7 +848,7 @@ export function registerCareer(
           signal,
           { resume, cover },
         );
-        signal?.throwIfAborted();
+        assertEligible(id, key, signal);
         document = repo.saveDocument({
           id: randomUUID(),
           profileId: id,
@@ -811,7 +862,7 @@ export function registerCareer(
         });
       }
       await saveDocuments(document.id, signal, progress);
-      signal?.throwIfAborted();
+      assertEligible(id, key, signal);
       if (manageStatus)
         await locked(id, () =>
           status(id, {
@@ -823,6 +874,19 @@ export function registerCareer(
         );
       return { document: repo.document(document.id), syncError: undefined };
     } catch (error) {
+      if (
+        isCareerNotValid(error) ||
+        isCareerNotValid(signal?.reason) ||
+        invalidJobs.has(jobKey(id, key))
+      ) {
+        const reason =
+          invalidJobs.get(jobKey(id, key)) ||
+          (isCareerNotValid(signal?.reason)
+            ? signal!.reason.message
+            : (error as Error).message);
+        markNotValid(id, key, reason);
+        error = new CareerNotValidError(reason);
+      }
       const failed = {
         ...repo.application(id, key),
         processingStatus: isCareerNotValid(error)
@@ -841,9 +905,24 @@ export function registerCareer(
       throw error;
     }
   }
-  handle("career:generate", (id, key) =>
-    generate(uuid.parse(id), uuid.parse(key)),
-  );
+  handle("career:generate", async (value, job) => {
+    const id = uuid.parse(value),
+      key = uuid.parse(job),
+      token = jobKey(id, key);
+    if (directGenerations.has(token))
+      throw new Error("This job is already generating.");
+    directGenerations.add(token);
+    const context = {
+      signal: new AbortController().signal,
+      logResponse: (body: string, status: number) =>
+        responseLogger(id, key, "documents", 1, body, status),
+    };
+    try {
+      return await generationControl.run(context, () => generate(id, key));
+    } finally {
+      directGenerations.delete(token);
+    }
+  });
   handle("career:drive:upload", (value) => {
     const d = repo.document(uuid.parse(value));
     return saveDocuments(d.id);
@@ -923,55 +1002,30 @@ export function registerCareer(
       selected = z.array(uuid).min(1).parse(selections),
       kind = z.enum(["salary", "documents", "all"]).parse(kindValue);
     for (const id of targets)
-      if (batch.active(id))
+      if (
+        batch.active(id) ||
+        [...directGenerations].some((key) => key.startsWith(id + ":"))
+      )
         throw new Error(
           "Wait for generation in this profile to finish before clearing results.",
         );
+    await batch.flushStatuses();
     for (const id of targets) {
       await locked(id, async () => {
         const apps = sheets
           .applications(id)
           .filter((a) => selected.includes(a.id));
-        for (const app of apps) {
-          const live = await sheets.readApplication(id, app.id);
-          const next = { ...live };
-          const fields: number[] = [];
-          next.processingStatus = "Ready";
-          next.error = "";
-          fields.push(13, 14);
-          if (kind !== "documents") {
-            Object.assign(next, {
-              salaryText: "",
-              salaryMin: 0,
-              salaryMax: 0,
-              salarySource: "Not set",
-              salaryExplanation: "",
-            });
-            fields.push(7);
-          }
-          if (kind !== "salary") {
-            Object.assign(next, {
-              resumeUrl: "",
-              coverUrl: "",
-              processingStatus: "Ready",
-              error: "",
-              lastRunAt: 0,
-            });
-            fields.push(10, 11, 12, 13, 14);
-          }
-          await sheets.updateApplications(id, [next], fields);
-          if (kind !== "salary")
-            repo.db.connection
-              .prepare(
-                "DELETE FROM career_documents WHERE profile_id=? AND application_id=?",
-              )
-              .run(id, app.id);
-        }
         batch.clearTasks(
           id,
           apps.map((a) => a.id),
           kind,
         );
+        const cleared = await sheets.clearGenerationResults(
+          id,
+          apps.map((app) => app.id),
+          kind,
+        );
+        for (const key of cleared) invalidJobs.delete(jobKey(id, key));
       });
     }
   });
@@ -1064,6 +1118,7 @@ export function registerCareer(
     });
   });
   const batch = registerCareerBatch(handle, repo, window, {
+    responseLogger,
     summary: (id) => sheets.summary(id),
     unlocked,
     locked,
@@ -1078,18 +1133,33 @@ export function registerCareer(
     generate: (id, key, signal, progress, reuse) =>
       generate(id, key, signal, progress, false, reuse),
     generationStatuses: (id, apps) =>
-      locked(id, () =>
-        sheets.updateApplications(
-          id,
-          apps.map((app) => ({
-            ...repo.application(id, app.id, true),
-            processingStatus: app.processingStatus,
-            error: app.error,
-            lastRunAt: app.lastRunAt,
-          })),
-          [12, 13, 14],
-        ),
-      ),
+      locked(id, () => {
+        const changes = apps.flatMap((app) => {
+          let live: CareerApplication;
+          try {
+            live = repo.application(id, app.id, true);
+          } catch {
+            return [];
+          }
+          // A queued status write must not resurrect a pre-clear or pre-invalid outcome.
+          if (
+            live.processingStatus !== app.processingStatus ||
+            live.lastRunAt !== app.lastRunAt ||
+            live.error !== app.error
+          )
+            return [];
+          const reason = invalidJobs.get(jobKey(id, app.id));
+          return [
+            {
+              ...live,
+              ...(reason
+                ? { processingStatus: "Not Valid" as const, error: reason }
+                : {}),
+            },
+          ];
+        });
+        return sheets.updateApplications(id, changes, [12, 13, 14]);
+      }),
     applications: (id, omitDescription) =>
       sheets.applications(id, omitDescription),
     append: (id, apps) => sheets.append(id, apps),
@@ -1103,18 +1173,25 @@ export function registerCareer(
     },
     reconcile: (id, key) => locked(id, () => sheets.readApplication(id, key)),
     salary: async (id, key, signal, progress) => {
-      signal?.throwIfAborted();
+      assertEligible(id, key, signal);
       const p = repo.profile(id),
         a = repo.application(id, key);
       progress?.("Generating salary");
-      const result = await generateSalary(
-        repo.secret("poe"),
-        p.salaryModel || p.generationModel || repo.config().model,
-        p,
-        a,
-        signal,
-      );
-      signal?.throwIfAborted();
+      let result;
+      try {
+        result = await generateSalary(
+          repo.secret("poe"),
+          p.salaryModel || p.generationModel || repo.config().model,
+          p,
+          a,
+          signal,
+        );
+      } catch (error) {
+        if (isCareerNotValid(error))
+          markNotValid(id, key, (error as Error).message);
+        throw error;
+      }
+      assertEligible(id, key, signal);
       progress?.("Saving salary to Google Sheets");
       const patch = {
         salaryText: "",
@@ -1127,7 +1204,7 @@ export function registerCareer(
       // Publish the generated value locally immediately; keep it if the remote write fails.
       repo.saveApplication({ ...repo.application(id, key), ...patch });
       await locked(id, async () => {
-        signal?.throwIfAborted();
+        assertEligible(id, key, signal);
         await sheets.updateApplications(
           id,
           [{ ...repo.application(id, key), ...patch }],

@@ -17,6 +17,7 @@ import {
   displayDate,
 } from "../../../shared/careerWorkbook";
 import { CareerSheetCache } from "./sheetCache";
+import { searchSheetPositions } from "./sheetSearch";
 const base = "https://sheets.googleapis.com/v4/spreadsheets/";
 const columnIndex = (name: string) =>
   [...name].reduce(
@@ -96,9 +97,21 @@ export class NativeCareerSheets {
   constructor(
     private repo: CareerRepository,
     private google: CareerGoogle,
-    private options: { now?: () => Date; chunkRows?: number } = {},
+    private options: {
+      now?: () => Date;
+      chunkRows?: number;
+      report?: (message: string) => void | Promise<void>;
+      debug?: (message: string) => void;
+    } = {},
   ) {
     this.cache = new CareerSheetCache(repo);
+  }
+  private trace(id: string, message: string) {
+    try {
+      this.options.debug?.(`[Sheets sync / ${id}] ${message}`);
+    } catch {
+      /* Diagnostics only. */
+    }
   }
   private sheet(id: string) {
     return this.repo.profile(id).sheetId;
@@ -158,6 +171,7 @@ export class NativeCareerSheets {
       );
   }
   async tabs(id: string) {
+    this.trace(id, "loading workbook tab metadata");
     const metadata = await this.google.request(
         id,
         this.url(id) +
@@ -173,6 +187,12 @@ export class NativeCareerSheets {
       );
     const context: Context = { metadata, names, revision: "" };
     this.contexts.set(id, context);
+    this.trace(
+      id,
+      `metadata ready: ${Object.entries(names)
+        .map(([kind, title]) => `${kind}=${title}`)
+        .join(", ")}`,
+    );
     return context;
   }
   private async version(id: string) {
@@ -214,6 +234,10 @@ export class NativeCareerSheets {
     const key = id + "|" + title + "|" + first + last + "|" + render,
       learned = this.readSizes.get(key);
     if (learned && end - start + 1 > learned) {
+      this.trace(
+        id,
+        `${title}!${first}${start}:${last}${end}: using learned response limit of ${learned} rows`,
+      );
       const all: string[][] = [];
       for (let at = start; at <= end; at += learned) {
         const lastRow = Math.min(end, at + learned - 1),
@@ -235,10 +259,18 @@ export class NativeCareerSheets {
       );
       return strings(result.values || []);
     } catch (error) {
+      this.trace(
+        id,
+        `${title}!${first}${start}:${last}${end}: read failed (${(error as Error).message}); ${/API response exceeds/.test((error as Error).message) ? "splitting oversized range" : "propagating error"}`,
+      );
       if (
         /API response exceeds/.test((error as Error).message) &&
         end > start
       ) {
+        this.trace(
+          id,
+          `${title}: value rows ${start}-${end} exceed response limit; splitting range`,
+        );
         this.readSizes.set(key, Math.max(1, Math.floor((end - start + 1) / 2)));
         const middle = Math.floor((start + end) / 2),
           left = await this.range(
@@ -303,7 +335,14 @@ export class NativeCareerSheets {
       count,
       context.revision,
     );
-    if (typeof cached === "number") return cached;
+    if (typeof cached === "number") {
+      this.trace(id, `${title}: used-row bound cache HIT (${cached} rows)`);
+      return cached;
+    }
+    this.trace(
+      id,
+      `${title}: used-row bound cache MISS; scanning A:E over ${count} grid rows`,
+    );
     let last = 1;
     for (let start = 1; start <= count; start += 4000) {
       const end = Math.min(count, start + 3999),
@@ -356,6 +395,10 @@ export class NativeCareerSheets {
         cached === undefined
           ? await this.range(id, title, start, end, first, last)
           : (cached as string[][]);
+      this.trace(
+        id,
+        `${title}!${first}${start}:${last}${end}: values cache ${cached === undefined ? "MISS, downloaded" : "HIT"}; ${rows.length} rows`,
+      );
       if (cached === undefined && title !== context.names.Overview)
         this.cache.put(
           id,
@@ -398,16 +441,23 @@ export class NativeCareerSheets {
     title: string,
     start: number,
     end: number,
+    resolved?: Map<number, Map<number, string>>,
+    spans?: { start: number; end: number }[],
   ): Promise<number[]> {
     try {
+      const ranges = (spans || [{ start, end }]).flatMap((span) => [
+        quotedTab(title) + "!A" + span.start + ":E" + span.end,
+        quotedTab(title) + "!K" + span.start + ":L" + span.end,
+      ]);
       const result = await this.google.request(
         id,
         this.url(id) +
           "?includeGridData=true&ranges=" +
-          encodeURIComponent(quotedTab(title) + "!A" + start + ":L" + end) +
+          ranges.map((range) => encodeURIComponent(range)).join("&ranges=") +
           "&fields=sheets.data(startRow,startColumn,rowData.values(hyperlink,userEnteredValue.formulaValue,textFormatRuns.format,effectiveFormat(backgroundColor,backgroundColorStyle,textFormat(strikethrough,foregroundColor,foregroundColorStyle))))",
       );
       const red: number[] = [];
+      const links = resolved || new Map<number, Map<number, string>>();
       for (const sheet of result.sheets || [])
         for (const block of sheet.data || [])
           for (const [index, row] of (block.rowData || []).entries()) {
@@ -421,15 +471,12 @@ export class NativeCareerSheets {
                 /^=HYPERLINK\(\s*"([^"]+)"/i.exec(
                   cell.userEnteredValue?.formulaValue || "",
                 )?.[1];
-              if (target && /^https?:\/\//i.test(target))
-                this.cache.patch(
-                  id,
-                  this.sheet(id),
-                  title,
-                  (block.startRow ?? start - 1) + index + 1,
-                  at,
-                  [[target]],
-                );
+              if (target && /^https?:\/\//i.test(target)) {
+                const row = (block.startRow ?? start - 1) + index + 1;
+                const cells = links.get(row) || new Map<number, string>();
+                cells.set(at, target);
+                links.set(row, cells);
+              }
             }
             const theme =
               this.context(id).metadata.properties?.spreadsheetTheme
@@ -471,15 +518,44 @@ export class NativeCareerSheets {
             );
             if (marked) red.push((block.startRow ?? start - 1) + index + 1);
           }
+      if (!resolved) this.cache.patchLinks(id, this.sheet(id), title, links);
       return red;
     } catch (error) {
+      if (
+        /API response exceeds/.test((error as Error).message) &&
+        spans &&
+        spans.length > 1
+      ) {
+        const middle = Math.floor(spans.length / 2);
+        const left = spans.slice(0, middle),
+          right = spans.slice(middle);
+        return (
+          await this.redBlock(
+            id,
+            title,
+            left[0].start,
+            left.at(-1)!.end,
+            resolved,
+            left,
+          )
+        ).concat(
+          await this.redBlock(
+            id,
+            title,
+            right[0].start,
+            right.at(-1)!.end,
+            resolved,
+            right,
+          ),
+        );
+      }
       if (
         /API response exceeds/.test((error as Error).message) &&
         end > start
       ) {
         const middle = Math.floor((start + end) / 2);
-        return (await this.redBlock(id, title, start, middle)).concat(
-          await this.redBlock(id, title, middle + 1, end),
+        return (await this.redBlock(id, title, start, middle, resolved)).concat(
+          await this.redBlock(id, title, middle + 1, end, resolved),
         );
       }
       throw error;
@@ -510,6 +586,10 @@ export class NativeCareerSheets {
           cached === undefined
             ? await this.redBlock(id, title, start, end)
             : (cached as number[]);
+      this.trace(
+        id,
+        `${title}!A${start}:E${end},K${start}:L${end}: formatting cache ${cached === undefined ? "MISS" : "HIT"}; ${rows.length} red markers`,
+      );
       if (cached === undefined)
         this.cache.put(
           id,
@@ -724,8 +804,11 @@ export class NativeCareerSheets {
     force = false,
     linksOnly = false,
   ): Promise<NativeSheetSummary> {
+    const began = performance.now();
+    this.trace(id, `FULL SYNC START; force=${force}; linksOnly=${linksOnly}`);
     let context = await this.tabs(id);
     context.revision = await this.version(id);
+    const metadataDone = performance.now();
     if (force)
       this.cache.invalidate(
         id,
@@ -799,32 +882,30 @@ export class NativeCareerSheets {
           ? saved?.overview || []
           : await this.values(id, context.names.Overview, "A:F");
       const reds = new Map<string, Set<number>>();
+      const valuesDone = performance.now();
       for (const [title, rows] of [
         [context.names.Links, current],
         [context.names["Links - old"], old],
       ] as [string, string[][]][])
         reds.set(title, await this.redRows(id, title, rows.length));
       // Grid hyperlinks may have display labels; retain their actual destinations.
-      current = current.map(
-        (row, i) =>
-          this.cache.row(
-            id,
-            this.sheet(id),
-            context.names.Links,
-            i + 1,
-            context.revision,
-          ) || row,
-      );
-      old = old.map(
-        (row, i) =>
-          this.cache.row(
-            id,
-            this.sheet(id),
-            context.names["Links - old"],
-            i + 1,
-            context.revision,
-          ) || row,
-      );
+      current =
+        this.cache.values(
+          id,
+          this.sheet(id),
+          context.names.Links,
+          "values:A:O",
+          context.revision,
+        ) || current;
+      old =
+        this.cache.values(
+          id,
+          this.sheet(id),
+          context.names["Links - old"],
+          "values:A:O",
+          context.revision,
+        ) || old;
+      const formattingDone = performance.now();
       const common = blacklist
           .slice(2)
           .map((row) => (row[0] || "").trim())
@@ -907,8 +988,20 @@ export class NativeCareerSheets {
           archiveCutoff: cutoff,
         });
       }
+      if (this.options.report)
+        try {
+          await this.options.report(
+            `Full sheet sync / ${this.repo.profile(id).preferredName || this.repo.profile(id).name}: ${apps.length} jobs; metadata/auth ${Math.round(metadataDone - began)} ms; values/archive ${Math.round(valuesDone - metadataDone)} ms; formatting/cache ${Math.round(formattingDone - valuesDone)} ms; local import ${Math.round(performance.now() - formattingDone)} ms; total ${Math.round(performance.now() - began)} ms.`,
+          );
+        } catch {
+          /* Timing diagnostics must not fail a successful sync. */
+        }
       return this.summary(id)!;
     } catch (error) {
+      this.trace(
+        id,
+        `FULL SYNC FAILED after ${Math.round(performance.now() - began)} ms: ${(error as Error).message}`,
+      );
       const summary = this.summary(id);
       if (summary) this.store(id, { ...summary, loading: undefined });
       throw error;
@@ -948,46 +1041,255 @@ export class NativeCareerSheets {
     }
     return result;
   }
-  /** Read a lightweight row index; download descriptions and other cells only for the chosen day. */
-  async syncDate(id: string, date: string) {
-    if (!linkDate(date)) throw new Error("Choose a valid date.");
+  async searchJobs(id: string, query: string, offset = 0) {
+    if (
+      query.trim().length < 2 ||
+      query.length > 200 ||
+      !Number.isInteger(offset) ||
+      offset < 0
+    )
+      throw new Error("Enter at least two characters to search jobs.");
+    const began = performance.now();
+    this.trace(
+      id,
+      `ALL-DATE SEARCH START; offset=${offset}; query length=${query.trim().length}`,
+    );
     const context = await this.tabs(id);
     context.revision = await this.version(id);
+    const revision = context.revision;
+    const sources = [context.names.Links, context.names["Links - old"]]
+      .filter(Boolean)
+      .map((title) => ({
+        title,
+        rowCount: this.property(id, title)?.gridProperties?.rowCount || 1000,
+      }));
+    let result: Awaited<ReturnType<typeof searchSheetPositions>>;
+    try {
+      result = await searchSheetPositions({
+        profileId: id,
+        sheetId: this.sheet(id),
+        metadata: context.metadata,
+        sources,
+        query: query.trim(),
+        offset,
+        limit: 75,
+        google: this.google,
+        trace: (message) => this.trace(id, message),
+      });
+    } finally {
+      // Helper-only writes should not invalidate otherwise current job/editor caches.
+      await this.changed(id, revision);
+    }
+    const existing = this.repo.applications(id, true),
+      selected: CareerApplication[] = [];
+    for (const source of sources) {
+      const positions = result.positions.filter(
+        (p) => p.title === source.title,
+      );
+      const rows = new Map<number, string[]>(),
+        red = new Set<number>();
+      const spans = groups(positions.map((p) => p.row - 1)).map((group) => ({
+        start: group.start + 1,
+        end: group.end,
+      }));
+      const readMatches = async (batch: typeof spans): Promise<void> => {
+        if (!batch.length) return;
+        if (batch.length === 1) {
+          const span = batch[0],
+            values = await this.range(id, source.title, span.start, span.end);
+          values.forEach((row, index) => rows.set(span.start + index, row));
+          return;
+        }
+        const params = new URLSearchParams({
+          valueRenderOption: "FORMATTED_VALUE",
+          fields: "valueRanges(values)",
+        });
+        for (const span of batch)
+          params.append(
+            "ranges",
+            quotedTab(source.title) + "!A" + span.start + ":O" + span.end,
+          );
+        try {
+          const response = await this.google.request(
+            id,
+            this.url(id) + "/values:batchGet?" + params,
+          );
+          batch.forEach((span, i) =>
+            strings(response.valueRanges?.[i]?.values || []).forEach(
+              (row, index) => rows.set(span.start + index, row),
+            ),
+          );
+        } catch (error) {
+          if (!/API response exceeds/.test((error as Error).message))
+            throw error;
+          const middle = Math.floor(batch.length / 2);
+          await readMatches(batch.slice(0, middle));
+          await readMatches(batch.slice(middle));
+        }
+      };
+      for (let offset = 0; offset < spans.length; offset += 16) {
+        const batch = spans.slice(offset, offset + 16);
+        const links = new Map<number, Map<number, string>>();
+        const [, marked] = await Promise.all([
+          readMatches(batch),
+          this.redBlock(
+            id,
+            source.title,
+            batch[0].start,
+            batch.at(-1)!.end,
+            links,
+            batch,
+          ),
+        ]);
+        for (const at of marked) red.add(at);
+        for (const [at, cells] of links) {
+          const row = rows.get(at);
+          if (row) for (const [column, url] of cells) row[column] = url;
+        }
+      }
+      let dateIndex: string[][] | undefined;
+      for (const position of positions) {
+        const row = rows.get(position.row);
+        if (!row || !row[4]) continue;
+        if (!linkDate(row[1] || "")) {
+          dateIndex ??= await this.range(
+            id,
+            source.title,
+            1,
+            Math.max(...positions.map((p) => p.row)),
+            "B",
+            "C",
+          );
+          for (let at = position.row - 1; at >= 0; at--) {
+            const date =
+              linkDate(dateIndex[at]?.[0] || "") ||
+              linkDate(dateIndex[at]?.[1] || "");
+            if (date) {
+              row[1] = date;
+              break;
+            }
+          }
+        }
+        const candidates = existing
+          .filter((a) => !selected.some((s) => s.id === a.id))
+          .sort(
+            (a, b) =>
+              Number(
+                b.sheetTab === source.title && b.sheetRow === position.row,
+              ) -
+              Number(
+                a.sheetTab === source.title && a.sheetRow === position.row,
+              ),
+          );
+        const parsed = importLogRows(
+          id,
+          [visibleLogHeaders.map(String), row],
+          candidates,
+          {
+            allowLarge: true,
+            preserveRows: true,
+            date: this.today(id),
+            sheetTitle: source.title,
+          },
+        )[0];
+        if (!parsed) continue;
+        selected.push({
+          ...parsed,
+          sheetTab: source.title,
+          sheetRow: position.row,
+          archived: source.title === context.names["Links - old"],
+          excluded: red.has(position.row),
+        });
+      }
+    }
+    await this.writeCacheChanges(
+      selected.map((app) => () => this.repo.saveApplication(app)),
+    );
+    const before = this.summary(id);
+    const all = new Map(this.applications(id, true).map((a) => [a.id, a]));
+    for (const app of selected) all.set(app.id, app);
+    this.store(id, {
+      ...before,
+      sourceSheetId: this.sheet(id),
+      titles: context.names,
+      overview: before?.overview || [],
+      applicationIds: [...all.keys()],
+      redCount: [...all.values()].filter((a) => a.excluded).length,
+      loadedAt: Date.now(),
+      commonDiffers: before?.commonDiffers || false,
+      currentCount: [...all.values()].filter((a) => !a.archived).length,
+      archivedCount: [...all.values()].filter((a) => a.archived).length,
+    });
+    const order = new Map(
+      result.positions.map((p, i) => [p.title + ":" + p.row, i]),
+    );
+    selected.sort(
+      (a, b) =>
+        order.get(a.sheetTab + ":" + a.sheetRow)! -
+        order.get(b.sheetTab + ":" + b.sheetRow)!,
+    );
+    this.trace(
+      id,
+      `ALL-DATE SEARCH COMPLETE; ${selected.length} jobs fetched; total ${Math.round(performance.now() - began)} ms; full-sheet sync not used`,
+    );
+    return {
+      applications: selected.map((a) => ({ ...a, description: "" })),
+      hasMore: result.hasMore,
+      nextOffset: result.nextOffset,
+    };
+  }
+  /** Read a lightweight row index; download descriptions and other cells only for the chosen day. */
+  async syncDate(id: string, date: string) {
+    const began = performance.now();
+    this.trace(
+      id,
+      `DATE SYNC START ${date}; only this date's job rows requested`,
+    );
+    if (!linkDate(date)) throw new Error("Choose a valid date.");
+    const [context, revision] = await Promise.all([
+      this.tabs(id),
+      this.version(id),
+    ]);
+    context.revision = revision;
+    this.trace(
+      id,
+      `DATE SYNC ${date}: metadata/auth ready after ${Math.round(performance.now() - began)} ms; revision=${revision || "unavailable (revision cache disabled)"}`,
+    );
+    const metadataDone = performance.now();
+    let indexesDone = 0;
+    let indexMs = 0;
     const before = this.summary(id),
       existing = this.repo
-        .applications(id)
+        .applications(id, true)
         .sort(
           (a, b) =>
             a.sheetTab.localeCompare(b.sheetTab) || a.sheetRow - b.sheetRow,
         ),
-      old = this.applications(id),
+      old = this.applications(id, true),
       selected: CareerApplication[] = [];
+    this.trace(
+      id,
+      `DATE SYNC ${date}: loaded ${existing.length} existing job identities and ${old.length} cached jobs in ${Math.round(performance.now() - metadataDone)} ms`,
+    );
     this.loading.set(id, { tab: "Links / " + date, rows: 0, total: 0 });
     try {
-      for (const [title, archived] of [
-        [context.names.Links, false],
-        [context.names["Links - old"], true],
-      ] as [string, boolean][]) {
-        if (!title) continue;
-        const count =
-          this.property(id, title)?.gridProperties?.rowCount || 1000;
-        const matching: number[] = [];
-        // Column B already indexes date sections. Cache only these small values,
-        // never descriptions or formatting from unrelated dates.
-        for (let start = 1; start <= count; start += 20000) {
-          const end = Math.min(count, start + 19999);
-          let index = this.cache.get(
-            id,
-            this.sheet(id),
-            title,
-            "values:B:B",
-            start,
-            end,
-            context.revision,
-          ) as string[][] | undefined;
-          if (!index) {
-            index = await this.range(id, title, start, end, "B", "B");
-            this.cache.put(
+      const sources = await Promise.all(
+        (
+          [
+            [context.names.Links, false],
+            [context.names["Links - old"], true],
+          ] as [string, boolean][]
+        ).map(async ([title, archived]) => {
+          if (!title) return undefined;
+          const count =
+            this.property(id, title)?.gridProperties?.rowCount || 1000;
+          const matching: number[] = [];
+          const indexBegan = performance.now();
+          // Column B already indexes date sections. Cache only these small values,
+          // never descriptions or formatting from unrelated dates.
+          for (let start = 1; start <= count; start += 20000) {
+            const end = Math.min(count, start + 19999);
+            let index = this.cache.get(
               id,
               this.sheet(id),
               title,
@@ -995,48 +1297,94 @@ export class NativeCareerSheets {
               start,
               end,
               context.revision,
-              index,
+            ) as string[][] | undefined;
+            this.trace(
+              id,
+              `${title}!B${start}:B${end}: date-index cache ${index ? "HIT" : "MISS"}; locating ${date}`,
             );
+            if (!index) {
+              index = await this.range(id, title, start, end, "B", "B");
+              this.cache.put(
+                id,
+                this.sheet(id),
+                title,
+                "values:B:B",
+                start,
+                end,
+                context.revision,
+                index,
+              );
+            }
+            index.forEach((row, i) => {
+              if (linkDate(row[0] || "") === date) matching.push(start + i);
+            });
+            // Values responses omit trailing empty rows: do not scan unused grid capacity.
+            if (index.length < end - start + 1) break;
           }
-          index.forEach((row, i) => {
-            if (linkDate(row[0] || "") === date) matching.push(start + i);
-          });
-          // Values responses omit trailing empty rows: do not scan unused grid capacity.
-          if (index.length < end - start + 1) break;
-        }
-        const rows: string[][] = [visibleLogHeaders.map(String)],
-          rowNumbers: number[] = [],
-          red = new Set<number>();
-        for (const group of groups(matching.map((n) => n - 1))) {
-          for (let at = group.start; at < group.end; at += 128) {
-            const end = Math.min(group.end, at + 128);
-            const [block, marked] = await Promise.all([
-              this.range(id, title, at + 1, end),
-              this.redBlock(id, title, at + 1, end),
-            ]);
-            for (const n of marked) red.add(n);
-            for (let k = 0; k < block.length; k++) {
-              let row = block[k];
-              if (
-                [4, 10, 11].some(
-                  (c) => row[c] && !/^(https?|file):\/\//i.test(row[c]),
+          indexMs += performance.now() - indexBegan;
+          indexesDone++;
+          this.trace(
+            id,
+            `${title}: date index complete in ${Math.round(performance.now() - indexBegan)} ms; ${matching.length} matching job rows for ${date}; ${groups(matching.map((n) => n - 1)).length} contiguous ranges`,
+          );
+          const rows: string[][] = [visibleLogHeaders.map(String)],
+            rowNumbers: number[] = [],
+            red = new Set<number>();
+          for (const group of groups(matching.map((n) => n - 1))) {
+            for (let at = group.start; at < group.end; at += 128) {
+              const end = Math.min(group.end, at + 128);
+              const resolved = new Map<number, Map<number, string>>();
+              const chunkBegan = performance.now();
+              this.trace(
+                id,
+                `${title}: loading date chunk A${at + 1}:O${end} plus formatting A:E,K:L`,
+              );
+              const [block, marked] = await Promise.all([
+                this.range(id, title, at + 1, end),
+                this.redBlock(id, title, at + 1, end, resolved),
+              ]);
+              for (const n of marked) red.add(n);
+              for (let k = 0; k < block.length; k++) {
+                let row = block[k];
+                for (const [column, target] of resolved.get(at + k + 1) || [])
+                  row[column] = target;
+                if (
+                  [4, 10, 11].some(
+                    (c) => row[c] && !/^(https?|file):\/\//i.test(row[c]),
+                  )
                 )
-              )
-                row = await this.resolveLinks(id, title, at + k + 1, row);
-              rows.push(row);
-              rowNumbers.push(at + k + 1);
+                  row = await this.resolveLinks(id, title, at + k + 1, row);
+                rows.push(row);
+                rowNumbers.push(at + k + 1);
+              }
+              this.trace(
+                id,
+                `${title}: date chunk rows ${at + 1}-${end} finished in ${Math.round(performance.now() - chunkBegan)} ms; ${block.length} rows, ${resolved.size} rows with resolved hyperlinks, ${marked.length} red markers`,
+              );
             }
           }
-        }
+          return { title, archived, rows, rowNumbers, red };
+        }),
+      );
+      const networkDone = performance.now();
+      for (const source of sources) {
+        if (!source) continue;
+        const { title, archived, rows, rowNumbers, red } = source;
+        const importBegan = performance.now();
+        this.trace(
+          id,
+          `${title}: importing ${rows.length - 1} downloaded rows into job records`,
+        );
         const parsed = importLogRows(
           id,
           rows,
           existing.filter((a) => !selected.some((b) => b.id === a.id)),
           { preserveRows: true, allowLarge: true, date, sheetTitle: title },
         );
-        const bindings = this.bind(rows, parsed, title);
+        const bindings = this.bind(rows, parsed, title),
+          byId = new Map(parsed.map((app) => [app.id, app]));
         for (const binding of bindings) {
-          const app = parsed.find((a) => a.id === binding.id)!;
+          const app = byId.get(binding.id)!;
           const sheetRow = rowNumbers[binding.row - 2];
           if (!sheetRow) continue;
           const saved = {
@@ -1046,11 +1394,26 @@ export class NativeCareerSheets {
             archived,
             excluded: red.has(sheetRow),
           };
-          this.repo.saveApplication(saved);
           selected.push(saved);
         }
+        this.trace(
+          id,
+          `${title}: import/bind complete; ${parsed.length} jobs in ${Math.round(performance.now() - importBegan)} ms`,
+        );
       }
+      const cacheBegan = performance.now();
+      this.trace(
+        id,
+        `DATE SYNC ${date}: saving ${selected.length} jobs to local cache in groups of 32`,
+      );
+      await this.writeCacheChanges(
+        selected.map((app) => () => this.repo.saveApplication(app)),
+      );
       const all = [...old.filter((a) => a.date !== date), ...selected];
+      this.trace(
+        id,
+        `DATE SYNC ${date}: local job writes complete in ${Math.round(performance.now() - cacheBegan)} ms; storing summary for ${all.length} total cached jobs`,
+      );
       this.store(id, {
         titles: context.names,
         overview: before?.overview || [],
@@ -1066,7 +1429,44 @@ export class NativeCareerSheets {
         currentCount: all.filter((a) => !a.archived).length,
         archivedCount: all.filter((a) => a.archived).length,
       });
+      if (this.options.report)
+        try {
+          await this.options.report(
+            "Links sync / " +
+              (this.repo.profile(id).preferredName ||
+                this.repo.profile(id).name) +
+              " / " +
+              date +
+              ": " +
+              selected.length +
+              " jobs; metadata/auth " +
+              Math.round(metadataDone - began) +
+              " ms; date indexes " +
+              Math.round(indexMs) +
+              " ms total across " +
+              indexesDone +
+              " tabs; rows/formatting network " +
+              Math.round(networkDone - metadataDone) +
+              " ms including indexes; local import/cache " +
+              Math.round(performance.now() - networkDone) +
+              " ms; total " +
+              Math.round(performance.now() - began) +
+              " ms.",
+          );
+        } catch {
+          /* A timing diagnostic must not fail a successful sync. */
+        }
+      this.trace(
+        id,
+        `DATE SYNC COMPLETE ${date}: ${selected.length} jobs; total ${Math.round(performance.now() - began)} ms`,
+      );
       return selected.length;
+    } catch (error) {
+      this.trace(
+        id,
+        `DATE SYNC FAILED ${date} after ${Math.round(performance.now() - began)} ms: ${(error as Error).message}`,
+      );
+      throw error;
     } finally {
       this.loading.delete(id);
     }
@@ -1251,6 +1651,10 @@ export class NativeCareerSheets {
         (!date || summary.dateRevisions?.[date] !== context.revision)) ||
       (!date && summary.archiveCutoff !== threeMonthCutoff(this.today(id)))
     ) {
+      this.trace(
+        id,
+        `cached view not ready/current; ${date ? `refreshing date ${date}` : "starting full-sheet sync"}`,
+      );
       if (date) await this.syncDate(id, date);
       else await this.pull(id);
     }
@@ -1304,6 +1708,16 @@ export class NativeCareerSheets {
     index: number,
     row: string[],
   ) {
+    const began = performance.now();
+    this.trace(
+      id,
+      `${title}!E${index}:L${index}: FALLBACK hyperlink lookup; unresolved columns=${[
+        4, 10, 11,
+      ]
+        .filter((c) => row[c] && !/^(https?|file):\/\//i.test(row[c]))
+        .map((c) => columnName(c))
+        .join(",")}`,
+    );
     const grid = await this.google.request(
       id,
       this.url(id) +
@@ -1328,6 +1742,10 @@ export class NativeCareerSheets {
             )?.[1];
           if (target && /^https?:\/\//i.test(target)) values[column] = target;
         }
+    this.trace(
+      id,
+      `${title}!E${index}:L${index}: fallback lookup complete in ${Math.round(performance.now() - began)} ms; ${[4, 10, 11].filter((c) => values[c] !== row[c]).length} links resolved`,
+    );
     return values;
   }
   /** Refresh only the opened job so comments and salary match its current sheet row. */
@@ -1355,6 +1773,10 @@ export class NativeCareerSheets {
       (row[2]?.trim() || "Untitled job") !== current.title ||
       (linkDate(row[1] || "") || this.today(id)) !== current.date
     ) {
+      this.trace(
+        id,
+        `job row ${current.sheetRow} identity changed; readApplication falling back to date sync ${current.date}`,
+      );
       await this.syncDate(id, current.date);
       if (!this.applications(id, true).some((a) => a.id === key))
         throw new Error(
@@ -1381,6 +1803,352 @@ export class NativeCareerSheets {
       excluded: current.excluded,
     });
   }
+  /** Bulk clear: inspect only job identity columns B:E, then update H and K:O in grouped ranges. */
+  async clearGenerationResults(
+    id: string,
+    ids: string[],
+    kind: "salary" | "documents" | "all",
+  ) {
+    const chosen = new Set(ids),
+      all = this.applications(id, true),
+      apps = all.filter((app) => chosen.has(app.id));
+    if (!apps.length) return [];
+    const context = await this.tabs(id),
+      revision = await this.version(id);
+    context.revision = revision;
+    type Span = { title: string; start: number; end: number };
+    const cells = new Map<string, string[]>(),
+      cellKey = (title: string, row: number) => title + ":" + row;
+    const urlText = (value: string) =>
+      /^=HYPERLINK\(\s*"((?:[^"]|"")*)"/i
+        .exec(value)?.[1]
+        .replace(/""/g, '"') || value;
+    const read = async (spans: Span[]): Promise<void> => {
+      const query = new URLSearchParams({
+        valueRenderOption: "FORMATTED_VALUE",
+        fields: "valueRanges(values)",
+      });
+      for (const span of spans)
+        query.append(
+          "ranges",
+          quotedTab(span.title) + "!B" + span.start + ":E" + span.end,
+        );
+      let response;
+      try {
+        response = await this.google.request(
+          id,
+          this.url(id) + "/values:batchGet?" + query,
+        );
+      } catch (error) {
+        if (!/API response exceeds/.test((error as Error).message)) throw error;
+        if (spans.length > 1) {
+          const mid = Math.floor(spans.length / 2);
+          await read(spans.slice(0, mid));
+          await read(spans.slice(mid));
+          return;
+        }
+        const span = spans[0];
+        if (span.start === span.end) throw error;
+        const mid = Math.floor((span.start + span.end) / 2);
+        await read([{ ...span, end: mid }]);
+        await read([{ ...span, start: mid + 1 }]);
+        return;
+      }
+      spans.forEach((span, index) => {
+        const rows = strings(response.valueRanges?.[index]?.values || []);
+        for (let row = span.start; row <= span.end; row++)
+          cells.set(cellKey(span.title, row), rows[row - span.start] || []);
+      });
+      const unresolved = spans.filter((span) =>
+        Array.from(
+          { length: span.end - span.start + 1 },
+          (_, i) => cells.get(cellKey(span.title, span.start + i))!,
+        ).some((row) => row[3] && !/^https?:\/\//i.test(urlText(row[3]))),
+      );
+      if (unresolved.length) {
+        const params = new URLSearchParams({
+          includeGridData: "true",
+          fields:
+            "sheets(properties(title),data(startRow,rowData.values(hyperlink,userEnteredValue.formulaValue,textFormatRuns.format.link.uri)))",
+        });
+        for (const span of unresolved)
+          params.append(
+            "ranges",
+            quotedTab(span.title) + "!E" + span.start + ":E" + span.end,
+          );
+        const grid = await this.google.request(id, this.url(id) + "?" + params);
+        for (const sheet of grid.sheets || [])
+          for (const block of sheet.data || [])
+            for (const [offset, item] of (block.rowData || []).entries()) {
+              const cell = item.values?.[0],
+                value =
+                  cell?.hyperlink ||
+                  cell?.userEnteredValue?.formulaValue ||
+                  cell?.textFormatRuns?.find(
+                    (run: any) => run.format?.link?.uri,
+                  )?.format.link.uri;
+              const row = cells.get(
+                cellKey(
+                  sheet.properties?.title || unresolved[0].title,
+                  (block.startRow || 0) + offset + 1,
+                ),
+              );
+              if (row && value) row[3] = urlText(value);
+            }
+      }
+    };
+    const spans: Span[] = [];
+    for (const title of new Set(apps.map((a) => a.sheetTab)))
+      for (const group of groups(
+        apps.filter((a) => a.sheetTab === title).map((a) => a.sheetRow - 1),
+      ))
+        for (let row = group.start + 1; row <= group.end; row += 512)
+          spans.push({
+            title,
+            start: row,
+            end: Math.min(group.end, row + 511),
+          });
+    let pending: Span[] = [],
+      size = 0,
+      rows = 0;
+    for (const span of spans) {
+      const bytes = encodeURIComponent(quotedTab(span.title)).length + 50;
+      if (
+        pending.length &&
+        (size + bytes > 5000 || rows + span.end - span.start + 1 > 512)
+      ) {
+        await read(pending);
+        pending = [];
+        size = 0;
+        rows = 0;
+      }
+      pending.push(span);
+      size += bytes;
+      rows += span.end - span.start + 1;
+    }
+    if (pending.length) await read(pending);
+    const matches = (app: CareerApplication, row: string[]) =>
+      normalizedJobUrl(urlText(row[3] || "")) === normalizedJobUrl(app.url) &&
+      (linkDate(row[0] || "") || app.date) === app.date &&
+      (row[1]?.trim() || "Untitled job") === app.title &&
+      String(row[2] || "").trim() === app.company;
+    const positions = new Map(apps.map((app) => [app.id, app.sheetRow]));
+    // If rows moved, rebuild just the narrow identity index, without descriptions or generation values.
+    for (const title of new Set(
+      apps
+        .filter(
+          (app) =>
+            !matches(app, cells.get(cellKey(app.sheetTab, app.sheetRow)) || []),
+        )
+        .map((app) => app.sheetTab),
+    )) {
+      const candidates = all
+          .filter((app) => app.sheetTab === title)
+          .sort((a, b) => a.sheetRow - b.sheetRow),
+        byIdentity = new Map<string, CareerApplication[]>(),
+        found = new Map<string, number[]>();
+      const key = (date: string, title: string, company: string, url: string) =>
+        JSON.stringify([
+          date,
+          title.trim(),
+          company.trim(),
+          normalizedJobUrl(url),
+        ]);
+      for (const app of candidates) {
+        const identity = key(app.date, app.title, app.company, app.url);
+        byIdentity.set(identity, [...(byIdentity.get(identity) || []), app]);
+      }
+      const count = this.property(id, title)?.gridProperties?.rowCount || 1000;
+      const index = await this.range(id, title, 1, count, "B", "E");
+      const unresolved = index.flatMap((row, i) =>
+        row[3] &&
+        (!row[0] || linkDate(row[0])) &&
+        !/^https?:\/\//i.test(urlText(row[3]))
+          ? [{ title, start: i + 1, end: i + 1 }]
+          : [],
+      );
+      for (let offset = 0; offset < unresolved.length; offset += 20)
+        await read(unresolved.slice(offset, offset + 20));
+      let sectionDate = this.today(id);
+      for (const [offset, raw] of index.entries()) {
+        const row = offset + 1,
+          values = unresolved.length
+            ? cells.get(cellKey(title, row)) || raw
+            : raw;
+        const date =
+          linkDate(values[0] || "") ||
+          (!values[3] ? linkDate(values[1] || "") : undefined);
+        if (date) sectionDate = date;
+        if (!values[3]) continue;
+        const identity = key(
+          date || sectionDate,
+          values[1] || "Untitled job",
+          values[2] || "",
+          urlText(values[3]),
+        );
+        if (byIdentity.has(identity))
+          found.set(identity, [...(found.get(identity) || []), row]);
+      }
+      for (const [identity, list] of byIdentity) {
+        if (!list.some((app) => chosen.has(app.id))) continue;
+        const located = found.get(identity) || [];
+        if (located.length !== list.length)
+          throw new Error(
+            "Selected jobs moved or duplicate rows changed in Google Sheets. Refresh this date before clearing results.",
+          );
+        list.forEach((app, index) => positions.set(app.id, located[index]));
+      }
+    }
+    if (revision && (await this.version(id)) !== revision)
+      throw new Error(
+        "Links changed while preparing to clear results. Retry the clear operation.",
+      );
+    const data: { range: string; values: unknown[][] }[] = [];
+    for (const title of new Set(apps.map((a) => a.sheetTab)))
+      for (const group of groups(
+        apps
+          .filter((a) => a.sheetTab === title)
+          .map((a) => positions.get(a.id)! - 1),
+      )) {
+        const first = group.start + 1,
+          last = group.end,
+          count = last - first + 1;
+        if (kind !== "documents")
+          data.push({
+            range: quotedTab(title) + "!H" + first + ":H" + last,
+            values: Array.from({ length: count }, () => [""]),
+          });
+        const column = kind === "salary" ? "M" : "K",
+          values =
+            kind === "salary" ? ["", "", "Ready"] : ["", "", "", "", "Ready"];
+        data.push({
+          range: quotedTab(title) + "!" + column + first + ":O" + last,
+          values: Array.from({ length: count }, () => [...values]),
+        });
+      }
+    await this.write(id, data);
+    for (let offset = 0; offset < apps.length; offset += 32) {
+      this.repo.clearGenerationResults(
+        id,
+        apps.slice(offset, offset + 32).map((app) => ({
+          id: app.id,
+          sheetTab: app.sheetTab,
+          sheetRow: positions.get(app.id)!,
+        })),
+        kind,
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    return apps.map((app) => app.id);
+  }
+  /** Relocate an edited job using identity columns only; never reload job descriptions or other tabs. */
+  private async locateEditedJob(
+    id: string,
+    identity: CareerApplication,
+    indexes: Map<string, string[][]>,
+  ) {
+    const context = this.context(id);
+    const titles = [
+      ...new Set(
+        [
+          identity.sheetTab,
+          context.names.Links,
+          context.names["Links - old"],
+        ].filter(Boolean),
+      ),
+    ];
+    const sameIdentity = (app: CareerApplication) =>
+      app.date === identity.date &&
+      app.title === identity.title &&
+      app.company === identity.company &&
+      normalizedJobUrl(app.url) === normalizedJobUrl(identity.url);
+    const siblings = this.repo
+      .applications(id, true)
+      .filter(sameIdentity)
+      .sort((a, b) => a.sheetRow - b.sheetRow);
+    for (const title of titles) {
+      let index = indexes.get(title);
+      if (!index) {
+        index = [];
+        const count =
+          this.property(id, title)?.gridProperties?.rowCount || 1000;
+        this.trace(
+          id,
+          `${title}: locating moved job using B:E identity index only (${count} grid rows)`,
+        );
+        for (let start = 1; start <= count; start += 4000) {
+          const end = Math.min(count, start + 3999);
+          const rows = await this.range(id, title, start, end, "B", "E");
+          for (let offset = 0; offset <= end - start; offset++)
+            index.push(rows[offset] || []);
+        }
+        indexes.set(title, index);
+      }
+      const found: number[] = [];
+      let sectionDate = this.today(id);
+      for (const [offset, row] of index.entries()) {
+        const date =
+          linkDate(row[0] || "") || (!row[3] ? linkDate(row[1] || "") : "");
+        if (date) sectionDate = date;
+        if (
+          !row[3] ||
+          (date || sectionDate) !== identity.date ||
+          (row[1]?.trim() || "Untitled job") !== identity.title ||
+          (row[2]?.trim() || "To review") !== identity.company
+        )
+          continue;
+        let url = row[3];
+        if (!/^https?:\/\//i.test(url)) {
+          url = (
+            await this.resolveLinks(id, title, offset + 1, [
+              "",
+              row[0],
+              row[1],
+              row[2],
+              url,
+            ])
+          )[4];
+          row[3] = url;
+        }
+        if (normalizedJobUrl(url) === normalizedJobUrl(identity.url))
+          found.push(offset + 1);
+      }
+      if (!found.length) continue;
+      const local = siblings.filter((app) => app.sheetTab === title);
+      // Repeated identical links retain their ordinal only when both counts agree.
+      if (
+        found.length > 1 &&
+        (local.length !== found.length ||
+          !local.some((app) => app.id === identity.id))
+      )
+        throw new Error(
+          "This job has ambiguous duplicate rows in Google Sheets. Refresh this date before saving.",
+        );
+      if (local.length > found.length)
+        throw new Error(
+          "Duplicate job rows changed in Google Sheets. Refresh this date before saving.",
+        );
+      const at =
+        found.length === 1
+          ? 0
+          : local.findIndex((app) => app.id === identity.id);
+      const located = {
+        ...identity,
+        sheetTab: title,
+        sheetRow: found[at],
+        archived: title === context.names["Links - old"],
+      };
+      this.repo.updateApplicationLocation(located);
+      this.trace(
+        id,
+        `moved job located at ${title}!${located.sheetRow}; identity-only lookup complete, no full-sheet sync`,
+      );
+      return located;
+    }
+    throw new Error(
+      "This job moved or changed in Google Sheets. Refresh this date before saving.",
+    );
+  }
   async updateApplications(
     id: string,
     apps: CareerApplication[],
@@ -1388,23 +2156,31 @@ export class NativeCareerSheets {
     expected?: CareerApplication[],
   ) {
     if (!apps.length) return;
-    await this.ready(
-      id,
-      apps.every((a) => a.date === apps[0].date) ? apps[0].date : undefined,
-    );
-    const data: { range: string; values: unknown[][] }[] = [];
-    for (const app of apps) {
-      let located = this.repo.application(id, app.id),
-        identity = expected?.find((a) => a.id === app.id) || located;
-      let row =
+    // An intentional cell edit validates its row directly; a changed Drive revision
+    // is not a reason to download the entire date before writing one field.
+    const context = await this.tabs(id);
+    context.revision = await this.version(id);
+    const identityOnly = !expected && fields.every((column) => column >= 6);
+    const readRow = async (app: CareerApplication) => {
+      const values =
         (
           await this.range(
             id,
-            located.sheetTab,
-            located.sheetRow,
-            located.sheetRow,
+            app.sheetTab,
+            app.sheetRow,
+            app.sheetRow,
+            identityOnly ? "B" : "A",
+            identityOnly ? "E" : "O",
           )
         )[0] || [];
+      return identityOnly ? ["", ...values] : values;
+    };
+    const data: { range: string; values: unknown[][] }[] = [];
+    const identityIndexes = new Map<string, string[][]>();
+    for (const app of apps) {
+      let located = this.repo.application(id, app.id),
+        identity = expected?.find((a) => a.id === app.id) || located;
+      let row = await readRow(located);
       if (
         [4, 10, 11].some(
           (column) => row[column] && !/^(https?|file):\/\//i.test(row[column]),
@@ -1421,17 +2197,13 @@ export class NativeCareerSheets {
         (linkDate(row[1] || "") || this.today(id)) === identity.date &&
         (row[2]?.trim() || "Untitled job") === identity.title;
       if (!matches()) {
-        await this.pull(id, true);
-        located = this.repo.application(id, app.id);
-        row =
-          (
-            await this.range(
-              id,
-              located.sheetTab,
-              located.sheetRow,
-              located.sheetRow,
-            )
-          )[0] || [];
+        this.trace(
+          id,
+          `job row ${located.sheetRow} identity mismatch during cell update (${normalizedJobUrl(row[4] || "") !== normalizedJobUrl(identity.url) ? "URL " : ""}${(linkDate(row[1] || "") || this.today(id)) !== identity.date ? "date " : ""}${(row[2]?.trim() || "Untitled job") !== identity.title ? "title" : ""}); locating row with B:E only`,
+        );
+        located = await this.locateEditedJob(id, identity, identityIndexes);
+        row = await readRow(located);
+        if (!row[1]) row[1] = located.date;
         if (
           [4, 10, 11].some(
             (column) =>

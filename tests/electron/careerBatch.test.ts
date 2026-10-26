@@ -500,14 +500,14 @@ it("cancels active requests without including cancelled tasks in Retry failed", 
   }
 });
 
-it("runs up to thirty generation tasks concurrently and drains the rest without exceeding the limit", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-thirty-"));
+it("runs up to fifty generation tasks concurrently and drains the rest without exceeding the limit", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-fifty-"));
   const db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
   const handlers = new Map<string, Function>();
   try {
     const p = repo.saveProfile(profile());
-    for (let i = 0; i < 40; i++) repo.saveApplication(job(p.id, i));
+    for (let i = 0; i < 60; i++) repo.saveApplication(job(p.id, i));
     let release!: () => void,
       active = 0,
       peak = 0;
@@ -533,7 +533,7 @@ it("runs up to thirty generation tasks concurrently and drains the rest without 
       },
     );
     handlers.get("career:batch:start")!("salary", [p.id]);
-    expect(salary).toHaveBeenCalledTimes(30);
+    expect(salary).toHaveBeenCalledTimes(50);
     expect(
       handlers.get("career:batch:snapshot")!().tasks.filter(
         (t: any) => t.state === "Queued",
@@ -543,8 +543,8 @@ it("runs up to thirty generation tasks concurrently and drains the rest without 
     await vi.waitFor(() =>
       expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
     );
-    expect(salary).toHaveBeenCalledTimes(40);
-    expect(peak).toBe(30);
+    expect(salary).toHaveBeenCalledTimes(60);
+    expect(peak).toBe(50);
   } finally {
     db.close();
     fs.rmSync(root, { recursive: true, force: true });

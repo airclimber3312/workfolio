@@ -132,7 +132,7 @@ it("does not silently convert non-USD posted salary to USD", async () => {
   );
   const p = profile();
   await expect(generateSalary("key", "model", p, app(p.id))).rejects.toThrow(
-    "Enter a USD salary manually",
+    "this profile requires USD",
   );
 });
 it("imports supplied cover conditionals as presentation while rejecting executable template logic", () => {
@@ -306,6 +306,10 @@ it("saves and displays the final AI range unchanged even when it differs from th
   expect(row[7]).toBe("Est: $153,432.1 - $177,876.5");
   expect(sent.messages[0].content).toContain("final salary expectation range");
   expect(sent.messages[0].content).toContain("not a raw baseline");
+  expect(sent.messages[0].content).toContain("If spread >= 100");
+  expect(sent.messages[0].content).toContain("bidMin=maxK-30");
+  expect(sent.messages[0].content).toContain("floor(minK/10)*10");
+  expect(sent.messages[0].content).toContain("100-210 => 160-180");
   expect(sent.messages[0].content).toContain(
     "Preserve meaningful numeric precision",
   );

@@ -1,3 +1,4 @@
+import { CareerSheetCache } from "../../electron/features/career/sheetCache";
 import { createRequire } from "node:module";
 const { NativeSheetsFixture } = createRequire(import.meta.url)(
   "../../scripts/native-sheets-fixture.cjs",
@@ -777,7 +778,7 @@ it("imports actual hyperlink targets and safely edits rows whose application lin
         for (const sheet of result.sheets || [])
           for (const block of sheet.data || []) {
             const at = 4 - (block.startRow || 0) - 1;
-            if (block.rowData?.[at])
+            if (block.rowData?.[at]?.values[4 - (block.startColumn || 0)])
               block.rowData[at].values[4 - (block.startColumn || 0)].hyperlink =
                 target;
           }
@@ -1141,7 +1142,10 @@ it("removes red links using a lightweight index and only selected formatting, wi
     call[1].includes("includeGridData"),
   );
   expect(grids).toHaveLength(1);
-  expect(decodeURIComponent(grids[0][1])).toContain("!A3:L3");
+  expect(new URL(grids[0][1]).searchParams.getAll("ranges")).toEqual([
+    "'O''Neil - Links'!A3:E3",
+    "'O''Neil - Links'!K3:L3",
+  ]);
   expect(
     f.service.applications(f.p.id).find((a) => a.company === "Two")?.sheetRow,
   ).toBe(3);
@@ -1190,7 +1194,7 @@ it("always fetches Overview fresh and never persists its cells as cached ranges 
     tables.Overview[3][1] = "$9.99";
   });
   f.request.mockClear();
-  const rows=await f.service.readOverview(f.p.id);
+  const rows = await f.service.readOverview(f.p.id);
   expect(rows[3][1]).toBe("$9.99");
   expect(
     f.request.mock.calls.some((call) => call[1].includes("/values/")),
@@ -1826,4 +1830,625 @@ it("syncs only SSN last four and birthday month/day while preserving full privat
     "09/11",
   );
   expect(f.repo.privateProfile(f.p.id)).toMatchObject(secret);
+});
+
+function clearFixture(count = 75) {
+  const f = fixture(),
+    title = f.names[2];
+  f.tables[title] = [
+    [...visibleLogHeaders],
+    ...[...Array(count)].map((_, i) => [
+      i + 1,
+      "10/24/2026",
+      "Engineer " + i,
+      "Company " + i,
+      "https://example.com/clear-" + i,
+      "Large job description. ".repeat(500),
+      "Python",
+      "JD: $150k - $180k",
+      "Applied",
+      "Keep comment",
+      "https://drive.google.com/file/d/resume-" + i,
+      "https://drive.google.com/file/d/cover-" + i,
+      "10/24/2026",
+      "Prior error",
+      "Not Valid",
+    ]),
+    [
+      1,
+      "10/23/2026",
+      "Other date",
+      "Other",
+      "https://example.com/other-date",
+      "Keep other job",
+      "React",
+      "Keep salary",
+      "Saved",
+      "Keep comment",
+      "Keep resume",
+      "Keep cover",
+    ],
+  ];
+  return f;
+}
+it("clears a full date with one narrow identity batch and one grouped values write", async () => {
+  const f = clearFixture();
+  await f.service.pull(f.p.id);
+  const apps = f.service
+    .applications(f.p.id)
+    .filter((a) => a.date === "2026-10-24");
+  const other = [...f.tables[f.names[2]].at(-1)!];
+  f.request.mockClear();
+  await f.service.clearGenerationResults(
+    f.p.id,
+    apps.map((a) => a.id),
+    "all",
+  );
+  const calls = f.request.mock.calls;
+  expect(calls.filter((c) => c[1].includes("/values:batchGet"))).toHaveLength(
+    1,
+  );
+  expect(
+    calls.filter((c) => c[1].includes("/values:batchUpdate")),
+  ).toHaveLength(1);
+  expect(calls.length).toBeLessThanOrEqual(6);
+  expect(calls.some((c) => c[1].includes("/values/"))).toBe(false);
+  const writes = calls.find((c) => c[1].includes("/values:batchUpdate"))![3]
+    .data;
+  expect(writes).toHaveLength(2);
+  expect(writes.map((w: any) => w.range)).toEqual([
+    "'O''Neil - Links'!H2:H76",
+    "'O''Neil - Links'!K2:O76",
+  ]);
+  expect(f.tables[f.names[2]].at(-1)).toEqual(other);
+  for (const a of apps) {
+    const local = f.repo.application(f.p.id, a.id);
+    expect(local.processingStatus).toBe("Ready");
+    expect(local.salaryMin).toBe(0);
+    expect(local.resumeUrl).toBe("");
+    expect(local.description).toBe(a.description);
+    expect(local.status).toBe("Applied");
+  }
+});
+for (const kind of ["salary", "documents"] as const)
+  it(`clears only ${kind} for sparse selected jobs without touching adjacent jobs or the other result type`, async () => {
+    const f = clearFixture(8);
+    await f.service.pull(f.p.id);
+    const apps = f.service
+        .applications(f.p.id)
+        .filter((a) => a.date === "2026-10-24"),
+      chosen = [apps[0], apps[7]],
+      middle = [...f.tables[f.names[2]][4]];
+    f.request.mockClear();
+    await f.service.clearGenerationResults(
+      f.p.id,
+      chosen.map((a) => a.id),
+      kind,
+    );
+    expect(
+      f.request.mock.calls.filter((c) => c[1].includes("/values:batchGet")),
+    ).toHaveLength(1);
+    expect(
+      f.request.mock.calls.filter((c) => c[1].includes("/values:batchUpdate")),
+    ).toHaveLength(1);
+    expect(f.tables[f.names[2]][4]).toEqual(middle);
+    for (const app of chosen) {
+      const row = f.tables[f.names[2]][app.sheetRow - 1],
+        local = f.repo.application(f.p.id, app.id);
+      expect(row[14]).toBe("Ready");
+      expect(local.error).toBe("");
+      if (kind === "salary") {
+        expect(row[7]).toBe("");
+        expect(row[10]).toBe(app.resumeUrl);
+        expect(local.resumeUrl).toBe(app.resumeUrl);
+      } else {
+        expect(row[7]).toBe(app.salaryText);
+        expect(row[10]).toBe("");
+        expect(local.salaryMin).toBe(app.salaryMin);
+      }
+    }
+  });
+it("relocates moved selected rows using the identity index before clearing", async () => {
+  const f = clearFixture(4);
+  await f.service.pull(f.p.id);
+  const app = f.service
+    .applications(f.p.id)
+    .find((a) => a.url.endsWith("clear-0"))!;
+  f.transport.mutate("native-sheet", (tables: any) =>
+    tables[f.names[2]].splice(1, 0, ["", "", "New separator"]),
+  );
+  await f.service.clearGenerationResults(f.p.id, [app.id], "all");
+  expect(f.tables[f.names[2]][1][2]).toBe("New separator");
+  expect(f.tables[f.names[2]][2][4]).toBe(app.url);
+  expect(f.tables[f.names[2]][2][14]).toBe("Ready");
+  expect(f.repo.application(f.p.id, app.id).sheetRow).toBe(3);
+});
+it("refuses an ambiguous moved duplicate without clearing unrelated results", async () => {
+  const f = clearFixture(4);
+  await f.service.pull(f.p.id);
+  const app = f.service
+    .applications(f.p.id)
+    .find((a) => a.url.endsWith("clear-0"))!;
+  f.transport.mutate("native-sheet", (tables: any) => {
+    const rows = tables[f.names[2]];
+    rows.push([...rows[1]]);
+    rows.splice(1, 0, ["", "", "Moved separator"]);
+  });
+  f.request.mockClear();
+  await expect(
+    f.service.clearGenerationResults(f.p.id, [app.id], "all"),
+  ).rejects.toThrow("duplicate rows changed");
+  expect(
+    f.request.mock.calls.some((c) => c[1].includes("/values:batchUpdate")),
+  ).toBe(false);
+  expect(f.repo.application(f.p.id, app.id).processingStatus).toBe("Not Valid");
+});
+it("does not clear local results if the bulk Sheets write fails", async () => {
+  const f = clearFixture(2);
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id)[0];
+  f.request.mockImplementation(async (...args) => {
+    if (args[1].includes("/values:batchUpdate")) throw new Error("HTTP 403");
+    return f.transport.request(...args);
+  });
+  await expect(
+    f.service.clearGenerationResults(f.p.id, [app.id], "all"),
+  ).rejects.toThrow("403");
+  expect(f.repo.application(f.p.id, app.id).resumeUrl).toBe(app.resumeUrl);
+  expect(f.repo.application(f.p.id, app.id).processingStatus).toBe(
+    app.processingStatus,
+  );
+});
+it("writes Apply Status using only row identity and the changed cell even when the Drive revision changed", async () => {
+  const f = clearFixture(75);
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id)[0];
+  f.transport.mutate("native-sheet", (tables: any) => {
+    tables[f.names[2]][app.sheetRow - 1][7] = "External salary update";
+  });
+  f.request.mockClear();
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, status: "Applied" }],
+    [8],
+  );
+  const calls = f.request.mock.calls;
+  expect(calls.length).toBeLessThanOrEqual(5);
+  const ranges = calls.filter((c) => c[1].includes("/values/"));
+  expect(ranges).toHaveLength(1);
+  expect(decodeURIComponent(ranges[0][1])).toContain(
+    "!B" + app.sheetRow + ":E" + app.sheetRow,
+  );
+  expect(f.tables[f.names[2]][app.sheetRow - 1][7]).toBe(
+    "External salary update",
+  );
+  const changes = calls.find((c) => c[1].includes("/values:batchUpdate"))![3]
+    .data;
+  expect(changes).toEqual([
+    { range: "'O''Neil - Links'!I" + app.sheetRow, values: [["Applied"]] },
+  ]);
+});
+
+it("splits oversized identity batches but still clears in one grouped write", async () => {
+  const f = clearFixture(12);
+  await f.service.pull(f.p.id);
+  const apps = f.service
+    .applications(f.p.id)
+    .filter((a) => a.date === "2026-10-24");
+  f.request.mockImplementation(async (...args) => {
+    if (args[1].includes("/values:batchGet")) {
+      const ranges = new URL(args[1]).searchParams.getAll("ranges");
+      if (
+        ranges.some((range) => {
+          const match = /!B(\d+):E(\d+)/.exec(range)!;
+          return +match[2] - +match[1] > 3;
+        })
+      )
+        throw new Error("API response exceeds 2 MB.");
+    }
+    return f.transport.request(...args);
+  });
+  f.request.mockClear();
+  await f.service.clearGenerationResults(
+    f.p.id,
+    apps.map((a) => a.id),
+    "all",
+  );
+  expect(
+    f.request.mock.calls.filter((c) => c[1].includes("/values:batchGet"))
+      .length,
+  ).toBeGreaterThan(1);
+  expect(
+    f.request.mock.calls.filter((c) => c[1].includes("/values:batchUpdate")),
+  ).toHaveLength(1);
+  expect(
+    apps.every(
+      (app) => f.repo.application(f.p.id, app.id).processingStatus === "Ready",
+    ),
+  ).toBe(true);
+});
+
+it("does not rewrite the large date index for a status edit outside its cached columns", () => {
+  const f = fixture(),
+    cache = new CareerSheetCache(f.repo);
+  cache.put(
+    f.p.id,
+    "native-sheet",
+    f.names[2],
+    "values:B:B",
+    1,
+    20000,
+    "revision",
+    Array.from({ length: 20000 }, () => ["10/24/2026"]),
+  );
+  const before = f.db.connection
+    .prepare("SELECT total_changes() AS count")
+    .get()!.count;
+  cache.patch(f.p.id, "native-sheet", f.names[2], 3, 8, [["Applied"]]);
+  expect(
+    f.db.connection.prepare("SELECT total_changes() AS count").get()!.count,
+  ).toBe(before);
+});
+
+it("resolves many hyperlinks with one cache decode per chunk and keeps all descriptions", () => {
+  const f = fixture(),
+    cache = new CareerSheetCache(f.repo);
+  const rows = Array.from({ length: 256 }, (_, i) => [
+    String(i),
+    "10/24/2026",
+    "Engineer",
+    "Company",
+    "Apply",
+    "Long job description ".repeat(600),
+    "Python",
+    "",
+    "",
+    "",
+    "Resume",
+    "Cover",
+  ]);
+  for (let at = 0; at < rows.length; at += 128)
+    cache.put(
+      f.p.id,
+      "native-sheet",
+      f.names[2],
+      "values:A:O",
+      at + 1,
+      at + 128,
+      "v1",
+      rows.slice(at, at + 128),
+    );
+  const decode = vi.spyOn(cache as any, "decode");
+  const links = new Map(
+    rows.map((_, i) => [
+      i + 1,
+      new Map([
+        [4, `https://example.com/job/${i}`],
+        [10, `https://example.com/resume/${i}`],
+        [11, `https://example.com/cover/${i}`],
+      ]),
+    ]),
+  );
+  cache.patchLinks(f.p.id, "native-sheet", f.names[2], links);
+  expect(decode).toHaveBeenCalledTimes(2);
+  const result = cache.values(
+    f.p.id,
+    "native-sheet",
+    f.names[2],
+    "values:A:O",
+    "v1",
+  )!;
+  expect(result).toHaveLength(256);
+  for (let i = 0; i < result.length; i++) {
+    expect(result[i][4]).toBe(`https://example.com/job/${i}`);
+    expect(result[i][10]).toBe(`https://example.com/resume/${i}`);
+    expect(result[i][11]).toBe(`https://example.com/cover/${i}`);
+    expect(result[i][5]).toBe(rows[i][5]);
+  }
+});
+
+it("imports a full sheet without rereading each cached chunk for each row", async () => {
+  const f = fixture();
+  const row = vi.spyOn(CareerSheetCache.prototype, "row");
+  const patch = vi.spyOn(CareerSheetCache.prototype, "patch");
+  try {
+    await f.service.pull(f.p.id);
+    expect(row).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+    expect(f.service.applications(f.p.id)).toHaveLength(3);
+  } finally {
+    row.mockRestore();
+    patch.mockRestore();
+  }
+});
+
+it("cold-syncs 75 hyperlink-label jobs with six requests by reusing bulk hyperlink metadata", async () => {
+  const f = clearFixture(75);
+  f.request.mockImplementation(async (...args) => {
+    const result = await f.transport.request(...args),
+      url = new URL(args[1]);
+    if (url.searchParams.has("includeGridData")) {
+      const range = decodeURIComponent(url.searchParams.get("ranges")!),
+        match = /^'((?:[^']|'')+)'!([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(range)!;
+      const title = match[1].replace(/''/g, "'"),
+        start = +match[3] - 1;
+      for (const block of result.sheets[0].data)
+        for (const [offset, row] of block.rowData.entries())
+          for (const column of [4, 10, 11]) {
+            const target = f.tables[title][block.startRow + offset]?.[column],
+              relative = column - block.startColumn;
+            if (
+              relative >= 0 &&
+              relative < row.values.length &&
+              typeof target === "string" &&
+              target.startsWith("https://")
+            )
+              row.values[relative].hyperlink = target;
+          }
+    } else if (decodeURIComponent(args[1]).match(/!A\d+:O\d+/)) {
+      for (const row of result.values || [])
+        for (const column of [4, 10, 11])
+          if (String(row[column] || "").startsWith("https://"))
+            row[column] =
+              column === 4
+                ? "Apply now"
+                : column === 10
+                  ? "Resume"
+                  : "Cover letter";
+    }
+    return result;
+  });
+  const count = await f.service.syncDate(f.p.id, "2026-10-24");
+  expect(count).toBe(75);
+  expect(f.request.mock.calls).toHaveLength(6);
+  expect(
+    f.request.mock.calls.some((call) =>
+      decodeURIComponent(call[1]).match(/!E\d+:L\d+/),
+    ),
+  ).toBe(false);
+  const apps = f.service.applications(f.p.id);
+  expect(
+    apps.every(
+      (app) =>
+        app.url.startsWith("https://example.com/clear-") &&
+        app.resumeUrl.startsWith("https://drive.google.com/") &&
+        app.coverUrl.startsWith("https://drive.google.com/"),
+    ),
+  ).toBe(true);
+});
+it("starts current and archive date-index reads concurrently on a first sync", async () => {
+  const f = fixture();
+  let started = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  f.request.mockImplementation(async (...args) => {
+    if (decodeURIComponent(args[1]).match(/!B1:B1000/)) {
+      started++;
+      if (started === 2) release();
+      await gate;
+    }
+    return f.transport.request(...args);
+  });
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  expect(started).toBe(2);
+});
+
+it("traces date sync cache decisions, ranges and local processing stages", async () => {
+  const f = fixture();
+  const messages: string[] = [];
+  const service = new NativeCareerSheets(
+    f.repo,
+    { request: f.request } as any,
+    { debug: (message) => messages.push(message) },
+  );
+  await service.syncDate(f.p.id, "2026-10-24");
+  const first = messages.join("\n");
+  expect(first).toContain("DATE SYNC START 2026-10-24");
+  expect(first).toContain("date-index cache MISS");
+  expect(first).toContain("matching job rows");
+  expect(first).toContain("loading date chunk A");
+  expect(first).toContain("import/bind complete");
+  expect(first).toContain("local job writes complete");
+  expect(first).toContain("DATE SYNC COMPLETE");
+  messages.length = 0;
+  await service.syncDate(f.p.id, "2026-10-24");
+  expect(messages.join("\n")).toContain("date-index cache HIT");
+});
+
+it("relocates a moved row for a status edit without downloading descriptions, formatting or other tabs", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  f.transport.mutate("native-sheet", (tables: any) =>
+    tables[f.names[2]].splice(1, 0, ["", "", "Inserted separator"]),
+  );
+  f.request.mockClear();
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, status: "Applied" }],
+    [8],
+  );
+  expect(f.tables[f.names[2]][app.sheetRow][8]).toBe("Applied");
+  expect(f.repo.application(f.p.id, app.id).sheetRow).toBe(app.sheetRow + 1);
+  const reads = f.request.mock.calls.filter((c) => c[1].includes("/values/"));
+  expect(
+    reads.some((c) => decodeURIComponent(c[1]).includes("!B1:E1000")),
+  ).toBe(true);
+  expect(reads.every((c) => decodeURIComponent(c[1]).match(/!B\d+:E\d+/))).toBe(
+    true,
+  );
+  expect(
+    f.request.mock.calls.some((c) => c[1].includes("includeGridData")),
+  ).toBe(false);
+  const writes = f.request.mock.calls.filter((c) =>
+    c[1].includes("/values:batchUpdate"),
+  );
+  expect(writes).toHaveLength(1);
+  expect(writes[0][3].data).toEqual([
+    {
+      range: "'O''Neil - Links'!I" + (app.sheetRow + 1),
+      values: [["Applied"]],
+    },
+  ]);
+});
+
+it("rejects ambiguous moved duplicates without a full resync or cell write", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  f.transport.mutate("native-sheet", (tables: any) => {
+    const rows = tables[f.names[2]];
+    rows.push([...rows[app.sheetRow - 1]]);
+    rows.splice(1, 0, ["", "", "Inserted separator"]);
+  });
+  f.request.mockClear();
+  await expect(
+    f.service.updateApplications(f.p.id, [{ ...app, status: "Applied" }], [8]),
+  ).rejects.toThrow("ambiguous duplicate");
+  expect(
+    f.request.mock.calls.some((c) => c[1].includes("/values:batchUpdate")),
+  ).toBe(false);
+  expect(
+    f.request.mock.calls
+      .filter((c) => c[1].includes("/values/"))
+      .every((c) => decodeURIComponent(c[1]).match(/!B\d+:E\d+/)),
+  ).toBe(true);
+});
+
+it("refuses a changed job identity without overwriting it or downloading the workbook", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  f.transport.mutate(
+    "native-sheet",
+    (tables: any) =>
+      (tables[f.names[2]][app.sheetRow - 1][4] =
+        "https://example.com/replaced-job"),
+  );
+  f.request.mockClear();
+  await expect(
+    f.service.updateApplications(f.p.id, [{ ...app, status: "Applied" }], [8]),
+  ).rejects.toThrow("Refresh this date");
+  expect(
+    f.request.mock.calls.some((c) => c[1].includes("/values:batchUpdate")),
+  ).toBe(false);
+  expect(
+    f.request.mock.calls
+      .filter((c) => c[1].includes("/values/"))
+      .every((c) => decodeURIComponent(c[1]).match(/!B\d+:E\d+/)),
+  ).toBe(true);
+});
+
+it("searches on Sheets across current and archived dates and downloads only matching rows", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][2][2] = "Needle engineer";
+  f.tables["O'Neil - Links - old"].push([
+    1,
+    "1/5/2026",
+    "Needle architect",
+    "Archived Co",
+    "https://example.com/archived",
+    "Archive description",
+    "Python",
+  ]);
+  const result = await f.service.searchJobs(f.p.id, "needle");
+  expect(result.applications.map((a) => a.date)).toEqual([
+    "2026-10-24",
+    "2026-01-05",
+  ]);
+  expect(result.applications.every((a) => !a.description)).toBe(true);
+  const archived = result.applications.find((a) => a.archived)!;
+  expect(f.repo.application(f.p.id, archived.id).description).toBe(
+    "Archive description",
+  );
+  expect(result.hasMore).toBe(false);
+  expect(f.service.applications(f.p.id)).toHaveLength(2);
+  expect(
+    Object.keys(f.tables).some((title) =>
+      title.startsWith("_Workfolio_Search_"),
+    ),
+  ).toBe(false);
+  const create = f.request.mock.calls.find((c) =>
+    c[3]?.requests?.some((r: any) => r.addSheet),
+  )!;
+  expect(create[3].requests[0].addSheet.properties.hidden).toBe(true);
+  const reads = f.request.mock.calls.filter(
+    (c) => c[1].includes("/values/") && !c[1].includes("_Workfolio_Search_"),
+  );
+  expect(reads).toHaveLength(2);
+  expect(
+    reads.every((c) => decodeURIComponent(c[1]).match(/!(A3:O3|A2:O2)/)),
+  ).toBe(true);
+  expect(
+    f.request.mock.calls.some((c) =>
+      decodeURIComponent(c[1]).match(/'(Overview|.*Blacklist|.*Info)'!/),
+    ),
+  ).toBe(false);
+  f.request.mockClear();
+  const repeated = await f.service.searchJobs(f.p.id, "needle");
+  expect(repeated.applications.map((a) => a.id)).toEqual(
+    result.applications.map((a) => a.id),
+  );
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...archived, status: "Applied" }],
+    [8],
+  );
+  expect(f.tables["O'Neil - Links - old"][1][8]).toBe("Applied");
+});
+
+it("paginates searches without loading all matches or issuing one request per sparse job", async () => {
+  const f = clearFixture(160);
+  f.tables[f.names[2]].forEach((row, i) => {
+    if (i && i <= 160) row[2] = i % 2 ? "Needle engineer" : "Other job";
+  });
+  const first = await f.service.searchJobs(f.p.id, "needle");
+  expect(first.applications).toHaveLength(75);
+  expect(first.hasMore).toBe(true);
+  expect(f.request.mock.calls.length).toBeLessThan(25);
+  expect(f.service.applications(f.p.id)).toHaveLength(75);
+  const second = await f.service.searchJobs(f.p.id, "needle", first.nextOffset);
+  expect(second.applications).toHaveLength(5);
+  expect(second.hasMore).toBe(false);
+  expect(
+    new Set([...first.applications, ...second.applications].map((a) => a.id))
+      .size,
+  ).toBe(80);
+});
+
+it("keeps search input literal, returns no match without job downloads and cleans up on errors", async () => {
+  const f = fixture();
+  const result = await f.service.searchJobs(
+    f.p.id,
+    '=IMPORTXML("https://example.com", "*")',
+  );
+  expect(result.applications).toEqual([]);
+  const create = f.request.mock.calls.find((c) =>
+    c[3]?.requests?.some((r: any) => r.addSheet),
+  )!;
+  expect(
+    create[3].requests[1].updateCells.rows[0].values[1].userEnteredValue,
+  ).toEqual({ stringValue: '=IMPORTXML("https://example.com", "*")' });
+  expect(
+    create[3].requests[1].updateCells.rows[1].values[0].userEnteredValue
+      .formulaValue,
+  ).not.toContain("IMPORTXML");
+  expect(
+    f.request.mock.calls.filter(
+      (c) => c[1].includes("/values/") && !c[1].includes("_Workfolio_Search_"),
+    ),
+  ).toHaveLength(0);
+  f.request.mockImplementation(async (...args) => {
+    if (args[1].includes("/values/") && args[1].includes("_Workfolio_Search_"))
+      throw new Error("Search read failed");
+    return f.transport.request(...args);
+  });
+  await expect(f.service.searchJobs(f.p.id, "needle")).rejects.toThrow(
+    "Search read failed",
+  );
+  expect(
+    Object.keys(f.tables).some((title) =>
+      title.startsWith("_Workfolio_Search_"),
+    ),
+  ).toBe(false);
 });

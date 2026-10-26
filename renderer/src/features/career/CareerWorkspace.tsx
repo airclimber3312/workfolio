@@ -260,9 +260,10 @@ export function CareerWorkspace({
     void perform(
       tab + " refreshed.",
       async () => {
-        if (tab === "Links" && linksDate)
+        if (tab === "Links") {
+          if (!linksDate) throw new Error("Choose a date to refresh Links.");
           await window.desktop.careerSyncDate(profile.id, linksDate);
-        else await window.desktop.careerRefreshTab(profile.id, tab);
+        } else await window.desktop.careerRefreshTab(profile.id, tab);
         await refresh();
         setEditorEpochs((previous) => ({
           ...previous,
@@ -410,14 +411,17 @@ export function CareerWorkspace({
               <div className="native-section-heading">
                 <h3>{profile.preferredName || profile.name}</h3>
                 <div className="button-row">
-                  <button disabled={disabled} onClick={syncTab}>
+                  <button
+                    disabled={disabled || (section === "links" && !linksDate)}
+                    onClick={syncTab}
+                  >
                     Refresh{" "}
                     {section === "overview"
                       ? "Overview"
                       : section === "links"
                         ? linksDate
                           ? "Links for " + linksDate
-                          : "all Links"
+                          : "Links (choose a date)"
                         : section === "blacklist"
                           ? "Blacklist"
                           : section === "fields"

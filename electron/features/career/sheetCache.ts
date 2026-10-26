@@ -122,10 +122,13 @@ export class CareerSheetCache {
       .all(profile, sheet, tab, row + values.length - 1, row);
     for (const block of blocks) {
       const [first, last] = String(block.kind)
-          .slice(7)
-          .split(":")
-          .map((c) => c.charCodeAt(0) - 65),
-        data = this.decode(String(block.data)) as string[][];
+        .slice(7)
+        .split(":")
+        .map((c) => c.charCodeAt(0) - 65);
+      // A status/result edit must not parse and rewrite a large date-only index.
+      const width = Math.max(0, ...values.map((row) => row.length));
+      if (!width || column > last || column + width - 1 < first) continue;
+      const data = this.decode(String(block.data)) as string[][];
       for (let i = 0; i < values.length; i++) {
         const at = row + i;
         if (at < Number(block.start_row) || at > Number(block.end_row))
@@ -152,6 +155,50 @@ export class CareerSheetCache {
           block.start_row,
           block.end_row,
         );
+    }
+  }
+  /** Resolve grid hyperlink labels with one decode/write per cached chunk. */
+  patchLinks(
+    profile: string,
+    sheet: string,
+    tab: string,
+    links: Map<number, Map<number, string>>,
+  ) {
+    if (!links.size) return;
+    const numbers = [...links.keys()];
+    const blocks = this.repo.db.connection
+      .prepare(
+        "SELECT start_row,end_row,data FROM career_sheet_cache WHERE profile_id=? AND spreadsheet_id=? AND tab=? AND kind='values:A:O' AND start_row<=? AND end_row>=?",
+      )
+      .all(profile, sheet, tab, Math.max(...numbers), Math.min(...numbers));
+    for (const block of blocks) {
+      const data = this.decode(String(block.data)) as string[][];
+      let changed = false;
+      for (const [row, cells] of links) {
+        if (row < Number(block.start_row) || row > Number(block.end_row))
+          continue;
+        const index = row - Number(block.start_row);
+        while (data.length <= index) data.push([]);
+        for (const [column, value] of cells) {
+          if (data[index][column] === value) continue;
+          while (data[index].length <= column) data[index].push("");
+          data[index][column] = value;
+          changed = true;
+        }
+      }
+      if (changed)
+        this.repo.db.connection
+          .prepare(
+            "UPDATE career_sheet_cache SET data=? WHERE profile_id=? AND spreadsheet_id=? AND tab=? AND kind='values:A:O' AND start_row=? AND end_row=?",
+          )
+          .run(
+            JSON.stringify(data),
+            profile,
+            sheet,
+            tab,
+            block.start_row,
+            block.end_row,
+          );
     }
   }
   row(

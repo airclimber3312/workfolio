@@ -84,3 +84,10 @@ export async function writeCareerClipboard(text: string) {
   if (isMainThread) clipboard.writeText(text);
   else await hostCall("writeClipboard", text);
 }
+
+export async function emitCareerLog(
+  message: string,
+  level: "normal" | "debug" = "normal",
+) {
+  if (!isMainThread) await hostCall("careerLog", { message, level });
+}

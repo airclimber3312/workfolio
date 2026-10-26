@@ -602,8 +602,15 @@ const { defaults } = require("../dist-electron/shared/schema.js");
           name: /^Apply status for/,
         });
         await expect(status).toHaveValue("");
+        const beforeStatus=await app.evaluate(()=>globalThis.sheetFixture.calls.length);
         await status.selectOption("Applied");
         await expect(status).toHaveValue("Applied");
+        await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+        const statusCalls=await app.evaluate((_electron,offset)=>globalThis.sheetFixture.calls.slice(offset),beforeStatus);
+        const statusReads=statusCalls.filter(call=>call.url.includes("/values/"));
+        expect(statusReads).toHaveLength(1);
+        expect(decodeURIComponent(statusReads[0].url)).toMatch(/!B\d+:E\d+/);
+        expect(statusCalls.filter(call=>call.url.includes("/values:batchUpdate"))).toHaveLength(1);
         await status.selectOption("");
         await expect(status).toHaveValue("");
         const type = copied.getByRole("combobox", { name: /^Resume type for/ });
@@ -1901,6 +1908,15 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       )
       .toBe("Not Valid");
     expect(await app.evaluate(() => globalThis.invalidGenerations)).toBe(1);
+    for(const kind of ["salary","documents"]){
+      await page.evaluate(({profile,job,kind})=>window.desktop.careerClearGenerated([profile],[job],kind),{...rejected,kind});
+      const cleared=await page.evaluate(async({profile,job})=>(await window.desktop.careerSnapshot(profile)).applications.find(a=>a.id===job),rejected);
+      expect(cleared.processingStatus).toBe("Ready");expect(cleared.error).toBe("");
+      expect(await app.evaluate(()=>globalThis.sheetFixture.tables.Alpha["Alpha - Links"].find(row=>row[4]==="https://example.com/invalid-manual")[14])).toBe("Ready");
+      await page.evaluate(({profile,job})=>window.desktop.careerBatchStart("tailor",[profile],[job]),rejected);
+      await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerBatchSnapshot()).running)).toBe(false);
+      expect((await page.evaluate(async({profile,job})=>(await window.desktop.careerSnapshot(profile)).applications.find(a=>a.id===job),rejected)).processingStatus).toBe("Not Valid");
+    }
     const removedInvalid = await page.evaluate(
       ({ profile, job }) =>
         window.desktop.careerRemoveNotValid([profile], [job]),
@@ -1922,7 +1938,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         ),
       )
       .toBe(false);
-    expect(await app.evaluate(() => globalThis.invalidGenerations)).toBe(2);
+    expect(await app.evaluate(() => globalThis.invalidGenerations)).toBe(4);
     expect(
       await app.evaluate(() =>
         globalThis.sheetFixture.tables.Alpha["Alpha - Links"].some((row) =>
@@ -1945,7 +1961,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         filePaths: [
           path.join(
             app.getAppPath(),
-            "docs/profiles/aaron/resume.original.html",
+            "docs/profiles/aaron/resume.html",
           ),
         ],
       });
@@ -1955,14 +1971,14 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByLabel("Accepted resume and cover letter JSON", { exact: true }),
-    ).toHaveValue(/"observeAiInvestigationHtml"/);
+    ).toHaveValue(/"observeAiInvestigationAchievements"/);
     const accepted = JSON.parse(
       await page
         .getByLabel("Accepted resume and cover letter JSON", { exact: true })
         .inputValue(),
     );
     expect(
-      typeof accepted.data.observeAiInvestigationTechStackHtml,
+      typeof accepted.data.observeAiInvestigationTechnologies,
     ).toBe("string");
     expect(accepted.data.coverLetterBody).toBeTruthy();
     await page
@@ -1981,6 +1997,60 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       path: path.join(root, "accepted-template-json.png"),
       fullPage: true,
     });
+    await page.getByRole("navigation").getByRole("button",{name:"Logs",exact:true}).click();
+    const responseToggle=page.getByRole("checkbox",{name:"Log AI responses",exact:true});
+    await expect(responseToggle).not.toBeChecked();await responseToggle.check();
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.bootstrap()).settings.logAiResponses)).toBe(true);
+    await app.evaluate(({app})=>{
+      const require=process.mainModule.require.bind(process.mainModule),path=require("node:path"),base=app.getAppPath();
+      const poe=require(path.join(base,"dist-electron/electron/features/career/poe.js")),{CareerModelOutputError}=require(path.join(base,"dist-electron/electron/features/career/generationControl.js"));
+      globalThis.previousResponseFetch=globalThis.fetch;
+      globalThis.fetch=async()=>new Response(JSON.stringify({id:"logged-provider-reply",usage:{total_tokens:99},choices:[{message:{content:'{"status":"Done","data":{"summary":"AI_LOG_RAW_RESPONSE"}}'}}]}));
+      poe.generateCareer=async()=>{await poe.apiJson("https://api.poe.com/v1/chat/completions",{});throw new CareerModelOutputError("Missing template field in logging test");};
+    });
+    const loggedJob=await addInvalid("logged-response");
+    await page.evaluate(({profile,job})=>window.desktop.careerBatchStart("tailor",[profile],[job]),loggedJob);
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerBatchSnapshot()).running)).toBe(false);
+    await expect(page.locator(".log-view")).toContainText("AI_LOG_RAW_RESPONSE");
+    await expect(page.locator(".log-view")).toContainText("attempt 4");
+    await page.screenshot({path:path.join(root,"ai-response-logging.png")});
+    const responseEntries=await app.evaluate(({app})=>{const require=process.mainModule.require.bind(process.mainModule),fs=require("node:fs"),path=require("node:path");return fs.readFileSync(path.join(app.getPath("userData"),"logs","ai-responses.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));});
+    expect(responseEntries).toHaveLength(4);expect(responseEntries[0].response.usage.total_tokens).toBe(99);
+    await responseToggle.uncheck();await expect.poll(()=>page.evaluate(async()=>(await window.desktop.bootstrap()).settings.logAiResponses)).toBe(false);
+    await expect(page.getByRole("button",{name:/View AI response/})).toHaveCount(0);
+    await app.evaluate(()=>{globalThis.fetch=globalThis.previousResponseFetch;});
+    const debugToggle=page.getByRole("checkbox",{name:"Debug",exact:true});
+    await debugToggle.check();
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.bootstrap()).settings.debug)).toBe(true);
+    await page.evaluate(id=>window.desktop.careerSyncDate(id,"2026-10-24"),loggedJob.profile);
+    await expect(page.locator(".log-view")).toContainText("DATE SYNC COMPLETE");
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.bootstrap()).logs.some(entry=>entry.level==="debug"&&entry.message.includes("date-index cache")))).toBe(true);
+    await debugToggle.uncheck();
+    await expect(page.locator(".log-view")).not.toContainText("DATE SYNC START");
+    await app.evaluate(()=>{
+      globalThis.sheetFixture.transport.mutate("Beta",tables=>tables["Beta - Links - old"].push([1,"1/2/2026","GLOBAL_SEARCH_ONLY Engineer","Remote Match","https://example.com/global-search-only","Matched archive description","Python"]));
+    });
+    await page.getByRole("navigation").getByRole("button",{name:"Profiles & applications",exact:true}).click();
+    await page.getByRole("button",{name:"Open profile Beta",exact:true}).click();
+    await page.getByRole("navigation",{name:"Google Sheet profile sections"}).getByRole("button",{name:"Links",exact:true}).click();
+    const globalSearch=page.getByRole("checkbox",{name:"Search across all dates",exact:true});
+    await expect(globalSearch).not.toBeChecked();
+    await expect(page.getByRole("button",{name:"All dates",exact:true})).toHaveCount(0);
+    await page.getByRole("textbox",{name:"Search Google Sheet jobs",exact:true}).fill("GLOBAL_SEARCH_ONLY");
+    await globalSearch.check();
+    await expect(page.getByLabel("Job date",{exact:true})).toBeDisabled();
+    await expect(page.locator(".native-job-table")).toHaveCount(0);
+    await page.getByRole("button",{name:"Search Sheets",exact:true}).click();
+    await expect(page.locator(".native-job-table")).toContainText("GLOBAL_SEARCH_ONLY Engineer");
+    await expect(page.getByRole("button",{name:"Generate salaries",exact:true})).toBeDisabled();
+    await page.getByRole("checkbox",{name:"Select all filtered jobs",exact:true}).check();
+    await expect(page.getByRole("button",{name:"Generate salaries",exact:true})).toBeEnabled();
+    await page.screenshot({path:path.join(root,"cross-date-search.png"),fullPage:true});
+    expect(await app.evaluate(()=>Object.keys(globalThis.sheetFixture.tables.Beta).some(title=>title.startsWith("_Workfolio_Search_")))).toBe(false);
+    await page.getByRole("button",{name:"Delete selected jobs (1)",exact:true}).click();
+    await expect(page.locator(".native-job-table")).toHaveCount(0);
+    await globalSearch.uncheck();
+    await expect(page.getByLabel("Job date",{exact:true})).toBeEnabled();
     expect(errors).toEqual([]);
     console.log(
       "PASS: native Sheets IPC/UI with simulated Google transport: two profiles, direct append, common blacklist, stack checkboxes, Info cell edits, date-scoped red deletion, preserved layout. " +

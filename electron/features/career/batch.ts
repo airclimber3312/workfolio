@@ -1,5 +1,6 @@
 import {
   isCareerNotValid,
+  CareerNotValidError,
   generationControl,
   waitGenerationRetry,
   retryGenerationOperation,
@@ -27,6 +28,14 @@ export function registerCareerBatch(
   ops: {
     unlocked: (id: string) => void;
     locked: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
+    responseLogger?: (
+      profile: string,
+      job: string,
+      kind: string,
+      attempt: number,
+      body: string,
+      httpStatus: number,
+    ) => Promise<void>;
     generate: (
       id: string,
       app: string,
@@ -119,12 +128,9 @@ export function registerCareerBatch(
       for (const [id, keys] of changes) {
         const apps = [...keys].flatMap((key) => {
           try {
-            return [
-              {
-                ...repo.application(id, key, true),
-                ...desiredStatuses.get(id + ":" + key),
-              },
-            ];
+            const desired = desiredStatuses.get(id + ":" + key);
+            if (!desired) return [];
+            return [{ ...repo.application(id, key, true), ...desired }];
           } catch {
             return [];
           }
@@ -186,18 +192,34 @@ export function registerCareerBatch(
                 ? "Done"
                 : "Ready";
       const reason =
-        group.find((t) => ["Error", "Not Valid"].includes(t.state))?.error ||
+        group.find((t) => t.state === "Not Valid")?.error ||
+        group.find((t) => t.state === "Error")?.error ||
         "";
-      if (published.get(key) === state + reason) continue;
-      published.set(key, state + reason);
       try {
         const app = repo.application(
           group[0].profileId,
           group[0].applicationId,
         );
+        const prior = desiredStatuses.get(key);
+        const terminal =
+          app.processingStatus === "Not Valid" ||
+          prior?.processingStatus === "Not Valid";
+        const outcome = terminal ? "Not Valid" : state;
+        const error = terminal
+          ? (prior?.processingStatus === "Not Valid"
+              ? prior.error
+              : app.error) || reason
+          : reason;
+        if (
+          published.get(key) === outcome + error &&
+          app.processingStatus === outcome &&
+          app.error === error
+        )
+          continue;
+        published.set(key, outcome + error);
         const patch = {
-          processingStatus: state,
-          error: reason,
+          processingStatus: outcome,
+          error,
           lastRunAt: Date.now(),
         };
         desiredStatuses.set(key, patch);
@@ -287,7 +309,13 @@ export function registerCareerBatch(
       waiters.clear();
     };
     const jobControllers = new Map<string, AbortController>();
-    const contextFor = (id: string, app?: string) => {
+    const contextFor = (
+      id: string,
+      app?: string,
+    ): {
+      signal: AbortSignal;
+      logResponse?: (body: string, httpStatus: number) => Promise<void>;
+    } => {
       const key = id + ":" + app;
       if (app && !jobControllers.has(key))
         jobControllers.set(key, new AbortController());
@@ -302,7 +330,7 @@ export function registerCareerBatch(
       // A worker claims a task synchronously before awaiting. Salary and documents
       // are independent tasks, including when they belong to the same job.
       await Promise.all(
-        Array.from({ length: 30 }, async () => {
+        Array.from({ length: 50 }, async () => {
           while (true) {
             const t = tasks.find((item) => item.state === "Queued");
             if (!t) {
@@ -336,9 +364,30 @@ export function registerCareerBatch(
                 t.attempt = attempt;
                 persist();
                 try {
+                  context.logResponse = (body, status) =>
+                    ops.responseLogger?.(
+                      t.profileId,
+                      t.applicationId,
+                      t.action === "salary" ? "salary" : "documents",
+                      attempt,
+                      body,
+                      status,
+                    ) || Promise.resolve();
                   await generationControl.run(context, async () => {
                     const signal = context.signal;
                     signal.throwIfAborted();
+                    if (
+                      t.applicationId &&
+                      ["salary", "tailor"].includes(t.action)
+                    ) {
+                      const app = repo.application(
+                        t.profileId,
+                        t.applicationId,
+                        true,
+                      );
+                      if (app.processingStatus === "Not Valid")
+                        throw new CareerNotValidError(app.error || undefined);
+                    }
                     if (t.action === "workflow") {
                       progress("Refreshing Links before generation");
                       const scope = t.workflowScope || {};
@@ -483,6 +532,17 @@ export function registerCareerBatch(
                   );
                   await waitGenerationRetry(error, attempt, context.signal);
                 }
+              }
+              // A parallel task may have invalidated this job while an operation ignored cancellation.
+              context.signal.throwIfAborted();
+              if (t.applicationId && ["salary", "tailor"].includes(t.action)) {
+                const live = repo.application(
+                  t.profileId,
+                  t.applicationId,
+                  true,
+                );
+                if (live.processingStatus === "Not Valid")
+                  throw new CareerNotValidError(live.error || undefined);
               }
               t.state = "Done";
               t.error = "";
@@ -871,20 +931,23 @@ export function registerCareerBatch(
       tasks.some(
         (t) => t.profileId === id && ["Queued", "Running"].includes(t.state),
       ),
+    flushStatuses,
     clearTasks: (
       id: string,
       selected: string[],
-      kind: "salary" | "documents" | "all",
+      _kind: "salary" | "documents" | "all",
     ) => {
+      // Status is job-wide. Clearing either result resets both terminal task records,
+      // without deleting the other result's actual files/values.
       tasks = tasks.filter(
-        (t) =>
-          !(
-            t.profileId === id &&
-            selected.includes(t.applicationId) &&
-            (kind === "all" ||
-              t.action === (kind === "salary" ? "salary" : "tailor"))
-          ),
+        (t) => !(t.profileId === id && selected.includes(t.applicationId)),
       );
+      for (const applicationId of selected) {
+        const key = id + ":" + applicationId;
+        published.delete(key);
+        desiredStatuses.delete(key);
+        pendingStatus.get(id)?.delete(applicationId);
+      }
       persist();
     },
   };

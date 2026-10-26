@@ -59,6 +59,7 @@ export const settingsSchema = z.object({
   ffmpegPath: z.string().max(32768).default(''),
   pythonPath: z.string().max(32768).default(''),
   canaryPythonPath: z.string().max(32768).default(''),
+  logAiResponses: z.boolean().default(false),
   debug: z.boolean().default(false)
 }).superRefine((s, ctx) => {
   if(s.exportAfterTranscription&&!s.outputFormats.length)ctx.addIssue({code:z.ZodIssueCode.custom,message:'Choose at least one format when file export is enabled.',path:['outputFormats']});

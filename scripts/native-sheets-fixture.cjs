@@ -67,31 +67,51 @@ class NativeSheetsFixture {
       file = this.files[id];
     if (!file) throw Error("Fixture spreadsheet not found");
     if (parsed.searchParams.has("includeGridData")) {
-      const range = a1(parsed.searchParams.get("ranges")),
-        rows = file.tables[range.title].slice(range.start, range.end);
+      const sheets = new Map();
+      for (const text of parsed.searchParams.getAll("ranges")) {
+        const range = a1(text),
+          rows = file.tables[range.title].slice(range.start, range.end);
+        if (!sheets.has(range.title))
+          sheets.set(range.title, {
+            properties: { title: range.title },
+            data: [],
+          });
+        sheets.get(range.title).data.push({
+          startRow: range.start,
+          startColumn: range.first,
+          rowData: rows.map((_, i) => ({
+            values: Array.from(
+              { length: range.last - range.first + 1 },
+              (_, column) => ({
+                effectiveFormat:
+                  range.first + column === 4 &&
+                  file.red[range.title]?.has(i + range.start + 1)
+                    ? { backgroundColorStyle: { rgbColor: { red: 1 } } }
+                    : {},
+              }),
+            ),
+          })),
+        });
+      }
+      return { sheets: [...sheets.values()] };
+    }
+    if (pathname.endsWith("/values:batchGet")) {
       return {
-        sheets: [
-          {
-            data: [
-              {
-                startRow: range.start,
-                startColumn: range.first,
-                rowData: rows.map((_, i) => ({
-                  values: Array.from(
-                    { length: range.last - range.first + 1 },
-                    (_, column) => ({
-                      effectiveFormat:
-                        range.first + column === 4 &&
-                        file.red[range.title]?.has(i + range.start + 1)
-                          ? { backgroundColorStyle: { rgbColor: { red: 1 } } }
-                          : {},
-                    }),
-                  ),
-                })),
-              },
-            ],
-          },
-        ],
+        valueRanges: parsed.searchParams.getAll("ranges").map((text) => {
+          const range = a1(text),
+            rows = file.tables[range.title] || [];
+          const values = rows
+            .slice(range.start, range.end)
+            .map((row) =>
+              Array.from(
+                { length: range.last - range.first + 1 },
+                (_, i) => row[range.first + i] ?? "",
+              ),
+            );
+          while (values.length && !values.at(-1).some((value) => value !== ""))
+            values.pop();
+          return { range: text, values };
+        }),
       };
     }
     if (pathname.endsWith("/values:batchUpdate")) {
@@ -162,7 +182,7 @@ class NativeSheetsFixture {
                 const v = cell.userEnteredValue;
                 file.tables[title][r.start.rowIndex + i][
                   (r.start.columnIndex || 0) + j
-                ] = v?.numberValue ?? v?.stringValue ?? "";
+                ] = v?.numberValue ?? v?.stringValue ?? v?.formulaValue ?? "";
               });
             });
           } else if (request.repeatCell) {
@@ -248,6 +268,15 @@ class NativeSheetsFixture {
               if (row.red) reds.add(start + index + 1);
             });
             file.red[title] = reds;
+          } else if (request.deleteSheet) {
+            const title = Object.keys(file.ids).find(
+              (t) => file.ids[t] === request.deleteSheet.sheetId,
+            );
+            if (!title) throw Error("Fixture sheet not found for deletion");
+            delete file.tables[title];
+            delete file.ids[title];
+            delete file.rowCounts[title];
+            delete file.red[title];
           } else if (request.deleteDimension) {
             const r = request.deleteDimension.range,
               title = Object.keys(file.ids).find(
@@ -271,6 +300,46 @@ class NativeSheetsFixture {
       } catch (error) {
         Object.assign(file, backup, { red: redBackup });
         throw error;
+      }
+      // Simulate the narrow row-number output of the search helper, not general formula evaluation.
+      for (const [title, rows] of Object.entries(file.tables)) {
+        if (
+          !title.startsWith("_Workfolio_Search_") ||
+          typeof rows[1]?.[0] !== "string" ||
+          !rows[1][0].startsWith("=ARRAYFORMULA")
+        )
+          continue;
+        const formula = rows[1][0],
+          query = String(rows[0][1]).toLowerCase();
+        const sources = [
+          ...new Set(
+            [...formula.matchAll(/'((?:[^']|'')+)'!E2:E\d+/g)].map((match) =>
+              match[1].replace(/''/g, "'"),
+            ),
+          ),
+        ];
+        const page = /limit (\d+) offset (\d+)/.exec(formula);
+        const matches = [];
+        sources.forEach((source, index) => {
+          const sourceRows = file.tables[source] || [];
+          for (let at = sourceRows.length - 1; at >= 1; at--) {
+            const row = sourceRows[at];
+            if (
+              row[4] &&
+              [row[2], row[3], row[6], row[4]]
+                .map((v) => String(v ?? ""))
+                .join(" ")
+                .toLowerCase()
+                .includes(query)
+            )
+              matches.push([index + 1, at + 1]);
+          }
+        });
+        const found = matches.slice(
+          Number(page[2]),
+          Number(page[2]) + Number(page[1]),
+        );
+        file.tables[title] = [rows[0], ...(found.length ? found : [[0, 0]])];
       }
       file.version++;
       return {};

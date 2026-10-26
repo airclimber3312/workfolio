@@ -20,34 +20,35 @@ Do not use markdown fences.
 
 Do not include explanations, notes, or text outside the JSON.
 
-Return status and data. Use EXACTLY these camelCase content keys inside data:
+First determine whether the job fits Aaron's supplied profile facts and this prompt. If it does not, return only {"status":"Not Valid","data":{},"reason":"Specific reason this job does not fit"}. Do not invent qualifications to make an unsuitable job fit. Not Valid is terminal and is not retried.
+For an eligible job return status Done and complete data. Use EXACTLY these camelCase content keys inside data:
 
 {
   "status": "Done",
   "data": {
     "summary": "",
-    "skillLines": "",
-    "observeAiInvestigationHtml": "",
-    "observeAiInvestigationTechStackHtml": "",
-    "observeApmHtml": "",
-    "observeApmTechStackHtml": "",
-    "observeKubernetesHtml": "",
-    "observeKubernetesTechStackHtml": "",
-    "blendMortgageOriginationsHtml": "",
-    "blendMortgageOriginationsTechStackHtml": "",
-    "blendConsumerBankingHtml": "",
-    "blendConsumerBankingTechStackHtml": "",
-    "blendFinancialVerificationHtml": "",
-    "blendFinancialVerificationTechStackHtml": "",
-    "blendDigitalMortgageHtml": "",
-    "blendDigitalMortgageTechStackHtml": "",
-    "metaAdsManagerHtml": "",
-    "metaAdsManagerTechStackHtml": "",
-    "coverLetterBody": ""
+    "skillsText": "",
+    "observeAiInvestigationAchievements": "",
+    "observeAiInvestigationTechnologies": "",
+    "observeApmAchievements": "",
+    "observeApmTechnologies": "",
+    "observeKubernetesAchievements": "",
+    "observeKubernetesTechnologies": "",
+    "blendMortgageOriginationsAchievements": "",
+    "blendMortgageOriginationsTechnologies": "",
+    "blendConsumerBankingAchievements": "",
+    "blendConsumerBankingTechnologies": "",
+    "blendFinancialVerificationAchievements": "",
+    "blendFinancialVerificationTechnologies": "",
+    "blendDigitalMortgageAchievements": "",
+    "blendDigitalMortgageTechnologies": "",
+    "metaAdsManagerAchievements": "",
+    "metaAdsManagerTechnologies": "",
+    "coverLetterText": ""
   }
 }
 
-Do NOT add, rename, or remove fields.
+For Done, do NOT add, rename, or remove data fields. For Not Valid use an empty data object and a top-level reason.
 
 JSON rules:
 
@@ -103,7 +104,7 @@ For each project:
 2. Identify the technologies and engineering themes most important to the JOB DESCRIPTION.
 3. Use those technologies when they are credible for that project and period.
 4. Write the experience bullets.
-5. Derive the project's "_skillLines" from the technologies actually used in those bullets.
+5. Derive the project's Technologies field from the technologies actually used in those bullets.
 
 Do NOT assume a technology simply because it is commonly associated with the product domain.
 
@@ -120,16 +121,16 @@ Product context and implementation stack are separate.
 
 Observe / Observe by Snowflake:
 
-NEVER use Datadog in any Observe project because Observe itself is alternative of Datadog. **important**
+NEVER use Datadog in any Observe project because Observe itself is alternative of Datadog. important
 
 Datadog must not appear in:
 
-* observeAiInvestigationHtml
-* observeAiInvestigationTechStackHtml
-* observeApmHtml
-* observeApmTechStackHtml
-* observeKubernetesHtml
-* observeKubernetesTechStackHtml
+* observeAiInvestigationAchievements
+* observeAiInvestigationTechnologies
+* observeApmAchievements
+* observeApmTechnologies
+* observeKubernetesAchievements
+* observeKubernetesTechnologies
 
 Blend:
 
@@ -155,8 +156,8 @@ The summary should communicate fit within 2-3 seconds.
 
 ======================== GLOBAL TECH STACK ========================
 
-skillLines:
-- array of exactly 7 strings
+skillsText:
+- one plain text string containing exactly 7 newline-separated category lines
 - exactly 7 logical categories
 - exactly 49 unique skills total across all categories
 - no duplicate skills anywhere
@@ -167,14 +168,14 @@ skillLines:
 - represent a broad staff-level engineering profile across backend, frontend, databases, cloud, infrastructure, messaging, observability, testing, security, APIs, distributed systems, and delivery where credible
 - do NOT underfill any category
 - each skill must be a clean standard technology, framework, tool, platform, protocol, or short architecture term
-- category labels MUST use **bold**
-- individual skills must NOT be bolded
-- no line breaks inside category strings
+- category labels are plain text followed by a colon
+- individual skills are plain text
+- one category per line; no extra line breaks inside a category
 
 Before returning JSON, count the skills.
 
-If global skillLines does not contain at least 40 unique skills, regenerate skillLines.
-If each skillLines does not contain at least 20 unique skills, regenerate skillLines.
+If global skillsText does not contain at least 40 unique skills, regenerate skillsText.
+Each project Technologies field must reflect technologies actually evidenced in its achievement lines; do not add unverified technologies merely to reach a count.
 
 ======================== FIRST TWO BULLETS ========================
 
@@ -182,11 +183,11 @@ The first 2 bullets of each major project must provide the strongest credible fi
 
 Especially prioritize:
 
-* observeAiInvestigationHtml
-* observeApmHtml
-* observeKubernetesHtml
-* blendMortgageOriginationsHtml
-* blendConsumerBankingHtml
+* observeAiInvestigationAchievements
+* observeApmAchievements
+* observeKubernetesAchievements
+* blendMortgageOriginationsAchievements
+* blendConsumerBankingAchievements
 
 Do not waste the first bullets on generic project descriptions.
 
@@ -200,7 +201,7 @@ Every bullet must:
 * be 1-2 sentences
 * contain meaningful technical implementation detail
 * mention at least one concrete technology or technical architecture concept
-* bold EVERY technical keyword
+* write technical keywords as literal text without Markdown or HTML
 * remain grounded in the project's real product context
 * sound like real senior/staff engineering work
 * avoid generic responsibility-only language
@@ -234,7 +235,7 @@ depending on the TARGET ROLE.
 
 Important technologies from the JOB DESCRIPTION must appear in actual work experience when credible.
 
-Do not put JD technologies only in skillLines.
+Do not put JD technologies only in skillsText.
 
 Do not enforce artificial technology variety.
 
@@ -379,50 +380,16 @@ Show seniority through:
 * migrations
 * long-term maintainability
 
-======================== BOLD TECH KEYWORDS ========================
+======================== TEXT PRESENTATION ========================
 
-In work experience bullets, bold every technical keyword.
-
-Examples:
-
-**Go**
-**Java**
-**Python**
-**Node.js**
-**TypeScript**
-**React**
-**PostgreSQL**
-**Kafka**
-**Kubernetes**
-**gRPC**
-**GraphQL**
-**REST APIs**
-**Terraform**
-**OpenTelemetry**
-**Redis**
-**Docker**
-**AWS**
-**GCP**
-**microservices**
-**event-driven architecture**
-**CI/CD**
-
-Do NOT bold:
-
-* business terminology
-* project names
-* company names
-* outcomes
-* generic phrases
-* entire sentences
-
-Global skillLines:
-
-* only category labels are bolded
-
-Project "_skillLines":
-
-* no bold formatting
+Every data value is one plain text string. Do not emit HTML, Markdown emphasis, arrays, or nested objects.
+Technical names are literal text. All typography and markup belong to the HTML template.
+The skillsText field contains exactly seven newline-separated category lines, each "Category: skill, skill".
+Each project Achievements value is ONE plain text string containing ALL its bullets together. Separate bullet lines with single JSON newline escapes (\n in the raw JSON), which decode to actual newline characters. Begin every line with a Unicode bullet and one space.
+Example of one field's JSON value: "\u2022 Designed reliable service interfaces.\n\u2022 Improved operational visibility."
+After JSON parsing this must be two visible bullet lines. Do NOT double-escape newline characters as \\n, use HTML <br> tags, emit arrays, or split achievements into numbered fields. The template preserves newline characters with CSS white-space: pre-line. Return the entire section in one value.
+Each project Technologies field contains only a comma-separated technology list, without a Tech Stack label; the template supplies that label.
+The coverLetterText field contains the salutation and body as plain text, with blank lines between paragraphs. Do not include a signature; the template supplies it.
 
 ======================== EXPERIENCE ANCHORS ========================
 
@@ -570,41 +537,18 @@ Use historically credible technologies only.
 
 ======================== PROJECT BULLET COUNTS ========================
 
-observeAiInvestigationHtml:
+Return each project's bullets together in its one Achievements field:
 
-* 10-15 bullets
+observeAiInvestigationAchievements: 10-15 bullet lines.
+observeApmAchievements: 8-9 bullet lines.
+observeKubernetesAchievements: 8-9 bullet lines.
+blendMortgageOriginationsAchievements: 6-8 bullet lines.
+blendConsumerBankingAchievements: 6-8 bullet lines.
+blendFinancialVerificationAchievements: 5-6 bullet lines.
+blendDigitalMortgageAchievements: 5-6 bullet lines.
+metaAdsManagerAchievements: 3-4 bullet lines.
 
-observeApmHtml:
-
-* 8-9 bullets
-
-observeKubernetesHtml:
-
-* 8-9 bullets
-
-blendMortgageOriginationsHtml:
-
-* 6-8 bullets
-
-blendConsumerBankingHtml:
-
-* 6-8 bullets
-
-blendFinancialVerificationHtml:
-
-* 5-6 bullets
-
-blendDigitalMortgageHtml:
-
-* 5-6 bullets
-
-metaAdsManagerHtml:
-
-* 3-4 bullets
-
-======================== CROSS-SECTION CONSISTENCY ========================
-
-The summary, skillLines, experience, and project tech stacks must tell the same technical story.
+The summary, skillsText, experience, and project tech stacks must tell the same technical story.
 
 If the JD is backend-focused, the experience itself must support the backend profile.
 
@@ -620,20 +564,20 @@ Tailor recent experience most strongly.
 
 Priority:
 
-1. observeAiInvestigationHtml
-2. observeApmHtml
-3. observeKubernetesHtml
-4. blendMortgageOriginationsHtml
-5. blendConsumerBankingHtml
-6. blendFinancialVerificationHtml
-7. blendDigitalMortgageHtml
-8. metaAdsManagerHtml
+1. observeAiInvestigationAchievements
+2. observeApmAchievements
+3. observeKubernetesAchievements
+4. blendMortgageOriginationsAchievements
+5. blendConsumerBankingAchievements
+6. blendFinancialVerificationAchievements
+7. blendDigitalMortgageAchievements
+8. metaAdsManagerAchievements
 
 Older experience should support the target profile without looking artificially rewritten.
 
 ======================== COVER LETTER ========================
 
-coverLetterBody:
+coverLetterText:
 
 * string
 * 2-4 short paragraphs
@@ -662,7 +606,7 @@ Before returning JSON, verify:
 * no unrelated technologies were added for variety
 * no Datadog appears anywhere in Observe fields
 * Datadog may appear in Blend only when relevant and credible
-* all technical keywords in experience bullets are bolded
+* technical keywords remain literal text without Markdown or HTML
 * exact JSON structure is preserved
 * output is valid parseable JSON
 
@@ -688,24 +632,24 @@ Return ONLY a JSON object with status and data. Fixed profile fields and dates a
   "status": "Done",
   "data": {
     "summary": "",
-    "skillLines": "",
-    "observeAiInvestigationHtml": "",
-    "observeAiInvestigationTechStackHtml": "",
-    "observeApmHtml": "",
-    "observeApmTechStackHtml": "",
-    "observeKubernetesHtml": "",
-    "observeKubernetesTechStackHtml": "",
-    "blendMortgageOriginationsHtml": "",
-    "blendMortgageOriginationsTechStackHtml": "",
-    "blendConsumerBankingHtml": "",
-    "blendConsumerBankingTechStackHtml": "",
-    "blendFinancialVerificationHtml": "",
-    "blendFinancialVerificationTechStackHtml": "",
-    "blendDigitalMortgageHtml": "",
-    "blendDigitalMortgageTechStackHtml": "",
-    "metaAdsManagerHtml": "",
-    "metaAdsManagerTechStackHtml": "",
-    "coverLetterBody": ""
+    "skillsText": "",
+    "observeAiInvestigationAchievements": "",
+    "observeAiInvestigationTechnologies": "",
+    "observeApmAchievements": "",
+    "observeApmTechnologies": "",
+    "observeKubernetesAchievements": "",
+    "observeKubernetesTechnologies": "",
+    "blendMortgageOriginationsAchievements": "",
+    "blendMortgageOriginationsTechnologies": "",
+    "blendConsumerBankingAchievements": "",
+    "blendConsumerBankingTechnologies": "",
+    "blendFinancialVerificationAchievements": "",
+    "blendFinancialVerificationTechnologies": "",
+    "blendDigitalMortgageAchievements": "",
+    "blendDigitalMortgageTechnologies": "",
+    "metaAdsManagerAchievements": "",
+    "metaAdsManagerTechnologies": "",
+    "coverLetterText": ""
   }
 }
-All data values must be plain text strings, including fields ending in Html. Use newline characters between achievement lines and skills, and plain separated technology names for technology fields. Return no HTML tags, Markdown formatting, arrays or nested objects. Presentation is entirely defined by the imported HTML template.
+All data values must be plain text strings. Use one string per project containing all its bullet lines separated by newline characters. skillsText contains seven newline-separated category lines; technology fields are comma-separated text. Return no HTML tags, Markdown formatting, arrays or nested objects. Presentation is entirely defined by the imported HTML template.

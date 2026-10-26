@@ -20,7 +20,11 @@ export class GoogleSheetsQuota {
       }),
     private budget = 55,
   ) {}
-  take(kind: "read" | "write", signal?: AbortSignal): Promise<void> {
+  take(
+    kind: "read" | "write",
+    signal?: AbortSignal,
+    onWait?: (milliseconds: number) => void,
+  ): Promise<void> {
     const task = this.tails[kind].then(async () => {
       const times = kind === "read" ? this.reads : this.writes;
       while (true) {
@@ -31,7 +35,13 @@ export class GoogleSheetsQuota {
           times.push(now);
           return;
         }
-        await this.wait(Math.max(1, times[0] + 60001 - now), signal);
+        const milliseconds = Math.max(1, times[0] + 60001 - now);
+        try {
+          onWait?.(milliseconds);
+        } catch {
+          /* Diagnostics only. */
+        }
+        await this.wait(milliseconds, signal);
       }
     });
     this.tails[kind] = task.catch(() => {});

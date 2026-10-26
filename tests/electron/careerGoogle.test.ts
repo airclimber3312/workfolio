@@ -96,6 +96,7 @@ it("checks the configured folder permissions without asking for Google-user auth
 });
 
 it("paces every Sheets retry through the shared quota and backs off after a 429", async () => {
+  const messages: string[] = [];
   vi.useFakeTimers();
   vi.mocked(serviceAccessToken).mockResolvedValue("fixture-token");
   const take = vi
@@ -106,11 +107,14 @@ it("paces every Sheets retry through the shared quota and backs off after a 429"
       .mockResolvedValueOnce(new Response("{}", { status: 429 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ sheets: [] })));
   vi.stubGlobal("fetch", fetcher);
-  const google = new CareerGoogle({
-      profile: () => ({}),
-      secret: () => "fixture-key",
-      hasSecret: () => true,
-    } as any),
+  const google = new CareerGoogle(
+      {
+        profile: () => ({}),
+        secret: () => "fixture-key",
+        hasSecret: () => true,
+      } as any,
+      (message) => messages.push(message),
+    ),
     pending = google.request(
       "profile",
       "https://sheets.googleapis.com/v4/spreadsheets/example",
@@ -121,9 +125,12 @@ it("paces every Sheets retry through the shared quota and backs off after a 429"
   await expect(pending).resolves.toEqual({ sheets: [] });
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(take.mock.calls).toEqual([
-    ["read", undefined],
-    ["read", undefined],
+    ["read", undefined, expect.any(Function)],
+    ["read", undefined, expect.any(Function)],
   ]);
+  expect(messages.join("\n")).toContain("HTTP 429; retrying in 60000 ms");
+  expect(messages.join("\n")).toContain("attempt 2: sending HTTP request");
+  expect(messages.join("\n")).not.toContain("fixture-token");
 });
 
 it("finds synced PDFs by exact folder hierarchy and matching content without uploading", async () => {

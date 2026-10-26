@@ -265,7 +265,7 @@ app.whenReady().then(async () => {
   });
   handle('logs', async value => {
     const action = z.enum(['clear', 'copy', 'save', 'folder']).parse(value);
-    if (action === 'clear') { entries = []; fs.writeFileSync(logFile, ''); update({logs: []}); }
+    if (action === 'clear') { await fs.promises.unlink(path.join(logDir,'ai-responses.jsonl')).catch(error=>{if(error.code!=='ENOENT')throw error;}); entries = []; fs.writeFileSync(logFile, ''); update({logs: []}); }
     if (action === 'folder') await shell.openPath(logDir);
     const text = entries.filter(e => settings.debug || e.level === 'normal').map(e => `${new Date(e.time).toISOString()} [${e.level}] ${e.message}`).join('\n');
     if (action === 'copy') clipboard.writeText(text);
@@ -299,7 +299,7 @@ app.whenReady().then(async () => {
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
-  const career=await registerCareerWorker(handle,store.database,()=>window!);
+  const career=await registerCareerWorker(handle,store.database,()=>window!,(message,level)=>log(message,level));
   app.once('will-quit',()=>{void career.close();});
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
   const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};

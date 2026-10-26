@@ -6,7 +6,7 @@ const {profileSchema,applicationSchema}=require('../dist-electron/shared/career'
 const {defaults}=require('../dist-electron/shared/schema');
 (async()=>{
  const root=path.resolve('test-results','career-worker-'+Date.now());fs.mkdirSync(root,{recursive:true});
- const settings={...defaults,recordingLiveCaptions:false,autoNotes:false,recordingDirectory:path.join(root,'recordings')};
+ const settings={...defaults,debug:true,recordingLiveCaptions:false,autoNotes:false,recordingDirectory:path.join(root,'recordings')};
  fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify(settings));
  const db=new WorkspaceDatabase(root);db.setSettings(settings);
  const profile=profileSchema.parse({id:randomUUID(),name:'Worker load test',sheetId:'ExampleSheet12345678901234567890',createdAt:1,updatedAt:1});
@@ -33,6 +33,9 @@ const {defaults}=require('../dist-electron/shared/schema');
   const heartbeat=await app.evaluate(()=>{clearInterval(globalThis.workerTimer);return globalThis.workerHeartbeat;});
   expect(heartbeat.ticks).toBeGreaterThan(2);
   expect(heartbeat.max).toBeLessThan(250);
+  const syncError=await page.evaluate(async id=>{try{await window.desktop.careerSyncDate(id,'2026-10-26');return '';}catch(error){return error.message;}},profile.id);
+  expect(syncError).toContain('service-account');
+  await expect.poll(()=>page.evaluate(async()=>(await window.desktop.bootstrap()).logs.some(entry=>entry.level==='debug'&&entry.message.includes('DATE SYNC START')))).toBe(true);
   // OS encryption is performed through the bounded host bridge, never by Node-only substitutes.
   await page.evaluate(async()=>{await window.desktop.careerConfig({model:'test-model',poeKey:'isolated-test-key'});});
   await app.evaluate(({app})=>{

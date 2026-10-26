@@ -1,6 +1,10 @@
 import { annualThousandsToDollars } from "../../../shared/careerSalary";
 import { effectiveSalaryPrompt } from "../../../shared/careerSalaryPrompt";
 import {
+  salaryJsonOnlyInstructions,
+  salarySourceInstructions,
+} from "../../../shared/careerSalaryPrompt";
+import {
   salaryJson,
   aiStatusInstructions,
   resumeJsonContract,
@@ -11,6 +15,7 @@ import {
   isCareerNotValid,
   CareerHttpError,
   CareerModelOutputError,
+  CareerNotValidError,
   generationControl,
   canRetryGeneration,
 } from "./generationControl";
@@ -75,12 +80,36 @@ export async function apiJson(
     maxRetries?: number;
     maxResponseBytes?: number;
     timeoutMs?: number;
+    diagnostic?: (message: string) => void;
   } = {},
 ): Promise<any> {
   const control = generationControl.getStore();
+  const diagnostic = (message: string) => {
+    try {
+      options.diagnostic?.(message);
+    } catch {
+      /* Diagnostics cannot alter requests. */
+    }
+  };
+  const logReply = async (text: string, status: number) => {
+    if (
+      url !== "https://api.poe.com/v1/chat/completions" ||
+      !control?.logResponse
+    )
+      return;
+    const token = new Headers(init.headers)
+      .get("authorization")
+      ?.replace(/^Bearer\s+/i, "");
+    if (token && token.length >= 8) text = text.split(token).join("[redacted]");
+    await control.logResponse(text, status).catch(() => {});
+  };
+
   control?.signal.throwIfAborted();
+  diagnostic(`attempt ${attempt + 1}: waiting for request permit`);
   await options.beforeAttempt?.();
   control?.signal.throwIfAborted();
+  const sent = performance.now();
+  diagnostic(`attempt ${attempt + 1}: sending HTTP request`);
   const response = await fetch(url, {
     ...init,
     signal: init.signal
@@ -90,6 +119,9 @@ export async function apiJson(
         ])
       : AbortSignal.timeout(options.timeoutMs || 120000),
   });
+  diagnostic(
+    `attempt ${attempt + 1}: HTTP ${response.status} headers after ${Math.round(performance.now() - sent)} ms`,
+  );
   if (
     (response.status === 429 || response.status >= 500) &&
     attempt < (control ? 0 : (options.maxRetries ?? 2))
@@ -104,17 +136,19 @@ export async function apiJson(
             : 2 ** attempt),
       ),
     );
+    const retryMs =
+      retryAfterMillis(response.headers.get("retry-after")) ??
+      fallbackSeconds * 1000;
+    diagnostic(
+      `attempt ${attempt + 1}: HTTP ${response.status}; retrying in ${retryMs} ms`,
+    );
     await response.body?.cancel();
     await new Promise<void>((resolve, reject) => {
       const done = () => {
         init.signal?.removeEventListener("abort", abort);
         resolve();
       };
-      const timer = setTimeout(
-        done,
-        retryAfterMillis(response.headers.get("retry-after")) ??
-          fallbackSeconds * 1000,
-      );
+      const timer = setTimeout(done, retryMs);
       const abort = () => {
         clearTimeout(timer);
         reject(init.signal?.reason || new Error("Cancelled"));
@@ -125,6 +159,11 @@ export async function apiJson(
     return apiJson(url, init, attempt + 1, options);
   }
   if (!response.ok) {
+    if (
+      url === "https://api.poe.com/v1/chat/completions" &&
+      control?.logResponse
+    )
+      await logReply(await response.clone().text(), response.status);
     const hostname = new URL(url).hostname;
     const detail =
       hostname === "sheets.googleapis.com" || hostname === "www.googleapis.com"
@@ -150,6 +189,9 @@ export async function apiJson(
     if (done) break;
     size += value.length;
     if (size > (options.maxResponseBytes || 10_000_000)) {
+      diagnostic(
+        `response too large: received ${size} bytes; limit ${options.maxResponseBytes || 10_000_000} bytes`,
+      );
       await reader.cancel();
       throw new Error(
         "API response exceeds " +
@@ -160,7 +202,12 @@ export async function apiJson(
     parts.push(value);
   }
   const raw = Buffer.concat(parts);
-  return raw.length ? JSON.parse(raw.toString("utf8")) : {};
+  diagnostic(
+    `response body complete: ${size} bytes; ${Math.round(performance.now() - sent)} ms since send`,
+  );
+  const text = raw.toString("utf8");
+  await logReply(text, response.status);
+  return raw.length ? JSON.parse(text) : {};
 }
 /** Explicit allowlist: identity numbers, passwords, demographics, address history and references never leave the device. */
 export function professionalData(p: CareerProfile) {
@@ -189,6 +236,21 @@ export async function poeModels(key: string) {
     .map((m: any) => String(m.id))
     .slice(0, 2000) as string[];
 }
+/** Tolerate a single Markdown wrapper without guessing, repairing or merging AI data. */
+function parseSalaryReply(content: unknown) {
+  const text = String(content || "").trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    /* A provider may wrap its one JSON result in prose. */
+  }
+  const fences = [...text.matchAll(/```(?:json)?\s*\n?([\s\S]*?)```/gi)];
+  if (fences.length !== 1) throw new Error("Expected one JSON result");
+  const outside = text.replace(fences[0][0], "");
+  // A second result outside the fence is ambiguous; never silently choose one.
+  if (/[{}\[\]]/.test(outside)) throw new Error("Ambiguous JSON results");
+  return JSON.parse(fences[0][1].trim());
+}
 export async function generateSalary(
   key: string,
   model: string,
@@ -215,6 +277,7 @@ export async function generateSalary(
       model,
       stream: false,
       max_tokens: 1200,
+      temperature: 0,
       messages: [
         {
           role: "system",
@@ -229,6 +292,8 @@ export async function generateSalary(
             location: [p.city, p.state, p.country].join(", "),
             profile: professionalData(p),
             description: a.description,
+            outputInstructions:
+              salarySourceInstructions + "\n" + salaryJsonOnlyInstructions,
           }),
         },
       ],
@@ -237,12 +302,9 @@ export async function generateSalary(
   const content = response.choices?.[0]?.message?.content;
   let raw: any;
   try {
-    raw = JSON.parse(
-      String(content || "")
-        .trim()
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/, ""),
-    );
+    if (response.choices?.[0]?.finish_reason === "length")
+      throw new Error("Truncated salary response");
+    raw = parseSalaryReply(content);
   } catch {
     throw new CareerModelOutputError(
       "The model returned invalid salary JSON. Retry generation.",
@@ -256,9 +318,15 @@ export async function generateSalary(
   raw = raw.data;
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw new CareerModelOutputError("Salary JSON must contain a data object.");
-  if (raw.currency && !["$", "USD", "US$"].includes(raw.currency))
-    throw new Error(
-      "This posting uses " + raw.currency + ". Enter a USD salary manually.",
+  if (
+    typeof raw.currency === "string" &&
+    raw.currency.trim() &&
+    !["$", "USD", "US$"].includes(raw.currency.trim().toUpperCase())
+  )
+    throw new CareerNotValidError(
+      "The applicable job salary uses " +
+        raw.currency +
+        "; this profile requires USD.",
     );
   if (Object.keys(raw).some((key) => !Object.hasOwn(salaryJson.data, key)))
     throw new CareerModelOutputError(

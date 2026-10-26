@@ -32,6 +32,24 @@ it("uses three calendar months and clamps month-end days", () => {
   expect(threeMonthCutoff("2026-01-31")).toBe("2025-10-31");
 });
 
+it("reports quota wait duration before waiting without changing the request budget", async () => {
+  let now = 0;
+  const events: string[] = [];
+  const limiter = new GoogleSheetsQuota(
+    () => now,
+    async (ms) => {
+      events.push(`wait ${ms}`);
+      now += ms;
+    },
+    1,
+  );
+  await limiter.take("read");
+  await limiter.take("read", undefined, (ms) =>
+    events.push(`diagnostic ${ms}`),
+  );
+  expect(events).toEqual(["diagnostic 60001", "wait 60001"]);
+});
+
 it("cancels a batch quota wait without sending or reserving another request", async () => {
   const limiter = new GoogleSheetsQuota(() => 1, undefined, 1);
   await limiter.take("read");

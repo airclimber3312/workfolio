@@ -12,6 +12,7 @@ export async function registerCareerWorker(
   handle: (name: string, callback: (...args: any[]) => any) => void,
   db: WorkspaceDatabase,
   window: () => BrowserWindow,
+  log: (message: string, level?: "normal" | "debug") => void = () => {},
 ) {
   let worker: Worker,
     sequence = 0,
@@ -48,6 +49,13 @@ export async function registerCareerWorker(
   const printWaiters: (() => void)[] = [];
   async function host(method: string, value: any) {
     switch (method) {
+      case "careerLog":
+        return typeof value === "string"
+          ? log(value)
+          : log(
+              String(value.message),
+              value.level === "debug" ? "debug" : "normal",
+            );
       case "openDialog":
         return dialog.showOpenDialog(window(), value);
       case "messageBox":

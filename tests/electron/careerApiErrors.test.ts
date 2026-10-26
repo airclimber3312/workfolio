@@ -9,6 +9,28 @@ import {
 import { it, expect, vi, afterEach } from "vitest";
 import { apiJson } from "../../electron/features/career/poe";
 afterEach(() => vi.unstubAllGlobals());
+it("logs HTTP timing and byte counts without logging credentials or response content", async () => {
+  const messages: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () => new Response(JSON.stringify({ values: [["PRIVATE BODY"]] })),
+    ),
+  );
+  const result = await apiJson(
+    "https://sheets.googleapis.com/v4/spreadsheets/example",
+    {
+      headers: { Authorization: "Bearer PRIVATE TOKEN" },
+    },
+    0,
+    { diagnostic: (message) => messages.push(message) },
+  );
+  expect(result.values).toEqual([["PRIVATE BODY"]]);
+  expect(messages.join("\n")).toContain("sending HTTP request");
+  expect(messages.join("\n")).toContain("HTTP 200 headers");
+  expect(messages.join("\n")).toContain("response body complete:");
+  expect(messages.join("\n")).not.toContain("PRIVATE");
+});
 it("shows the actual Google disabled-service cause and activation URL without dumping unrelated fields", async () => {
   const fetcher = vi.fn(
     async () =>

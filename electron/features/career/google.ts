@@ -11,7 +11,18 @@ export class CareerGoogle {
   private quota = new GoogleSheetsQuota();
   private serviceToken?: { source: string; token: string; expiresAt: number };
   private pending?: { source: string; promise: Promise<string> };
-  constructor(private repo: CareerRepository) {}
+  private requestSequence = 0;
+  constructor(
+    private repo: CareerRepository,
+    private diagnostic: (message: string) => void = () => {},
+  ) {}
+  private trace(message: string) {
+    try {
+      this.diagnostic(message);
+    } catch {
+      /* Diagnostics only. */
+    }
+  }
   connected(_id: string) {
     return this.repo.hasSecret("google-service-account");
   }
@@ -45,32 +56,74 @@ export class CareerGoogle {
     body?: unknown,
     retry = true,
   ) {
-    const token = await this.token(id);
-    return apiJson(
-      url,
-      {
-        method,
-        headers: {
-          Authorization: "Bearer " + token,
-          ...(body ? { "Content-Type": "application/json" } : {}),
+    const requestId = ++this.requestSequence;
+    const parsed = new URL(url);
+    const ranges = parsed.searchParams.getAll("ranges");
+    const path = decodeURIComponent(parsed.pathname);
+    const label = `[Sheets request ${requestId} / ${id}]`;
+    const describe = path.includes("/values/")
+      ? path.slice(path.indexOf("/values/") + 8)
+      : ranges.length
+        ? ranges.join(", ")
+        : parsed.hostname === "www.googleapis.com"
+          ? "Drive revision/metadata"
+          : path.split("/").at(-1) +
+            " / " +
+            (parsed.searchParams.get("fields") || "batch");
+    const began = performance.now();
+    const trace = (message: string) => this.trace(`${label} ${message}`);
+    trace(`${method} ${describe}: start; authenticating`);
+    try {
+      const token = await this.token(id);
+      trace(
+        `authentication ready after ${Math.round(performance.now() - began)} ms`,
+      );
+      const result = await apiJson(
+        url,
+        {
+          method,
+          headers: {
+            Authorization: "Bearer " + token,
+            ...(body ? { "Content-Type": "application/json" } : {}),
+          },
+          ...(body ? { body: JSON.stringify(body) } : {}),
         },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      },
-      retry ? 0 : 2,
-      new URL(url).hostname === "sheets.googleapis.com"
-        ? {
-            beforeAttempt: () =>
-              this.quota.take(
-                method === "GET" ? "read" : "write",
-                generationControl.getStore()?.signal,
-              ),
-            maxRetries: retry ? 5 : 2,
-            maxResponseBytes: 2000000,
-            timeoutMs: 185000,
-          }
-        : {},
-    );
+        retry ? 0 : 2,
+        {
+          ...(parsed.hostname === "sheets.googleapis.com"
+            ? {
+                beforeAttempt: async () => {
+                  const queued = performance.now();
+                  await this.quota.take(
+                    method === "GET" ? "read" : "write",
+                    generationControl.getStore()?.signal,
+                    (ms) =>
+                      trace(
+                        `QUOTA WAIT ${ms} ms: shared ${method === "GET" ? "read" : "write"} budget exhausted (55 requests / 60 seconds)`,
+                      ),
+                  );
+                  trace(
+                    `quota permit granted; queued ${Math.round(performance.now() - queued)} ms`,
+                  );
+                },
+                maxRetries: retry ? 5 : 2,
+                maxResponseBytes: 2000000,
+                timeoutMs: 185000,
+              }
+            : {}),
+          diagnostic: trace,
+        },
+      );
+      trace(`complete in ${Math.round(performance.now() - began)} ms`);
+      return result;
+    } catch (error) {
+      trace(
+        `FAILED after ${Math.round(performance.now() - began)} ms: ${(error as Error).name}: ${(error as Error).message}`,
+      );
+      throw error;
+    }
   }
+
   async findSyncedPdf(
     id: string,
     folders: string[],
@@ -149,9 +202,11 @@ export class CareerGoogle {
       { code: "ETIMEDOUT" },
     );
   }
-  async readTab(id:string,tab:"Overview"|"Blacklist") {
-    const token=await this.token(id);
-    return backgroundSheetRead(this.repo.profile(id).sheetId,tab,token,()=>this.quota.take("read"));
+  async readTab(id: string, tab: "Overview" | "Blacklist") {
+    const token = await this.token(id);
+    return backgroundSheetRead(this.repo.profile(id).sheetId, tab, token, () =>
+      this.quota.take("read"),
+    );
   }
   async validateFolder(id: string) {
     const folder = this.repo.profile(id).driveFolderId;

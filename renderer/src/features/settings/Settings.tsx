@@ -595,6 +595,14 @@ export function Settings({ state }: { state: DesktopState }) {
         </Card>
         <Card title="Diagnostics">
           <Toggle
+            label="Log AI responses"
+            hint="Log complete salary and resume/cover-letter replies, including successes and failures. Full data is also saved in ai-responses.jsonl in the log folder."
+            value={s.logAiResponses}
+            onChange={(value) =>
+              state.setSettings({ ...s, logAiResponses: value })
+            }
+          />
+          <Toggle
             label="Show debug logs"
             hint="Includes library details and technical errors. Tokens are redacted."
             value={s.debug}
