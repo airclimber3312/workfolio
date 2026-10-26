@@ -7,6 +7,7 @@ import {
 export type Perform = (
   message: string,
   action: () => Promise<unknown>,
+  viewKey?:string,
 ) => Promise<void>;
 export function SheetSetup({
   profile,

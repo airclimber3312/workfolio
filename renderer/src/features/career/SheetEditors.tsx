@@ -1,4 +1,10 @@
-import { resumeJsonContract, salaryJson } from "../../../../shared/careerJson";
+import { profileTemplateValues } from "../../../../shared/careerTemplateData";
+import { finalSalaryInstructions } from "../../../../shared/careerSalaryPrompt";
+import {
+  resumeJsonContract,
+  salaryJson,
+  selectedProfileTemplates,
+} from "../../../../shared/careerJson";
 import { ModelCombobox } from "./ModelCombobox";
 import { useUnsavedSheet } from "./useUnsavedSheet";
 import { useEffect, useState } from "react";
@@ -23,6 +29,10 @@ export function SheetBlacklists({
     [error, setError] = useState(""),
     [tempText, setTempText] = useState(""),
     [dirty, setDirty] = useState(false);
+  const [editingEnabled, setEditingEnabled] = useState(false);
+  useEffect(() => {
+    setEditingEnabled(false);
+  }, [profile.id]);
   useUnsavedSheet(dirty);
   useEffect(() => {
     let alive = true;
@@ -82,7 +92,7 @@ export function SheetBlacklists({
         </div>
         <button
           className="primary"
-          disabled={busy || !dirty || !rows}
+          disabled={busy || !editingEnabled || !dirty || !rows}
           onClick={() =>
             void perform("Blacklist saved to Google Sheets.", async () => {
               await window.desktop.careerWriteBlacklist(
@@ -99,68 +109,79 @@ export function SheetBlacklists({
           Save blacklist to Google Sheets
         </button>
       </div>
+      <label className="native-check career-edit-toggle">
+        <input
+          type="checkbox"
+          aria-label="Enable blacklist editing"
+          checked={editingEnabled}
+          onChange={(e) => setEditingEnabled(e.target.checked)}
+        />
+        Enable editing
+      </label>
       {error && <p role="alert">{error}</p>}
       {!rows && !error && <p>Loading blacklist...</p>}
-      {rows && (
-        <>
-          <div className="native-blacklists">
-            <label>
-              Profile-specific companies
-              <textarea
-                aria-label="Profile blacklist companies"
-                rows={10}
-                value={tempText}
-                onChange={(e) => {
-                  setTempText(e.target.value);
-                  const values = e.target.value.split("\n");
-                  setRows((previous) => {
-                    const next = previous!.map((row) => [...row]);
-                    for (
-                      let i = 0;
-                      i < Math.max(next.length - 2, values.length);
-                      i++
-                    ) {
-                      next[i + 2] ??= [];
-                      next[i + 2][2] = values[i] || "";
-                    }
-                    return next;
-                  });
-                  setDirty(true);
-                }}
-              />
-            </label>
-          </div>
-          <fieldset className="native-stack-picker">
-            <legend>
-              Eligible resume types / technology stacks (column E)
-            </legend>
-            <p>
-              Only checked types are eligible for this profile. Shared choices
-              are managed in Shared lists.
-            </p>
-            {stacks.map((stack) => (
-              <label key={stack}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(stack)}
+      <fieldset className="career-edit-lock" disabled={!editingEnabled}>
+        {rows && (
+          <>
+            <div className="native-blacklists">
+              <label>
+                Profile-specific companies
+                <textarea
+                  aria-label="Profile blacklist companies"
+                  rows={10}
+                  value={tempText}
                   onChange={(e) => {
-                    const values = e.target.checked
-                      ? [...selected, stack]
-                      : selected.filter((s) => s !== stack);
-                    for (
-                      let i = 0;
-                      i < Math.max(values.length, rows.length - 2);
-                      i++
-                    )
-                      change(i + 2, 4, values[i] || "");
+                    setTempText(e.target.value);
+                    const values = e.target.value.split("\n");
+                    setRows((previous) => {
+                      const next = previous!.map((row) => [...row]);
+                      for (
+                        let i = 0;
+                        i < Math.max(next.length - 2, values.length);
+                        i++
+                      ) {
+                        next[i + 2] ??= [];
+                        next[i + 2][2] = values[i] || "";
+                      }
+                      return next;
+                    });
+                    setDirty(true);
                   }}
                 />
-                {stack}
               </label>
-            ))}
-          </fieldset>
-        </>
-      )}
+            </div>
+            <fieldset className="native-stack-picker">
+              <legend>
+                Eligible resume types / technology stacks (column E)
+              </legend>
+              <p>
+                Only checked types are eligible for this profile. Shared choices
+                are managed in Shared lists.
+              </p>
+              {stacks.map((stack) => (
+                <label key={stack}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(stack)}
+                    onChange={(e) => {
+                      const values = e.target.checked
+                        ? [...selected, stack]
+                        : selected.filter((s) => s !== stack);
+                      for (
+                        let i = 0;
+                        i < Math.max(values.length, rows.length - 2);
+                        i++
+                      )
+                        change(i + 2, 4, values[i] || "");
+                    }}
+                  />
+                  {stack}
+                </label>
+              ))}
+            </fieldset>
+          </>
+        )}
+      </fieldset>
     </section>
   );
 }
@@ -182,237 +203,304 @@ export function SheetAI({
   useEffect(() => {
     if (!dirty) setDraft(profile);
   }, [profile.updatedAt, dirty]);
+  const selectedTemplates = selectedProfileTemplates(draft, templates);
   const contract = resumeJsonContract(
-    templates.find((t) => t.id === draft.defaultResumeTemplate)?.html,
-    templates.find((t) => t.id === draft.defaultCoverTemplate)?.html,
-    draft.tailoringPrompt,
+    selectedTemplates.resume,
+    selectedTemplates.cover,
+    draft,
   );
   return (
-    <section className="card">
-      <div className="native-section-heading">
-        <div>
-          <h2>Resume & cover letter generation</h2>
-          <p>
-            Each profile uses its own instructions and models. Generated PDFs go
-            to its Drive-synced local folder; verified Google Drive URLs and
-            status go into Links or Links - old.
-          </p>
-        </div>
-        <button
-          disabled={busy}
-          onClick={() =>
-            void perform("Text models loaded.", async () =>
-              setModels(await window.desktop.careerTestPoe()),
-            )
-          }
-        >
-          Load Poe text models
-        </button>
-      </div>
-      <div className="native-form-grid">
-        {(["generationModel", "salaryModel"] as const).map((key) => (
-          <label key={key}>
-            {key === "generationModel"
-              ? "Resume / cover letter model"
-              : "Salary model"}
-            <ModelCombobox
-              label={
-                key === "generationModel"
-                  ? "Profile generation model"
-                  : "Profile salary model"
-              }
-              value={draft[key]}
-              models={models}
-              onChange={(value) => edit({ ...draft, [key]: value })}
-            />
-          </label>
-        ))}
-      </div>
-      <p>
-        Search the loaded Poe catalog, then choose a model. Save prompts before
-        starting generation.
-      </p>
-      {(["tailoringPrompt", "salaryPrompt"] as const).map((key) => (
-        <label key={key}>
-          {key === "tailoringPrompt"
-            ? "Resume & cover letter generation prompt"
-            : "Salary prompt"}
-          <textarea
-            aria-label={
-              key === "tailoringPrompt"
-                ? "Resume and cover letter prompt"
-                : "Salary prompt"
-            }
-            rows={8}
-            value={draft[key]}
-            onChange={(e) => edit({ ...draft, [key]: e.target.value })}
-          />
-          <span>Load prompt from TXT</span>
-          <input
-            type="file"
-            aria-label={
-              key === "tailoringPrompt"
-                ? "Load resume and cover letter prompt from TXT"
-                : "Load salary prompt from TXT"
-            }
-            accept=".txt,text/plain"
+    <div className="career-ai-layout">
+      <section className="card career-ai-settings">
+        <div className="native-section-heading">
+          <div>
+            <h2>Resume & cover letter generation</h2>
+            <p>
+              Each profile uses its own instructions and models. Generated PDFs
+              go to its Drive-synced local folder; verified Google Drive URLs
+              and status go into Links or Links - old.
+            </p>
+          </div>
+          <button
             disabled={busy}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (!file) return;
-              void perform(
-                "Prompt loaded. Save generation settings to apply it.",
-                async () => {
-                  if (!/\.txt$/i.test(file.name) || file.size > 400000)
-                    throw new Error(
-                      "Choose a TXT prompt up to 100,000 characters.",
-                    );
-                  const text = await file.text();
-                  if (text.length > 100000)
-                    throw new Error("Prompt exceeds 100,000 characters.");
-                  setDraft((current) => ({
-                    ...current,
-                    [key]: text,
-                    [key === "tailoringPrompt"
-                      ? "tailoringPromptName"
-                      : "salaryPromptName"]: file.name,
-                  }));
-                  setDirty(true);
-                },
-              );
-            }}
-          />
-          <small>
-            {
-              draft[
-                key === "tailoringPrompt"
-                  ? "tailoringPromptName"
-                  : "salaryPromptName"
-              ]
+            onClick={() =>
+              void perform("Text models loaded.", async () =>
+                setModels(await window.desktop.careerTestPoe()),
+              )
             }
-          </small>
-        </label>
-      ))}
-      <p className="muted">
-        AI responses must be JSON. The accepted structure below follows the
-        selected templates; the original Aaron prompt keeps its project JSON
-        format. Resume generation uses professional profile facts; salary
-        generation uses the job description and candidate location.
-      </p>
-      <div className="native-form-grid">
-        {(["resume", "cover"] as const).map((kind) => (
-          <label key={kind}>
-            {kind === "resume" ? "Resume template" : "Cover letter template"}
-            <select
-              value={
-                kind === "resume"
-                  ? draft.defaultResumeTemplate
-                  : draft.defaultCoverTemplate
+          >
+            Load Poe text models
+          </button>
+        </div>
+        <div className="native-form-grid">
+          {(["resume", "cover"] as const).map((kind) => (
+            <label key={kind}>
+              {kind === "resume" ? "Resume template" : "Cover letter template"}
+              <select
+                aria-label={
+                  kind === "resume"
+                    ? "Profile resume template"
+                    : "Profile cover letter template"
+                }
+                value={
+                  kind === "resume"
+                    ? draft.defaultResumeTemplate
+                    : draft.defaultCoverTemplate
+                }
+                onChange={(e) =>
+                  edit({
+                    ...draft,
+                    [kind === "resume"
+                      ? "defaultResumeTemplate"
+                      : "defaultCoverTemplate"]: e.target.value,
+                  })
+                }
+              >
+                <option value="">Import and select an HTML template</option>
+                {templates
+                  .filter((t) => t.kind === kind)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+              </select>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void perform(
+                    "HTML template imported. Review its JSON format alongside and save generation settings.",
+                    async () => {
+                      const imported = await window.desktop.careerImportHtml(
+                        profile.id,
+                        kind,
+                      );
+                      if (!imported) return;
+                      setDraft((current) => ({
+                        ...current,
+                        [kind === "resume"
+                          ? "defaultResumeTemplate"
+                          : "defaultCoverTemplate"]: imported.id,
+                      }));
+                      setDirty(true);
+                      await refresh();
+                    },
+                  )
+                }
+              >
+                Import {kind === "resume" ? "resume" : "cover letter"} HTML
+              </button>
+            </label>
+          ))}
+        </div>
+        <div className="native-form-grid">
+          {(["generationModel", "salaryModel"] as const).map((key) => (
+            <label key={key}>
+              {key === "generationModel"
+                ? "Resume / cover letter model"
+                : "Salary model"}
+              <ModelCombobox
+                label={
+                  key === "generationModel"
+                    ? "Profile generation model"
+                    : "Profile salary model"
+                }
+                value={draft[key]}
+                models={models}
+                onChange={(value) => edit({ ...draft, [key]: value })}
+              />
+            </label>
+          ))}
+        </div>
+        <p>
+          Search the loaded Poe catalog, then choose a model. Save prompts
+          before starting generation.
+        </p>
+        {(["tailoringPrompt", "salaryPrompt"] as const).map((key) => (
+          <label key={key}>
+            {key === "tailoringPrompt"
+              ? "Resume & cover letter generation prompt"
+              : "Salary prompt"}
+            <textarea
+              aria-label={
+                key === "tailoringPrompt"
+                  ? "Resume and cover letter prompt"
+                  : "Salary prompt"
               }
-              onChange={(e) =>
-                edit({
-                  ...draft,
-                  [kind === "resume"
-                    ? "defaultResumeTemplate"
-                    : "defaultCoverTemplate"]: e.target.value,
-                })
+              rows={8}
+              value={draft[key]}
+              onChange={(e) => edit({ ...draft, [key]: e.target.value })}
+            />
+            <span>Load prompt from TXT</span>
+            <input
+              type="file"
+              aria-label={
+                key === "tailoringPrompt"
+                  ? "Load resume and cover letter prompt from TXT"
+                  : "Load salary prompt from TXT"
               }
-            >
-              <option value="">Built-in template</option>
-              {templates
-                .filter((t) => t.kind === kind)
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-            </select>
-            <button
+              accept=".txt,text/plain"
               disabled={busy}
-              onClick={() =>
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file) return;
                 void perform(
-                  "HTML template imported. Review its JSON format below and save generation settings.",
+                  "Prompt loaded. Save generation settings to apply it.",
                   async () => {
-                    const imported = await window.desktop.careerImportHtml(
-                      profile.id,
-                      kind,
-                    );
-                    if (!imported) return;
+                    if (!/\.txt$/i.test(file.name) || file.size > 400000)
+                      throw new Error(
+                        "Choose a TXT prompt up to 100,000 characters.",
+                      );
+                    const text = await file.text();
+                    if (text.length > 100000)
+                      throw new Error("Prompt exceeds 100,000 characters.");
                     setDraft((current) => ({
                       ...current,
-                      [kind === "resume"
-                        ? "defaultResumeTemplate"
-                        : "defaultCoverTemplate"]: imported.id,
+                      [key]: text,
+                      [key === "tailoringPrompt"
+                        ? "tailoringPromptName"
+                        : "salaryPromptName"]: file.name,
                     }));
                     setDirty(true);
-                    await refresh();
                   },
-                )
+                );
+              }}
+            />
+            <small>
+              {
+                draft[
+                  key === "tailoringPrompt"
+                    ? "tailoringPromptName"
+                    : "salaryPromptName"
+                ]
               }
-            >
-              Import {kind === "resume" ? "resume" : "cover letter"} HTML
-            </button>
+            </small>
           </label>
         ))}
-      </div>
-      <section
-        className="career-json-format"
+        <details>
+          <summary>
+            Final salary range instructions applied to every salary request
+          </summary>
+          <p>{finalSalaryInstructions}</p>
+        </details>
+        <p className="muted">
+          AI responses must be JSON. The accepted structure alongside follows
+          this profile's selected HTML templates. No template is supplied
+          automatically. Resume generation uses professional profile facts;
+          salary generation uses the job description and candidate location.
+        </p>
+
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() =>
+            void perform("Profile AI settings saved.", async () => {
+              await window.desktop.careerSaveProfile(draft);
+              setDirty(false);
+              await refresh();
+            })
+          }
+        >
+          Save generation settings
+        </button>
+        <p className="muted">
+          Shared Poe credentials are in Settings. A failed save can be retried
+          using the saved generated version.
+        </p>
+      </section>
+      <aside
+        className="card career-json-format career-ai-json"
         aria-label="Accepted AI response format"
       >
         <h3>Accepted resume & cover letter JSON</h3>
-        <p>
-          {contract.kind === "projects"
-            ? "Project format from the imported template, like the original Google Sheets workflow."
-            : "Standard format for the selected templates."}{" "}
-          Return one JSON object with these exact keys. Text arrays contain
-          strings, not HTML. The app renders the JSON into your HTML templates.
-        </p>
-        <textarea
-          aria-label="Accepted resume and cover letter JSON"
-          readOnly
-          rows={20}
-          spellCheck={false}
-          value={JSON.stringify(contract.example, null, 2)}
-        />
-        {contract.sections.length > 0 && (
+        {contract.kind === "missing" ? (
           <p>
-            Required project arrays: {contract.sections.join(", ")}. Keep unused
-            arrays empty rather than omitting them.
+            Import this profile's resume and cover letter HTML files to see
+            their accepted JSON format. No default template is selected.
           </p>
+        ) : (
+          <>
+            {!selectedTemplates.complete && (
+              <p role="status">
+                Import and select both HTML templates before generating
+                documents.
+              </p>
+            )}
+            <p>
+              JSON data keys match the selected HTML variables exactly. Use{" "}
+              {"{{data.key}}"} in HTML. AI returns only dynamic values; fixed
+              profile and automatic values are filled locally.
+            </p>
+            <textarea
+              aria-label="Accepted resume and cover letter JSON"
+              readOnly
+              rows={20}
+              spellCheck={false}
+              value={JSON.stringify(contract.example, null, 2)}
+            />
+            <p>
+              Every document data value is plain text. No arrays or generated
+              HTML. Put markup and styling in the HTML template; use CSS
+              white-space: pre-line where multiline text should retain line
+              breaks.
+            </p>
+            {contract.localKeys.length > 0 && (
+              <details open>
+                <summary>
+                  Profile and automatic variables (filled locally)
+                </summary>
+                <dl className="career-template-bindings">
+                  {contract.localKeys.map((key) => (
+                    <div key={key}>
+                      <dt>
+                        <code>{"data." + key}</code>
+                      </dt>
+                      <dd>
+                        {Object.hasOwn(profileTemplateValues(draft), key)
+                          ? profileTemplateValues(draft)[key] || "(empty)"
+                          : "Automatic date or job value"}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
+            <p>
+              AI responses use status: Done or Not Valid. Not Valid jobs are not
+              retried. The app marks generation as Failed for invalid or
+              incomplete JSON and other generation errors, retrying recoverable
+              failures.
+            </p>
+            <pre>
+              {JSON.stringify(
+                {
+                  status: "Not Valid",
+                  data: {},
+                  reason: "Job does not fit this profile and prompt",
+                },
+                null,
+                2,
+              )}
+            </pre>
+
+            <details>
+              <summary>Accepted salary JSON</summary>
+              <textarea
+                aria-label="Accepted salary JSON"
+                readOnly
+                rows={12}
+                spellCheck={false}
+                value={JSON.stringify(salaryJson, null, 2)}
+              />
+            </details>
+            <p className="muted">
+              Missing fields or invalid JSON trigger automatic retries. Save
+              generation settings to apply a newly imported template.
+            </p>
+          </>
         )}
-        <details>
-          <summary>Accepted salary JSON</summary>
-          <textarea
-            aria-label="Accepted salary JSON"
-            readOnly
-            rows={12}
-            spellCheck={false}
-            value={JSON.stringify(salaryJson, null, 2)}
-          />
-        </details>
-        <p className="muted">
-          Missing fields or invalid JSON trigger automatic retries. Save
-          generation settings to apply a newly imported template.
-        </p>
-      </section>
-      <button
-        className="primary"
-        disabled={busy}
-        onClick={() =>
-          void perform("Profile AI settings saved.", async () => {
-            await window.desktop.careerSaveProfile(draft);
-            setDirty(false);
-            await refresh();
-          })
-        }
-      >
-        Save generation settings
-      </button>
-      <p className="muted">
-        Shared Poe credentials are in Settings. A failed save can be retried
-        using the saved generated version.
-      </p>
-    </section>
+      </aside>
+    </div>
   );
 }

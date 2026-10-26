@@ -11,7 +11,16 @@ const { defaults } = require("../dist-electron/shared/schema.js");
   );
   const env = { ...process.env, TRANSCRIBER_PROFILE: root };
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await electron.launch({ args: ["."], env, timeout: 60000 });
+  // This UI suite injects simulated Google transport in the main process.
+  // The separate career-worker-smoke suite exercises the production worker boundary.
+  const bootstrap=path.join(root,"ui-fixture-main.cjs");
+  fs.writeFileSync(bootstrap,`
+    const {app}=require('electron');app.setAppPath(${JSON.stringify(process.cwd())});
+    const {registerCareer}=require(${JSON.stringify(path.resolve('dist-electron/electron/features/career/register.js'))});
+    require(${JSON.stringify(path.resolve('dist-electron/electron/features/career/workerService.js'))}).registerCareerWorker=async (...args)=>({...registerCareer(...args),close:async()=>{},reload:async()=>{}});
+    require(${JSON.stringify(path.resolve('dist-electron/electron/app/main.js'))});
+  `);
+  const app = await electron.launch({ args: [bootstrap], env, timeout: 60000 });
   try {
     const page = await app.firstWindow(),
       errors = [];
@@ -120,12 +129,15 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         transport.add(name, tables, { [name + " - Links"]: [4] });
       }
       CareerGoogle.prototype.connected = () => true;
+      const {readSheetTab}=require(path.join(app.getAppPath(),"dist-electron/electron/features/career/readSheetTab.js"));
+      CareerGoogle.prototype.readTab=async function(id,tab){const profile=this.repo.profile(id);return readSheetTab(profile.sheetId,tab,url=>this.request(id,url));};
+
       CareerGoogle.prototype.request = async function (...args) {
         if (
           globalThis.sheetFixture.delayOverview &&
           decodeURIComponent(args[1]).includes("/values/'Overview'!")
         )
-          await new Promise((resolve) => setTimeout(resolve, 600));
+          await (globalThis.sheetFixture.overviewGate || new Promise((resolve) => setTimeout(resolve, 600)));
         return transport.request(...args);
       };
     });
@@ -163,6 +175,68 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         .click();
       await expect(page.locator(".native-profile-dialog")).toHaveCount(0);
     }
+    const emptyProfiles = await page.evaluate(() =>
+      window.desktop.careerSnapshot(),
+    );
+    expect(
+      emptyProfiles.profiles.every(
+        (p) => !p.defaultResumeTemplate && !p.defaultCoverTemplate,
+      ),
+    ).toBe(true);
+    await page
+      .getByRole("button", { name: "Open profile Alpha", exact: true })
+      .click();
+    await page
+      .getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "AI & templates", exact: true })
+      .click();
+    await expect(
+      page.getByLabel("Accepted resume and cover letter JSON", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByLabel("Profile resume template", { exact: true }),
+    ).toHaveValue("");
+    // The test imports its own fixture HTML explicitly for each profile; production never seeds templates.
+    for (const kind of ["resume", "cover"]) {
+      await app.evaluate(({ app, dialog }, kind) => {
+        const require = process.mainModule.require.bind(process.mainModule),
+          fs = require("node:fs"),
+          path = require("node:path");
+        const file = path.join(
+          app.getPath("userData"),
+          kind + "-test-template.html",
+        );
+        fs.writeFileSync(
+          file,
+          "<html><body><h1>{{name}}</h1>" +
+            (kind === "resume" ? "{{content}}" : "{{coverLetterBody}}") +
+            "</body></html>",
+        );
+        dialog.showOpenDialog = async () => ({
+          canceled: false,
+          filePaths: [file],
+        });
+      }, kind);
+      await page.evaluate(async (kind) => {
+        const snapshot = await window.desktop.careerSnapshot();
+        for (const p of snapshot.profiles) {
+          const template = await window.desktop.careerImportHtml(p.id, kind);
+          await window.desktop.careerSaveProfile({
+            ...p,
+            [kind === "resume"
+              ? "defaultResumeTemplate"
+              : "defaultCoverTemplate"]: template.id,
+          });
+        }
+      }, kind);
+    }
+    await page
+      .getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Links", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Batch workspace", exact: true })
+      .click();
     await expect(
       page.getByRole("button", { name: "Open profile Alpha", exact: true }),
     ).toBeVisible();
@@ -185,6 +259,13 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByRole("button", { name: "Refresh selected date", exact: true })
       .click();
     await expect(page.locator(".native-job-table")).toHaveCount(1);
+    const stackSort=page.getByRole("group",{name:"Sort jobs within selected date"});
+    await expect(stackSort.getByRole("combobox")).toHaveValue("asc");
+    await expect(stackSort.getByRole("option",{name:"A to Z",exact:true})).toHaveCount(1);
+    const selectBox=await stackSort.getByRole("combobox").boundingBox(),buttonBox=await stackSort.getByRole("button").boundingBox();
+    expect(Math.abs((selectBox.y+selectBox.height/2)-(buttonBox.y+buttonBox.height/2))).toBeLessThan(3);
+    await stackSort.screenshot({path:path.join(root,"tech-stack-sort.png")});
+
     await expect(
       page.getByRole("button", {
         name: "Remove red rows from Sheets",
@@ -270,8 +351,14 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(page.locator(".native-overview")).toContainText("$0.30");
 
-    await app.evaluate(() => {
+    await app.evaluate(({app}) => {
       globalThis.sheetFixture.delayOverview = true;
+      globalThis.sheetFixture.overviewGate=new Promise(resolve=>{globalThis.sheetFixture.releaseOverview=resolve;});
+      const require=process.mainModule.require.bind(process.mainModule),path=require("node:path");
+      const {NativeCareerSheets}=require(path.join(app.getAppPath(),"dist-electron/electron/features/career/nativeSheets.js"));
+      const previousSync=NativeCareerSheets.prototype.syncDate;
+      NativeCareerSheets.prototype.syncDate=async function(...args){if(globalThis.sheetFixture.overviewGate)globalThis.sheetFixture.concurrentLinksRefresh=true;return previousSync.apply(this,args);};
+
       globalThis.sheetFixture.beforeRefresh =
         globalThis.sheetFixture.calls.length;
     });
@@ -306,8 +393,12 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         exact: true,
       }),
     ).toBeEnabled();
+    await page.getByRole("button",{name:"Refresh Links for 2026-10-24",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    expect(await app.evaluate(()=>globalThis.sheetFixture.concurrentLinksRefresh)).toBe(true);
     const refreshCalls = await app.evaluate(() => {
       globalThis.sheetFixture.delayOverview = false;
+      globalThis.sheetFixture.releaseOverview();delete globalThis.sheetFixture.overviewGate;
       return globalThis.sheetFixture.calls.slice(
         globalThis.sheetFixture.beforeRefresh,
       );
@@ -315,11 +406,17 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     expect(
       refreshCalls
         .filter((c) => c.url.includes("/values/"))
-        .every((c) => decodeURIComponent(c.url).includes("'Overview'!")),
+        .every((c) => /'Overview'!|'Beta - Links'!|'Beta - Links - old'!/.test(decodeURIComponent(c.url))),
     ).toBe(true);
     await page
       .getByRole("button", { name: "Shared lists", exact: true })
       .click();
+    await expect(
+      page.getByLabel("Common temporary blacklist companies", { exact: true }),
+    ).toBeDisabled();
+    await page
+      .getByLabel("Enable shared blacklist editing", { exact: true })
+      .check();
     await page
       .getByLabel("Common temporary blacklist companies", { exact: true })
       .fill("Temporary shared");
@@ -337,7 +434,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         name: "Save common blacklists to all profiles",
         exact: true,
       }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     remote = await app.evaluate(() => globalThis.sheetFixture.tables);
     for (const name of ["Alpha", "Beta"]) {
       expect(remote[name][name + " - Blacklist"][2]).toEqual([
@@ -385,6 +482,10 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       beforeReopen,
     );
 
+    await expect(
+      page.getByLabel("Profile blacklist companies", { exact: true }),
+    ).toBeDisabled();
+    await page.getByLabel("Enable blacklist editing", { exact: true }).check();
     await page
       .getByLabel("Profile blacklist companies", { exact: true })
       .fill("Beta Blocked\nNew profile company");
@@ -418,6 +519,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByRole("navigation", { name: "Google Sheet profile sections" })
       .getByRole("button", { name: "Profile", exact: true })
       .click();
+    await page.getByLabel("Enable profile editing", { exact: true }).check();
     await page
       .getByLabel("Email address", { exact: true })
       .fill("changed@example.com");
@@ -449,7 +551,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         "Generate salaries",
         "Generate resumes & covers",
         "Run complete workflow",
-        "Retry failed / cancelled jobs",
+        "Retry failed jobs",
       ])
         await expect(
           page.getByRole("button", { name: label, exact: true }),
@@ -691,14 +793,13 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       globalThis.generationFixture = { generated: 0, uploads: 0, pdfs: [] };
       poe.generateCareer = async (_key, _model, p) => {
         globalThis.generationFixture.generated++;
-        return poe.normalizeCareerResponse(
-          {
-            summary: "Built verified Python APIs.",
-            tech_stack: ["Python"],
-            cover_letter: "Dear team, I build Python APIs.",
+        return {
+          status: "Done",
+          data: {
+            content: "Built verified Python APIs.",
+            coverLetterBody: "Dear team, I build Python APIs.",
           },
-          p,
-        );
+        };
       };
       CareerGoogle.prototype.validateFolder = async () => {
         throw Error("Drive must not be used for PDFs");
@@ -851,7 +952,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     );
     expect(done[10]).toMatch(/^https:\/\/drive\.google\.com\//);
     expect(done[11]).toMatch(/^https:\/\/drive\.google\.com\//);
-    expect(done[14]).toBe("DONE");
+    expect(done[14]).toBe("Done");
     const localPdfs = await app.evaluate(({ app }) => {
       const require = process.mainModule.require.bind(process.mainModule),
         fs = require("node:fs"),
@@ -871,6 +972,26 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         );
     });
     expect(localPdfs).toEqual(["%PDF", "%PDF"]);
+    const htmlCopies = await app.evaluate(({ app }) => {
+      const require = process.mainModule.require.bind(process.mainModule),
+        fs = require("node:fs"),
+        path = require("node:path");
+      const folder = path.join(app.getPath("userData"), "generated-pdfs");
+      return fs
+        .readdirSync(folder, { recursive: true })
+        .filter((name) => name.endsWith(".html"))
+        .map((name) => ({
+          pdf: fs.existsSync(
+            path.join(folder, name.replace(/\.html$/, ".pdf")),
+          ),
+          html: fs.readFileSync(path.join(folder, name), "utf8"),
+        }));
+    });
+    expect(htmlCopies).toHaveLength(2);
+    expect(
+      htmlCopies.every((file) => file.pdf && /<html/i.test(file.html)),
+    ).toBe(true);
+
     await page.getByLabel("Job date", { exact: true }).fill("2026-10-24");
     await app.evaluate(({ shell }) => {
       shell.openExternal = async (file) => {
@@ -1070,6 +1191,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     expect(cleared.resumeUrl).toBe("");
     expect(cleared.coverUrl).toBe("");
     expect(cleared.salaryMin).toBe(0);
+    expect(cleared.processingStatus).toBe("Ready");
     const records = await app.evaluate(({ app }, jid) => {
       const require = process.mainModule.require.bind(process.mainModule),
         path = require("node:path"),
@@ -1096,7 +1218,10 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByRole("navigation", { name: "Google Sheet profile sections" })
       .getByRole("button", { name: "Profile", exact: true })
       .click();
+    await expect(page.getByLabel("Phone", { exact: true })).toBeDisabled();
+    await page.getByLabel("Enable profile editing", { exact: true }).check();
     await page.getByLabel("Phone", { exact: true }).fill("555-0100");
+    await page.getByLabel("Enable profile editing", { exact: true }).check();
     await page
       .getByLabel("Email address", { exact: true })
       .fill("profile@example.com");
@@ -1115,6 +1240,9 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByRole("button", { name: "Shared lists", exact: true })
       .click();
     const types = page.getByLabel("Shared resume types", { exact: true });
+    await page
+      .getByLabel("Enable shared blacklist editing", { exact: true })
+      .check();
     await types.fill((await types.inputValue()) + "\nRust");
     const statuses = page.getByLabel("Shared apply statuses", { exact: true });
     await statuses.fill((await statuses.inputValue()) + "\nCallback");
@@ -1129,6 +1257,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(
       page.getByRole("checkbox", { name: "Callback", exact: true }),
     ).not.toBeChecked();
+    await page.getByLabel("Enable profile editing", { exact: true }).check();
     await page.getByRole("checkbox", { name: "Callback", exact: true }).check();
     await page
       .getByRole("button", { name: "Save profile", exact: true })
@@ -1144,6 +1273,25 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(
       page.getByLabel("Date of birth", { exact: true }),
     ).toHaveAttribute("type", "date");
+    await expect(
+      page.getByRole("checkbox", { name: "Show private values", exact: true }),
+    ).toBeEnabled();
+    await page
+      .getByRole("checkbox", { name: "Show private values", exact: true })
+      .check();
+    await expect(page.getByLabel("SSN", { exact: true })).toBeDisabled();
+    await expect(page.getByLabel("SSN", { exact: true })).toHaveAttribute(
+      "type",
+      "text",
+    );
+    await page
+      .getByRole("checkbox", { name: "Show private values", exact: true })
+      .uncheck();
+
+    await expect(
+      page.getByLabel("Enable profile editing", { exact: true }),
+    ).not.toBeChecked();
+    await page.getByLabel("Enable profile editing", { exact: true }).check();
     await page.getByLabel("Date of birth", { exact: true }).fill("1990-08-15");
     await page.getByLabel("SSN", { exact: true }).fill("123451234");
     await expect(
@@ -1170,12 +1318,92 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       "08/15",
     );
     await page
+      .getByLabel("Birthday sync to Google Sheets", { exact: true })
+      .selectOption("full");
+    await page
+      .getByRole("button", { name: "Save profile", exact: true })
+      .click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () =>
+            globalThis.sheetFixture.tables.Beta["Beta - Info"].find(
+              (row) => row[0] === "DOB:",
+            )[1],
+        ),
+      )
+      .toBe("1990-08-15");
+    await page
+      .getByLabel("Birthday sync to Google Sheets", { exact: true })
+      .selectOption("month-day");
+    await page
+      .getByRole("button", { name: "Save profile", exact: true })
+      .click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () =>
+            globalThis.sheetFixture.tables.Beta["Beta - Info"].find(
+              (row) => row[0] === "DOB:",
+            )[1],
+        ),
+      )
+      .toBe("08/15");
+    await page
       .getByRole("button", { name: "Dismiss notice", exact: true })
       .evaluateAll((buttons) => buttons.forEach((b) => b.click()));
     await page.screenshot({
       path: path.join(root, "profile.png"),
       fullPage: true,
     });
+    await page.getByRole("navigation",{name:"Google Sheet profile sections"}).getByRole("button",{name:"Template fields for this profile",exact:true}).click();
+    await expect(page.getByLabel("Template value for today",{exact:true})).toHaveAttribute("readonly","");
+    await expect(
+      page.getByLabel("Template value for email", { exact: true }),
+    ).toBeDisabled();
+    await page.getByLabel("Enable profile editing", { exact: true }).check();
+    await page.getByLabel("Template value for fullName",{exact:true}).fill("Custom display name");
+    await page
+      .getByRole("button", { name: "Add template field", exact: true })
+      .click();
+    await page
+      .getByLabel("Template field key 2", { exact: true })
+      .fill("letterHeading");
+    await page
+      .getByLabel("Template field value 2", { exact: true })
+      .fill("Profile-specific letter heading");
+    await page
+      .getByRole("button", { name: "Save profile", exact: true })
+      .click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () =>
+            (await window.desktop.careerSnapshot()).profiles.find(
+              (p) => p.preferredName === "Beta",
+            ).templateFields,
+        ),
+      )
+      .toEqual([
+        { key: "fullName", value: "Custom display name" },
+      { key: "letterHeading", value: "Profile-specific letter heading" },
+      ]);
+    await page.getByRole("button", { name: "Contact", exact: true }).click();
+    await expect(
+      page.getByLabel("Enable profile editing", { exact: true }),
+    ).not.toBeChecked();
+    await page
+      .getByRole("button", { name: "Template fields", exact: true })
+      .click();
+    await expect(
+      page.getByLabel("Template field value 2", { exact: true }),
+    ).toHaveValue("Profile-specific letter heading");
+    await expect(
+      page.getByLabel("Template field value 2", { exact: true }),
+    ).toBeDisabled();
     await app.evaluate(async ({ app, BrowserWindow, dialog }) => {
       const require = process.mainModule.require.bind(process.mainModule),
         fs = require("node:fs"),
@@ -1213,6 +1441,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       });
     });
     await page.getByRole("button", { name: "Documents", exact: true }).click();
+    await page.getByLabel("Enable profile editing", { exact: true }).check();
     await page
       .getByRole("button", { name: "Add HTML / PDF files", exact: true })
       .click();
@@ -1387,15 +1616,13 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         source: "Job description",
         explanation: "Auto workflow fixture",
       });
-      poe.generateCareer = async (_key, _model, p) =>
-        poe.normalizeCareerResponse(
-          {
-            summary: "Verified Python APIs.",
-            tech_stack: ["Python"],
-            cover_letter: "Dear team, I build verified APIs.",
-          },
-          p,
-        );
+      poe.generateCareer = async () => ({
+        status: "Done",
+        data: {
+          content: "Verified Python APIs.",
+          coverLetterBody: "Dear team, I build verified APIs.",
+        },
+      });
       const { CareerGoogle } = require(
         path.join(
           app.getAppPath(),
@@ -1487,7 +1714,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         expect(row[7]).toContain("140");
         expect(row[10]).toMatch(/^https:\/\/drive\.google\.com\//);
         expect(row[11]).toMatch(/^https:\/\/drive\.google\.com\//);
-        expect(row[14]).toBe("DONE");
+        expect(row[14]).toBe("Done");
       }
     }
     expect(
@@ -1558,7 +1785,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       automatic.Alpha["Alpha - Links"].find(
         (row) => row[4] === "https://example.com/auto-profile",
       )[14],
-    ).toBe("DONE");
+    ).toBe("Done");
     expect(
       automatic.Beta["Beta - Links"].some(
         (row) => row[4] === "https://example.com/auto-profile",
@@ -1603,6 +1830,106 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         exact: true,
       }),
     ).toBeChecked();
+    // Verify terminal AI mismatches sync to column O and can be removed manually or by the workflow.
+    await app.evaluate(({ app }) => {
+      const require = process.mainModule.require.bind(process.mainModule),
+        path = require("node:path");
+      const poe = require(
+        path.join(
+          app.getAppPath(),
+          "dist-electron/electron/features/career/poe.js",
+        ),
+      );
+      const { CareerNotValidError } = require(
+        path.join(
+          app.getAppPath(),
+          "dist-electron/electron/features/career/generationControl.js",
+        ),
+      );
+      globalThis.invalidGenerations = 0;
+      poe.generateCareer = async () => {
+        globalThis.invalidGenerations++;
+        throw new CareerNotValidError("Wrong profile for this posting");
+      };
+    });
+    const addInvalid = async (suffix) =>
+      page.evaluate(async (suffix) => {
+        const snapshot = await window.desktop.careerSnapshot();
+        const p = snapshot.profiles.find((p) => p.preferredName === "Alpha");
+        const link = "https://example.com/invalid-" + suffix;
+        await window.desktop.careerBatchImport(
+          [p.id],
+          [
+            "2026-10-24",
+            "Unsuitable job",
+            "Unsuitable company",
+            link,
+            "Actual job text",
+            "Python",
+          ].join("\t"),
+          "",
+          "2026-10-24",
+        );
+        const s = await window.desktop.careerSnapshot(p.id);
+        return {
+          profile: p.id,
+          job: s.applications.find((a) => a.url === link).id,
+          link,
+        };
+      }, suffix);
+    const rejected = await addInvalid("manual");
+    await page.evaluate(
+      ({ profile, job }) =>
+        window.desktop.careerBatchStart("tailor", [profile], [job]),
+      rejected,
+    );
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () => (await window.desktop.careerBatchSnapshot()).running,
+        ),
+      )
+      .toBe(false);
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () =>
+            globalThis.sheetFixture.tables.Alpha["Alpha - Links"].find(
+              (row) => row[4] === "https://example.com/invalid-manual",
+            )[14],
+        ),
+      )
+      .toBe("Not Valid");
+    expect(await app.evaluate(() => globalThis.invalidGenerations)).toBe(1);
+    const removedInvalid = await page.evaluate(
+      ({ profile, job }) =>
+        window.desktop.careerRemoveNotValid([profile], [job]),
+      rejected,
+    );
+    expect(removedInvalid[0].message).toContain("1 Not Valid jobs removed");
+    const workflowRejected = await addInvalid("workflow");
+    await page.evaluate(
+      ({ profile, job }) =>
+        window.desktop.careerBatchStart("workflow", [profile], [job], {
+          date: "2026-10-24",
+        }),
+      workflowRejected,
+    );
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () => (await window.desktop.careerBatchSnapshot()).running,
+        ),
+      )
+      .toBe(false);
+    expect(await app.evaluate(() => globalThis.invalidGenerations)).toBe(2);
+    expect(
+      await app.evaluate(() =>
+        globalThis.sheetFixture.tables.Alpha["Alpha - Links"].some((row) =>
+          String(row[4] || "").includes("/invalid-"),
+        ),
+      ),
+    ).toBe(false);
     await page
       .getByRole("button", { name: "Open profile Alpha", exact: true })
       .click();
@@ -1628,20 +1955,28 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByLabel("Accepted resume and cover letter JSON", { exact: true }),
-    ).toHaveValue(/"observe_ai_investigation"/);
+    ).toHaveValue(/"observeAiInvestigationHtml"/);
     const accepted = JSON.parse(
       await page
         .getByLabel("Accepted resume and cover letter JSON", { exact: true })
         .inputValue(),
     );
-    expect(accepted.observe_ai_investigation_tech_stack).toEqual([
-      "Confirmed project technology",
-    ]);
-    expect(accepted.cover_letter).toBeTruthy();
+    expect(
+      typeof accepted.data.observeAiInvestigationTechStackHtml,
+    ).toBe("string");
+    expect(accepted.data.coverLetterBody).toBeTruthy();
     await page
       .getByRole("button", { name: "Save generation settings", exact: true })
       .click();
     await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Dismiss notice", exact: true })
+      .evaluateAll((buttons) => buttons.forEach((button) => button.click()));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const settingsBox = await page.locator(".career-ai-settings").boundingBox();
+    const jsonBox = await page.locator(".career-ai-json").boundingBox();
+    expect(jsonBox.x).toBeGreaterThan(settingsBox.x + settingsBox.width);
+    expect(Math.abs(jsonBox.y - settingsBox.y)).toBeLessThan(3);
     await page.screenshot({
       path: path.join(root, "accepted-template-json.png"),
       fullPage: true,

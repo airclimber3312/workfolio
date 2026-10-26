@@ -4,7 +4,7 @@ import {createRecordingToolbar} from '../features/recordings/toolbar';
 import {registerTranscriptPlayback} from '../features/transcription/playback';
 import {registerTranscriptRelink} from '../features/transcription/relink';
 import {registerBackup} from '../features/backup/register';
-import {registerCareer} from '../features/career/register';
+import {registerCareerWorker} from '../features/career/workerService';
 import {CloudNotes} from '../features/notes/cloud';
 import {CareerRepository} from '../features/career/repository';
 import { app, Tray, Menu, Notification, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
@@ -38,7 +38,7 @@ const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) app.quit();
 app.on('second-instance', () => { if(window?.isMinimized())window.restore();window?.show();window?.focus(); });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!singleInstance) return;
   const store = new Storage(app.getPath('userData'));
   let settings = store.settings();
@@ -299,7 +299,8 @@ app.whenReady().then(() => {
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
-  const career=registerCareer(handle,store.database,()=>window!);
+  const career=await registerCareerWorker(handle,store.database,()=>window!);
+  app.once('will-quit',()=>{void career.close();});
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
   const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
@@ -311,7 +312,8 @@ app.whenReady().then(() => {
     try{const stat=fs.statSync(file);if(stat.isFile()){if(!stat.size)return {available:false,message:'The video/audio file is empty and cannot be played. Your saved transcript and notes are still available.'};return {available:true,message:''};}}catch{}
     return {available:false,message:'The original video/audio file could not be found. It may have been deleted, moved, or its drive may be disconnected. Your saved transcript and notes are still available.'};
   });
-  registerBackup(handle,{database:store.database,window:()=>window!,assertIdle,lock:value=>{backupBusy=value;},notify:value=>update({backupProgress:value}),restored:next=>{
+  registerBackup(handle,{database:store.database,window:()=>window!,assertIdle,lock:value=>{backupBusy=value;},notify:value=>update({backupProgress:value}),restored:async next=>{
+    await career.reload();
     settings=next;nativeTheme.themeSource=settings.theme;
     directories.add(path.resolve(settings.recordingDirectory));directories.add(path.resolve(settings.outputDirectory));
     queue.jobs=store.jobs();workspace.reload();selected.clear();for(const job of queue.jobs)selected.set(job.media.path,job.media);

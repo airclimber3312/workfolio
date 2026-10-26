@@ -3,7 +3,8 @@ import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
   careerReadClipboard: () => ipcRenderer.invoke("career:clipboard:read"),
-  careerSnapshot: (id) => ipcRenderer.invoke("career:snapshot", id),
+  careerSnapshot: (id,options) => ipcRenderer.invoke("career:snapshot", id, options),
+  careerReadOverview: id => ipcRenderer.invoke("career:overview:read", id),
   careerSaveChoices: (choices) =>
     ipcRenderer.invoke("career:choices:save", choices),
   careerSyncDate: (id, date) =>
@@ -49,9 +50,12 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:batch:import", ids, text, html, date),
   careerBatchStart: (action, ids, apps, scope) =>
     ipcRenderer.invoke("career:batch:start", action, ids, apps, scope),
-  careerSortByStack: (ids, date) =>
-    ipcRenderer.invoke("career:links:sortStack", ids, date),
-  careerSaveCopyWorkflowPreference: (profile, enabled) => ipcRenderer.invoke("career:copy-workflow:save", profile, enabled),
+  careerSortByStack: (ids, date, direction) =>
+    ipcRenderer.invoke("career:links:sortStack", ids, date, direction),
+  careerRemoveNotValid: (ids, selected) =>
+    ipcRenderer.invoke("career:sheet:removeNotValid", ids, selected),
+  careerSaveCopyWorkflowPreference: (profile, enabled) =>
+    ipcRenderer.invoke("career:copy-workflow:save", profile, enabled),
   careerBatchCancel: () => ipcRenderer.invoke("career:batch:cancel"),
   careerBatchRemove: (ids, apps, flagged) =>
     ipcRenderer.invoke("career:batch:remove", ids, apps, flagged),

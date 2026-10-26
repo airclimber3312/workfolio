@@ -8,9 +8,11 @@ export function ProfileDocumentsView({
   busy,
   perform,
   refresh,
+  editingEnabled = true,
 }: {
   profileId: string;
   busy: boolean;
+  editingEnabled?: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
 }) {
@@ -87,7 +89,7 @@ export function ProfileDocumentsView({
           </p>
         </div>
         <button
-          disabled={busy}
+          disabled={busy || !editingEnabled}
           onClick={() =>
             void perform("Documents added.", async () => {
               let added: ProfileDocument[] = [];
@@ -163,13 +165,14 @@ export function ProfileDocumentsView({
                   Document name
                   <input
                     aria-label="Profile document name"
-                    disabled={busy}
+                    disabled={busy || !editingEnabled}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") e.currentTarget.blur();
                     }}
                     onBlur={() => {
+                      if (!editingEnabled) return;
                       const clean = name.trim();
                       if (!clean || clean === current.name) {
                         setName(current.name);
@@ -194,7 +197,7 @@ export function ProfileDocumentsView({
                   />
                 </label>
                 <button
-                  disabled={busy}
+                  disabled={busy || !editingEnabled}
                   onClick={() => {
                     if (
                       window.confirm(

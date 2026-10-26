@@ -26,3 +26,11 @@ export function importedBirthday(current: string, incoming: string) {
     (birthdayDateInput(current) ? current : incoming)
   );
 }
+
+export function birthdayForSheet(
+  value: string,
+  format: "month-day" | "full" = "month-day",
+) {
+  if (format === "full") return birthdayDateInput(value) || value;
+  return birthdayMonthDay(value);
+}

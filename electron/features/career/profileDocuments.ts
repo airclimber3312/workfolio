@@ -94,9 +94,15 @@ export class ProfileDocuments {
       const url = new URL(request.url),
         id = z.string().uuid().parse(url.hostname),
         key = z.string().uuid().parse(url.pathname.slice(1));
-      const doc = (await this.list(id)).find(
-        (d) => d.id === key && d.kind === "pdf",
-      );
+      // Protocol reads need only the matching PDF metadata, never legacy HTML migration or a whole profile payload.
+      const row = this.repo.db.connection
+        .prepare(
+          "SELECT entry.value AS data FROM career_profiles p, json_each(p.data,'$.profileDocuments') entry WHERE p.id=? AND json_extract(entry.value,'$.id')=? AND json_extract(entry.value,'$.kind')='pdf'",
+        )
+        .get(id, key);
+      const doc = row
+        ? (JSON.parse(String(row.data)) as ProfileDocument)
+        : undefined;
       if (!doc) return new Response(null, { status: 404 });
       const file = this.file(id, doc),
         size = (await fs.stat(file)).size;

@@ -84,8 +84,44 @@ export function importSheetTables(
       }
     }
   }
+  const privateRows = Object.fromEntries(
+    info.map((row) => [key(row[0]), String(row[1] ?? "")]),
+  );
+  const previousPrivate = repo.privateProfile(p.id);
+  const privatePatch = {
+    ...("dob" in privateRows
+      ? { dob: importedBirthday(previousPrivate.dob, privateRows.dob) }
+      : {}),
+    ...("password" in privateRows
+      ? { applicationPassword: privateRows.password }
+      : {}),
+    ...(patch.ssnLast4 !== undefined &&
+    (String(patch.ssnLast4).replace(/\D/g, "").length > 4 ||
+      !previousPrivate.ssn)
+      ? { ssn: String(patch.ssnLast4) }
+      : {}),
+  };
+  const privateData = Object.keys(privatePatch).length
+    ? { ...repo.privateProfile(p.id), ...privatePatch }
+    : undefined;
+  if (typeof patch.ssnLast4 === "string")
+    patch.ssnLast4 = patch.ssnLast4.replace(/\D/g, "").slice(-4);
+  const saveProfile = repo.prepareProfileSave(
+    {
+      ...p,
+      ...patch,
+      blacklist: blocks,
+      allowedStacks: stacks,
+      stacksConfigured: true,
+      resumeTypes: stacks,
+      lastSynced: Date.now(),
+      syncError: "",
+    },
+    privateData,
+  );
+  const existingApps = excluded.size ? repo.applications(p.id) : [];
   repo.db.transaction(() => {
-    for (const existing of repo.applications(p.id))
+    for (const existing of existingApps)
       if (excluded.has(existing.url))
         repo.saveApplication({
           ...existing,
@@ -96,41 +132,8 @@ export function importSheetTables(
     for (const a of apps) repo.saveApplication(a);
     if (globalBlacklist && !repo.globalBlacklist().length)
       repo.setGlobalBlacklist(globalBlacklist);
-    const privateRows = Object.fromEntries(
-      info.map((row) => [key(row[0]), String(row[1] ?? "")]),
-    );
-    const previousPrivate = repo.privateProfile(p.id);
-    const privatePatch = {
-      ...("dob" in privateRows
-        ? { dob: importedBirthday(previousPrivate.dob, privateRows.dob) }
-        : {}),
-      ...("password" in privateRows
-        ? { applicationPassword: privateRows.password }
-        : {}),
-      ...(patch.ssnLast4 !== undefined &&
-      (String(patch.ssnLast4).replace(/\D/g, "").length > 4 ||
-        !previousPrivate.ssn)
-        ? { ssn: String(patch.ssnLast4) }
-        : {}),
-    };
-    const privateData = Object.keys(privatePatch).length
-      ? { ...repo.privateProfile(p.id), ...privatePatch }
-      : undefined;
-    if (typeof patch.ssnLast4 === "string")
-      patch.ssnLast4 = patch.ssnLast4.replace(/\D/g, "").slice(-4);
-    repo.saveProfile(
-      {
-        ...p,
-        ...patch,
-        blacklist: blocks,
-        allowedStacks: stacks,
-        stacksConfigured: true,
-        resumeTypes: stacks,
-        lastSynced: Date.now(),
-        syncError: "",
-      },
-      privateData,
-    );
+    saveProfile();
   });
+
   return apps;
 }

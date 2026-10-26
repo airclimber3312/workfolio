@@ -1,4 +1,5 @@
-import { birthdayMonthDay, ssnLastFour } from "../../../shared/careerIdentity";
+import { readSheetTab, type SheetTabResult } from "./readSheetTab";
+import { birthdayForSheet, ssnLastFour } from "../../../shared/careerIdentity";
 import type {
   CareerApplication,
   CareerImportMatch,
@@ -833,7 +834,8 @@ export class NativeCareerSheets {
       const existing = this.repo.applications(id),
         apps: CareerApplication[] = [],
         used = new Set<string>();
-      this.repo.db.transaction(() => {
+      {
+        const changes: (() => void)[] = [];
         if (!linksOnly)
           importSheetTables(
             this.repo,
@@ -875,9 +877,10 @@ export class NativeCareerSheets {
             };
             used.add(app.id);
             apps.push(value);
-            this.repo.saveApplication(value);
+            changes.push(() => this.repo.saveApplication(value));
           }
         }
+        await this.writeCacheChanges(changes);
         this.store(id, {
           sourceSheetId: this.sheet(id),
           tabRevisions: {
@@ -903,7 +906,7 @@ export class NativeCareerSheets {
               JSON.stringify(this.repo.globalBlacklist()),
           archiveCutoff: cutoff,
         });
-      });
+      }
       return this.summary(id)!;
     } catch (error) {
       const summary = this.summary(id);
@@ -1069,7 +1072,11 @@ export class NativeCareerSheets {
     }
   }
   /** Sort job rows only; date separator rows and all other dates stay fixed. */
-  async sortByStack(id: string, date: string) {
+  async sortByStack(
+    id: string,
+    date: string,
+    direction: "asc" | "desc" = "asc",
+  ) {
     await this.syncDate(id, date);
     const revision = this.context(id).revision;
     const apps = this.applications(id, true).filter((a) => a.date === date);
@@ -1090,7 +1097,12 @@ export class NativeCareerSheets {
               startColumnIndex: 0,
               endColumnIndex: property.gridProperties?.columnCount || 26,
             },
-            sortSpecs: [{ dimensionIndex: 6, sortOrder: "ASCENDING" }],
+            sortSpecs: [
+              {
+                dimensionIndex: 6,
+                sortOrder: direction === "asc" ? "ASCENDING" : "DESCENDING",
+              },
+            ],
           },
         });
       }
@@ -1110,95 +1122,96 @@ export class NativeCareerSheets {
     this.changedLocally(id, titles);
     await this.syncDate(id, date);
   }
+  // Release SQLite's writer lock between short batches so recording/settings writes never wait for a full sync.
+  private async writeCacheChanges(changes: (() => void)[]) {
+    for (let offset = 0; offset < changes.length; offset += 32) {
+      this.repo.db.transaction(() => {
+        for (const change of changes.slice(offset, offset + 32)) change();
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+  private pendingTabReads = new Map<string, Promise<SheetTabResult>>();
+  private readIsolatedTab(id: string, tab: "Overview" | "Blacklist") {
+    const sheet = this.sheet(id),
+      key = id + ":" + sheet + ":" + tab;
+    const existing = this.pendingTabReads.get(key);
+    if (existing) return existing;
+    const pending = (async () => {
+      const result =
+        typeof this.google.readTab === "function"
+          ? await this.google.readTab(id, tab)
+          : await readSheetTab(sheet, tab, (url) =>
+              this.google.request(id, url),
+            );
+      if (this.sheet(id) !== sheet)
+        throw new Error(
+          "This profile's linked sheet changed while loading. Refresh the selected tab again.",
+        );
+      if (tab === "Blacklist") {
+        this.cache.invalidate(id, sheet, [result.title]);
+        this.cache.saveEditor(id, sheet, "Blacklist", result.rows);
+        const profile = this.repo.profile(id);
+        const blacklist = result.rows.map((row) => [...row]);
+        if (blacklist[1]) blacklist[1][0] = "Global blacklist";
+        importSheetTables(this.repo, profile, [], blacklist, []);
+      }
+      if (tab === "Overview")
+        this.overviews.set(id, { sheet, rows: result.rows });
+      return result;
+    })();
+    this.pendingTabReads.set(key, pending);
+    const clear = () => {
+      if (this.pendingTabReads.get(key) === pending)
+        this.pendingTabReads.delete(key);
+    };
+    void pending.then(clear, clear);
+    return pending;
+  }
+  async readOverview(id: string) {
+    return (await this.readIsolatedTab(id, "Overview")).rows;
+  }
   async refreshTab(
     id: string,
     tab: "Overview" | "Blacklist" | "Info" | "Links",
   ) {
+    if (tab === "Overview" || tab === "Blacklist")
+      return (await this.readIsolatedTab(id, tab)).rows.length;
     if (tab === "Links") return this.pull(id, true, true);
-    if (tab === "Overview") this.overviews.delete(id);
     const context = await this.tabs(id);
     context.editor = true;
     context.revision = await this.version(id);
-    const title = context.names[tab];
+    const title = context.names.Info;
     this.cache.invalidate(id, this.sheet(id), [title]);
-    this.loading.set(id, {
-      tab: title,
-      rows: 0,
-      total: this.property(id, title)?.gridProperties?.rowCount || 1000,
+    const rows = await this.values(id, title, "A:B"),
+      summary = this.summary(id),
+      profile = this.repo.profile(id);
+    const peerRows = this.cache.editor(id, this.sheet(id), "Blacklist");
+    const blacklist = (peerRows || []).map((row) => [...row]);
+    if (blacklist[1]) blacklist[1][0] = "Global blacklist";
+    importSheetTables(this.repo, profile, [], blacklist, rows);
+    if (!peerRows)
+      this.repo.saveProfile({
+        ...this.repo.profile(id),
+        blacklist: profile.blacklist,
+        allowedStacks: profile.allowedStacks,
+        resumeTypes: profile.resumeTypes,
+        stacksConfigured: profile.stacksConfigured,
+      });
+    this.store(id, {
+      ...(summary || {
+        titles: context.names,
+        applicationIds: [],
+        overview: [],
+        redCount: 0,
+        commonDiffers: false,
+        loadedAt: 0,
+      }),
+      sourceSheetId: this.sheet(id),
+      loadedAt: Date.now(),
+      tabRevisions: { ...summary?.tabRevisions, Info: context.revision },
     });
-    try {
-      const rows = await this.values(id, title, tab === "Info" ? "A:B" : "A:F");
-      const summary = this.summary(id);
-      if (tab === "Overview") {
-        const base = summary || {
-          titles: context.names,
-          applicationIds: [],
-          overview: [],
-          redCount: 0,
-          commonDiffers: false,
-          loadedAt: 0,
-        };
-        this.store(id, {
-          ...base,
-          overview: rows,
-          loadedAt: Date.now(),
-          sourceSheetId: this.sheet(id),
-          tabRevisions: { ...summary?.tabRevisions, [tab]: context.revision },
-        });
-      } else {
-        // Refresh only the requested editor. Use cached peer data for profile mapping.
-        const peer = tab === "Info" ? "Blacklist" : "Info";
-        const peerRows =
-          summary && (summary.tabRevisions?.[peer] || summary.revision)
-            ? this.cache.values(
-                id,
-                this.sheet(id),
-                context.names[peer],
-                peer === "Info" ? "values:A:B" : "values:A:F",
-                summary.tabRevisions?.[peer] || summary.revision || "",
-              )
-            : undefined;
-        const blacklist = (tab === "Blacklist" ? rows : peerRows || []).map(
-          (r) => [...r],
-        );
-        if (blacklist[1]) blacklist[1][0] = "Global blacklist";
-        const profile = this.repo.profile(id);
-        importSheetTables(
-          this.repo,
-          profile,
-          [],
-          blacklist,
-          tab === "Info" ? rows : peerRows || [],
-        );
-        // An absent peer cache must not clear that peer's existing profile fields.
-        if (tab === "Info" && !peerRows)
-          this.repo.saveProfile({
-            ...this.repo.profile(id),
-            blacklist: profile.blacklist,
-            allowedStacks: profile.allowedStacks,
-            resumeTypes: profile.resumeTypes,
-            stacksConfigured: profile.stacksConfigured,
-          });
-        const base = summary || {
-          titles: context.names,
-          applicationIds: [],
-          overview: [],
-          redCount: 0,
-          commonDiffers: false,
-          loadedAt: 0,
-          sourceSheetId: this.sheet(id),
-        };
-        this.store(id, {
-          ...base,
-          sourceSheetId: this.sheet(id),
-          loadedAt: Date.now(),
-          tabRevisions: { ...summary?.tabRevisions, [tab]: context.revision },
-        });
-      }
-      return rows.length;
-    } finally {
-      this.loading.delete(id);
-    }
+    return rows.length;
   }
   private async editorContext(id: string) {
     const context = await this.tabs(id);
@@ -1207,12 +1220,22 @@ export class NativeCareerSheets {
     context.revision = await this.version(id);
     return context;
   }
-  private async refreshProfileFields(id: string) {
+  private async refreshProfileFields(
+    id: string,
+    changedTab: "Info" | "Blacklist",
+  ) {
     const context = this.context(id),
-      blacklist = (await this.values(id, context.names.Blacklist, "A:F")).map(
-        (row) => [...row],
-      ),
-      info = await this.values(id, context.names.Info, "A:B");
+      blacklist = (
+        changedTab === "Info"
+          ? this.cache.editor(id, this.sheet(id), "Blacklist") ||
+            (await this.values(id, context.names.Blacklist, "A:F"))
+          : await this.values(id, context.names.Blacklist, "A:F")
+      ).map((row) => [...row]),
+      info =
+        changedTab === "Blacklist"
+          ? this.cache.editor(id, this.sheet(id), "Info") ||
+            (await this.values(id, context.names.Info, "A:B"))
+          : await this.values(id, context.names.Info, "A:B");
     if (blacklist[1]) blacklist[1][0] = "Global blacklist";
     importSheetTables(this.repo, this.repo.profile(id), [], blacklist, info);
   }
@@ -1842,7 +1865,8 @@ export class NativeCareerSheets {
           index[position + i] = row.map(String).slice(0, 5);
         });
         this.changedLocally(id, [title, context.names.Overview]);
-        this.repo.db.transaction(() => {
+        {
+          const changes: (() => void)[] = [];
           const previous = this.applications(id, true);
           const inserted = day.slice(
             Math.max(0, offset - (same.length ? 0 : 1)),
@@ -1869,10 +1893,15 @@ export class NativeCareerSheets {
                 sheetRow: binding.row,
                 archived: title === context.names["Links - old"],
               };
-              if (insertedIds.has(app.id)) this.repo.saveApplication(located);
-              else this.repo.updateApplicationLocation(located);
+              if (insertedIds.has(app.id))
+                changes.push(() => this.repo.saveApplication(located));
+              else
+                changes.push(() =>
+                  this.repo.updateApplicationLocation(located),
+                );
             }
           }
+          await this.writeCacheChanges(changes);
           const summary = this.summary(id);
           const ids = new Set([
             ...(summary?.applicationIds || []),
@@ -1895,7 +1924,7 @@ export class NativeCareerSheets {
               a.sheetTab ? a.archived : title === context.names["Links - old"],
             ).length,
           });
-        });
+        }
         offset += chunk.length;
       }
     }
@@ -1927,7 +1956,12 @@ export class NativeCareerSheets {
       row[1] || "",
     ]);
   }
-  async writeInfo(id: string, rows: string[][], expected: string[][]) {
+  async writeInfo(
+    id: string,
+    rows: string[][],
+    expected: string[][],
+    birthdayFormat = this.repo.profile(id).birthdaySyncFormat,
+  ) {
     rows = rows.map((row) => {
       const label = (row[0] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
       return [
@@ -1935,7 +1969,7 @@ export class NativeCareerSheets {
         label === "ssn" || label === "ssnlast4"
           ? ssnLastFour(row[1] || "")
           : label === "dob" || label === "dateofbirth"
-            ? birthdayMonthDay(row[1] || "")
+            ? birthdayForSheet(row[1] || "", birthdayFormat)
             : row[1] || "",
       ];
     });
@@ -1970,7 +2004,7 @@ export class NativeCareerSheets {
         });
     }
     await this.write(id, data);
-    await this.refreshProfileFields(id);
+    await this.refreshProfileFields(id, "Info");
   }
   async readBlacklist(id: string) {
     const saved = this.cache.editor(id, this.sheet(id), "Blacklist");
@@ -1992,8 +2026,8 @@ export class NativeCareerSheets {
       this.cache.saveEditor(id, this.sheet(id), "Blacklist", cached);
       return cached;
     }
-    const { names } = await this.editorContext(id);
-    return this.values(id, names.Blacklist, "A:F");
+    await this.readIsolatedTab(id, "Blacklist");
+    return this.cache.editor(id, this.sheet(id), "Blacklist") || [];
   }
   async writeBlacklist(id: string, rows: string[][], expected: string[][]) {
     const { names } = await this.editorContext(id),
@@ -2017,7 +2051,7 @@ export class NativeCareerSheets {
           });
         }
     await this.write(id, data);
-    await this.refreshProfileFields(id);
+    await this.refreshProfileFields(id, "Blacklist");
   }
   async writeCommon(id: string, companies: string[], temporary?: string[]) {
     const { names } = await this.editorContext(id),
@@ -2044,7 +2078,7 @@ export class NativeCareerSheets {
           },
         ]);
     }
-    await this.refreshProfileFields(id);
+    await this.refreshProfileFields(id, "Blacklist");
   }
   async remove(
     id: string,
@@ -2271,7 +2305,8 @@ export class NativeCareerSheets {
           context.names.Overview,
         ]);
       }
-      this.repo.db.transaction(() => {
+      {
+        const changes: (() => void)[] = [];
         for (const app of apps) {
           if (deleted.has(app.id)) continue;
           const row = positions.get(app.sheetTab)?.get(app.id);
@@ -2283,13 +2318,18 @@ export class NativeCareerSheets {
               app.sheetRow !== row - shift ||
               (redOnly && checked.has(app.id) && app.excluded)
             )
-              this.repo.updateApplicationLocation({
-                ...app,
-                sheetRow: row - shift,
-                ...(redOnly && checked.has(app.id) ? { excluded: false } : {}),
-              });
+              changes.push(() =>
+                this.repo.updateApplicationLocation({
+                  ...app,
+                  sheetRow: row - shift,
+                  ...(redOnly && checked.has(app.id)
+                    ? { excluded: false }
+                    : {}),
+                }),
+              );
           }
         }
+        await this.writeCacheChanges(changes);
         const summary = this.summary(id);
         if (summary) {
           const retained = this.applications(id, true).filter(
@@ -2304,7 +2344,7 @@ export class NativeCareerSheets {
             loadedAt: Date.now(),
           });
         }
-      });
+      }
       committed = true;
       return deleted.size;
     } catch (error) {

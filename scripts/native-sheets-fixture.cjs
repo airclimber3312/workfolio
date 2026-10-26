@@ -227,10 +227,12 @@ class NativeSheetsFixture {
                 values,
                 red: file.red[title]?.has(start + index + 1),
               }))
-              .sort((a, b) =>
-                String(a.values[column] || "").localeCompare(
-                  String(b.values[column] || ""),
-                ),
+              .sort(
+                (a, b) =>
+                  (r.sortSpecs[0].sortOrder === "DESCENDING" ? -1 : 1) *
+                  String(a.values[column] || "").localeCompare(
+                    String(b.values[column] || ""),
+                  ),
               );
             file.tables[title].splice(
               start,

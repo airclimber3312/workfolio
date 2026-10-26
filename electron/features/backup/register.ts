@@ -5,7 +5,7 @@ import type {Settings} from '../../../shared/schema';
 import type {WorkspaceDatabase} from '../../infrastructure/database';
 import {createBackup,inspectBackup,restoreBackup,type BackupProgress} from './archive';
 
-export function registerBackup(handle:(channel:string,callback:()=>Promise<unknown>)=>void,options:{database:WorkspaceDatabase;window:()=>BrowserWindow;assertIdle:()=>void;lock:(value:boolean)=>void;notify:(value:BackupProgress|null)=>void;restored:(settings:Settings)=>void}){
+export function registerBackup(handle:(channel:string,callback:()=>Promise<unknown>)=>void,options:{database:WorkspaceDatabase;window:()=>BrowserWindow;assertIdle:()=>void;lock:(value:boolean)=>void;notify:(value:BackupProgress|null)=>void;restored:(settings:Settings)=>void|Promise<void>}){
  const {database,window,assertIdle,lock,notify,restored}=options;
  handle('workspace:backup',async()=>{
   assertIdle();lock(true);
@@ -28,7 +28,7 @@ export function registerBackup(handle:(channel:string,callback:()=>Promise<unkno
     notify({stage:'Creating safety backup',done:0,total:0});
     const safety=path.join(database.root,'backups');fs.mkdirSync(safety,{recursive:true});
     await createBackup(database,path.join(safety,'Before-restore-'+Date.now()+'.wfb.gz'),value=>notify({...value,stage:'Safety backup: '+value.stage}));
-    restored(restoreBackup(database,backup));return true;
+    await restored(restoreBackup(database,backup));return true;
    }finally{backup.dispose();}
   }finally{lock(false);notify(null);}
  });

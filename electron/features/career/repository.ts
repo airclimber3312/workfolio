@@ -1,3 +1,7 @@
+import { isMainThread } from "node:worker_threads";
+import { hostCipher } from "./workerHost";
+import { normalizeTemplate } from "./templateImport";
+import { salaryPromptForEditing } from "../../../shared/careerSalaryPrompt";
 import { safeStorage } from "electron";
 import { randomInt } from "node:crypto";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
@@ -20,6 +24,7 @@ export interface Cipher {
 }
 export const osCipher: Cipher = {
   seal(value) {
+    if (!isMainThread) return hostCipher("seal", value);
     if (
       !safeStorage.isEncryptionAvailable() ||
       (process.platform === "linux" &&
@@ -31,6 +36,7 @@ export const osCipher: Cipher = {
     return safeStorage.encryptString(value).toString("base64");
   },
   open(value) {
+    if (!isMainThread) return hostCipher("open", value);
     if (!safeStorage.isEncryptionAvailable())
       throw new Error("OS secure storage is unavailable.");
     try {
@@ -88,6 +94,7 @@ export class CareerRepository {
           ((raw) => ({
             ...raw,
             bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
+            salaryPrompt: salaryPromptForEditing(raw.salaryPrompt),
           }))(JSON.parse(String(r.data))),
         ),
         globalBlacklist: this.globalBlacklist(),
@@ -103,12 +110,17 @@ export class CareerRepository {
         ((raw) => ({
           ...raw,
           bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
+          salaryPrompt: salaryPromptForEditing(raw.salaryPrompt),
         }))(JSON.parse(String(row.data))),
       ),
       globalBlacklist: this.globalBlacklist(),
     };
   }
   saveProfile(input: CareerProfile, privateData?: PrivateProfile) {
+    return this.prepareProfileSave(input, privateData)();
+  }
+  /** Validate, serialize and encrypt before acquiring a SQLite writer lock. */
+  prepareProfileSave(input: CareerProfile, privateData?: PrivateProfile) {
     const p = profileSchema.parse({ ...input, updatedAt: Date.now() });
     p.globalBlacklist = [];
     if (privateData)
@@ -120,13 +132,17 @@ export class CareerRepository {
       privateData === undefined
         ? String(old?.private_data || "")
         : this.cipher.seal(JSON.stringify(privateSchema.parse(privateData)));
-    this.db.connection
-      .prepare(
-        "INSERT INTO career_profiles(id,data,private_data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,private_data=excluded.private_data",
-      )
-      .run(p.id, JSON.stringify(p), encrypted);
-    return p;
+    const serialized = JSON.stringify(p);
+    return () => {
+      this.db.connection
+        .prepare(
+          "INSERT INTO career_profiles(id,data,private_data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,private_data=excluded.private_data",
+        )
+        .run(p.id, serialized, encrypted);
+      return p;
+    };
   }
+
   privateProfile(id: string) {
     this.profile(id);
     const r = this.db.connection
@@ -233,20 +249,25 @@ export class CareerRepository {
   }
   deleteApplications(profileId: string, ids: string[]) {
     const owns = this.db.connection.prepare(
-        "SELECT 1 FROM career_applications WHERE id=? AND profile_id=?",
+        "SELECT json_extract(data,'$.url') AS url FROM career_applications WHERE id=? AND profile_id=?",
       ),
       remove = this.db.connection.prepare(
         "DELETE FROM career_applications WHERE id=? AND profile_id=?",
       );
+    const urls = this.deletedApplicationUrls(profileId);
+    for (const id of ids) {
+      const row = owns.get(id, profileId);
+      if (!row) throw new Error("Application not found in this profile.");
+      urls.push(String(row.url));
+    }
+    const serialized = JSON.stringify([...new Set(urls)]);
     this.db.transaction(() => {
-      const urls = this.deletedApplicationUrls(profileId);
-      for (const id of ids) {
-        if (!owns.get(id, profileId))
-          throw new Error("Application not found in this profile.");
-        urls.push(this.application(profileId, id).url);
-        remove.run(id, profileId);
-      }
-      this.setDeletedApplicationUrls(profileId, urls);
+      for (const id of ids) remove.run(id, profileId);
+      this.db.connection
+        .prepare(
+          "INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+        )
+        .run("deleted-jobs:" + profileId, serialized);
     });
   }
   documents(profileId: string): CareerDocument[] {
@@ -299,7 +320,13 @@ export class CareerRepository {
     return this.db.connection
       .prepare("SELECT data FROM career_templates WHERE profile_id=?")
       .all(profileId)
-      .map((r) => templateSchema.parse(JSON.parse(String(r.data))));
+      .map((r) => {
+        const template = templateSchema.parse(JSON.parse(String(r.data)));
+        return {
+          ...template,
+          html: normalizeTemplate(template.html, template.kind),
+        };
+      });
   }
   saveTemplate(input: CareerTemplate) {
     const t = templateSchema.parse(input);
@@ -334,11 +361,17 @@ export class CareerRepository {
       .get(key);
   }
   setSecret(key: string, value: string) {
-    this.db.connection
-      .prepare(
-        "INSERT INTO career_secrets(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      )
-      .run(key, this.cipher.seal(value));
+    return this.prepareSecretSave(key, value)();
+  }
+  prepareSecretSave(key: string, value: string) {
+    const encrypted = this.cipher.seal(value);
+    return () => {
+      this.db.connection
+        .prepare(
+          "INSERT INTO career_secrets(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        )
+        .run(key, encrypted);
+    };
   }
   removeSecret(key: string) {
     this.db.connection

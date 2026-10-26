@@ -180,3 +180,5 @@ Delete transcript history directly from Transcript or Queue & history. The confi
 
 
 Career batch automation (v1.7.0): paste jobs once into selected Google Sheets, update common blacklist cells together, generate salaries and tailored resume/cover documents, and write Drive links and status into Links. Configure the shared Poe key in Settings and per-profile models/prompts in AI & templates. The default document layouts retain the supplied HTML structure. See [the career workflow guide](docs/profile-workspace.md) and [AI JSON example](docs/templates/ai-response-example.json).
+
+Settings / Recording includes Enable live captions for recordings. Disabling it skips streaming recognition and automatic meeting notes for new recordings; recording media and later file transcription remain available.

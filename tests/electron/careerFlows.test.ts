@@ -1,3 +1,5 @@
+import { applicationRow } from "../../electron/features/career/tabular";
+import { effectiveSalaryPrompt } from "../../shared/careerSalaryPrompt";
 import { it, expect, vi, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { profileSchema, applicationSchema } from "../../shared/career";
@@ -36,12 +38,16 @@ it("uses the supplied Poe salary shape and candidate geography, preserving poste
             {
               message: {
                 content: JSON.stringify({
-                  found: true,
-                  is_estimated: false,
-                  is_range: true,
-                  currency: "$",
-                  min_annual_k: 130,
-                  max_annual_k: 170,
+                  status: "Done",
+                  data: {
+                    found: true,
+                    isEstimated: false,
+                    isRange: true,
+                    currency: "$",
+                    minAnnualK: 130,
+                    maxAnnualK: 170,
+                    explanation: "Final posted range",
+                  },
                 }),
               },
             },
@@ -59,6 +65,10 @@ it("uses the supplied Poe salary shape and candidate geography, preserving poste
   });
   const body = JSON.parse(fetcher.mock.calls[0][1]!.body as string);
   expect(body.messages[1].content).toContain("San Mateo");
+  expect(JSON.parse(body.messages[1].content).profile).toHaveProperty(
+    "name",
+    p.name,
+  );
   expect(body.messages[0].content).toContain("2080");
   fetcher.mockImplementation(
     async () =>
@@ -68,11 +78,16 @@ it("uses the supplied Poe salary shape and candidate geography, preserving poste
             {
               message: {
                 content: JSON.stringify({
-                  found: false,
-                  is_estimated: true,
-                  currency: "$",
-                  min_annual_k: 120,
-                  max_annual_k: 150,
+                  status: "Done",
+                  data: {
+                    found: false,
+                    isEstimated: true,
+                    isRange: true,
+                    currency: "$",
+                    minAnnualK: 120,
+                    maxAnnualK: 150,
+                    explanation: "Final estimated range",
+                  },
                 }),
               },
             },
@@ -98,10 +113,14 @@ it("does not silently convert non-USD posted salary to USD", async () => {
               {
                 message: {
                   content: JSON.stringify({
-                    found: true,
-                    currency: "CA$",
-                    min_annual_k: 130,
-                    max_annual_k: 170,
+                    status: "Done",
+                    data: {
+                      found: true,
+                      currency: "CA$",
+                      minAnnualK: 130,
+                      maxAnnualK: 170,
+                      explanation: "Final posted range",
+                    },
                   }),
                 },
               },
@@ -120,8 +139,8 @@ it("imports supplied cover conditionals as presentation while rejecting executab
   const html =
     '<html><body><?= data.candidateName ?><? if (data.linkedin) { ?><a href="<?= data.linkedin ?>">LinkedIn</a><? } ?><? if (data.github) { ?><a href="<?= data.github ?>">GitHub</a><? } ?><p><?= data.todayText ?></p><?!= data.coverLetterHtml ?></body></html>';
   const converted = normalizeTemplate(html, "cover");
-  expect(converted).toContain("{{coverLetterBody}}");
-  expect(converted).toContain("{{today}}");
+  expect(converted).toContain("{{data.coverLetterHtml}}");
+  expect(converted).toContain("{{data.todayText}}");
   expect(converted).not.toContain("<?");
   expect(() => normalizeTemplate(html + "<? malicious() ?>", "cover")).toThrow(
     "Unsupported Apps Script logic",
@@ -234,4 +253,65 @@ it("keeps missing and explicitly blank Apply Status values blank", () => {
   expect(
     applicationSchema.parse({ ...a, status: "site maintenance" }).status,
   ).toBe("Site maintenance");
+});
+
+it("saves and displays the final AI range unchanged even when it differs from the posted band", async () => {
+  const p = profile(),
+    a = app(p.id);
+  let sent: any;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url, init) => {
+      sent = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  status: "Done",
+                  data: {
+                    found: true,
+                    isEstimated: true,
+                    isRange: true,
+                    currency: "$",
+                    minAnnualK: 153.4321,
+                    maxAnnualK: 177.8765,
+                    explanation: "Final expectation for the candidate",
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+      );
+    }),
+  );
+  const result = await generateSalary("key", "model", p, a);
+  expect(result).toMatchObject({
+    min: 153432.1,
+    max: 177876.5,
+    source: "AI estimate",
+  });
+  const row = applicationRow(
+    {
+      ...a,
+      salaryMin: result.min,
+      salaryMax: result.max,
+      salarySource: result.source,
+    },
+    0,
+    p,
+  );
+  expect(row[7]).toBe("Est: $153,432.1 - $177,876.5");
+  expect(sent.messages[0].content).toContain("final salary expectation range");
+  expect(sent.messages[0].content).toContain("not a raw baseline");
+  expect(sent.messages[0].content).toContain(
+    "Preserve meaningful numeric precision",
+  );
+  expect(
+    effectiveSalaryPrompt(
+      "You are a salary data extractor. Extract exactly what is written.",
+    ),
+  ).not.toContain("Extract exactly what is written.");
 });

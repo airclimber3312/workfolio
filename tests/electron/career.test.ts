@@ -1,3 +1,8 @@
+const importedTemplates = {
+  resume: "<html><body>{{content}}</body></html>",
+  cover: "<html><body>{{coverLetterBody}}</body></html>",
+};
+import { normalizeTemplate } from "../../electron/features/career/templateImport";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -50,7 +55,7 @@ import {
 import { defaults } from "../../shared/schema";
 import {
   salaryFromDescription,
-  adjustedSalary,
+  salaryRangeLabel,
 } from "../../shared/careerSalary";
 
 const p = () =>
@@ -74,6 +79,10 @@ const a = (id: string) =>
     updatedAt: 1,
   });
 const result = generatedSchema.parse({
+  data: {
+    content: "Experienced engineer",
+    coverLetterBody: "Dear team,\n\nI build APIs.",
+  },
   summary: "Experienced engineer",
   skills: ["APIs"],
   experience: [
@@ -176,7 +185,7 @@ describe("career workspace boundaries", () => {
       "https://example.com",
     ]);
   });
-  it("prefers explicit JD salary and applies configurable adjustments without altering the source range", () => {
+  it("extracts posted ranges and displays final salary values without adjustments", () => {
     expect(
       salaryFromDescription(
         "The annual base salary is $140,000–$180,000 depending on location.",
@@ -193,9 +202,9 @@ describe("career workspace boundaries", () => {
     expect(
       salaryFromDescription("Benefits include a $100-$200 wellness credit."),
     ).toBeUndefined();
-    const profile = { ...p(), salaryAdjustmentPercent: 10 },
+    const profile = p(),
       job = { ...a(profile.id), salaryMin: 100000, salaryMax: 150000 };
-    expect(adjustedSalary(profile, job).annualMax).toBe(165000);
+    expect(salaryRangeLabel(job)).toBe("Est: $100k - $150k");
     expect(job.salaryMax).toBe(150000);
   });
   it("encrypts private fields, isolates profile ownership and cascades only the selected profile", () => {
@@ -274,7 +283,13 @@ describe("career workspace boundaries", () => {
     expect(imported[0].description).toBe(job.description);
     expect(imported[0].comment).toBe(job.comment);
     expect(() => parseTsv('"unfinished')).toThrow("Unclosed");
-    expect(importLogRows(profile.id,[logHeaders,...[1,2].map(()=>applicationRow(job,0))],[job])).toHaveLength(1);
+    expect(
+      importLogRows(
+        profile.id,
+        [logHeaders, ...[1, 2].map(() => applicationRow(job, 0))],
+        [job],
+      ),
+    ).toHaveLength(1);
   });
   it("applies blacklist expiration, allowed stacks and configurable salary/bid math", () => {
     const profile = {
@@ -322,6 +337,7 @@ describe("career workspace boundaries", () => {
     const profile = {
       ...p(),
       references: "SECRET_REFERENCE",
+      templateFields: [{ key: "customValue", value: "SECRET_CUSTOM_VALUE" }],
       addressHistory: "SECRET_ADDRESS",
       sex: "Male" as const,
       ethnicity: "Asian" as const,
@@ -338,7 +354,16 @@ describe("career workspace boundaries", () => {
             choices: [
               {
                 message: {
-                  content: "```json\n" + JSON.stringify(result) + "\n```",
+                  content:
+                    "```json\n" +
+                    JSON.stringify({
+                      status: "Done",
+                      data: {
+                        content: result.summary,
+                        coverLetterBody: result.coverLetter,
+                      },
+                    }) +
+                    "\n```",
                 },
               },
             ],
@@ -347,8 +372,18 @@ describe("career workspace boundaries", () => {
       }),
     );
     expect(
-      await generateCareer("test-key", "test-model", profile, a(profile.id)),
-    ).toEqual(result);
+      await generateCareer(
+        "test-key",
+        "test-model",
+        profile,
+        a(profile.id),
+        undefined,
+        importedTemplates,
+      ),
+    ).toMatchObject({
+      status: "Done",
+      data: { content: result.summary, coverLetterBody: result.coverLetter },
+    });
     expect(JSON.stringify(sent)).not.toMatch(
       /SECRET_|ethnicity|addressHistory/,
     );
@@ -362,11 +397,18 @@ describe("career workspace boundaries", () => {
       ),
     );
     await expect(
-      generateCareer("test-key", "test-model", profile, a(profile.id)),
+      generateCareer(
+        "test-key",
+        "test-model",
+        profile,
+        a(profile.id),
+        undefined,
+        importedTemplates,
+      ),
     ).rejects.toThrow("invalid resume JSON");
   });
   it("escapes generated fields and removes active HTML while retaining print styling", () => {
-    const profile = { ...p(), preferredName: "<script>alert(1)</script>" },
+    const profile = { ...p(), name: "<script>alert(1)</script>" },
       html = renderDocument(
         profile,
         a(profile.id),
@@ -421,4 +463,84 @@ describe("career workspace boundaries", () => {
       f.dispose();
     }
   });
+});
+
+it("renders imported social-link conditionals only when the corresponding profile value exists", () => {
+  const template = sanitizeDocument(
+    normalizeTemplate(
+      '<html><body><span>Contact</span><? if (data.linkedin) { ?> | <a href="<?= data.linkedin ?>">LinkedIn</a><? } ?><? if (data.github) { ?> | <a href="{data.github}">GitHub</a><? } ?>{{content}}</body></html>',
+      "cover",
+    ),
+  );
+  const profile = p();
+  const empty = renderDocument(
+    profile,
+    a(profile.id),
+    result,
+    "cover",
+    template,
+  );
+  expect(empty).not.toMatch(/LinkedIn|GitHub|\{\{#if|\{\{\/if/);
+  expect(empty).toContain("<span>Contact</span>");
+  expect(empty).not.toContain(" | ");
+  const linked = renderDocument(
+    { ...profile, linkedin: "https://www.linkedin.com/in/example", github: "" },
+    a(profile.id),
+    result,
+    "cover",
+    template,
+  );
+  expect(linked).toContain(
+    '<a href="https://www.linkedin.com/in/example">LinkedIn</a>',
+  );
+  expect(linked).not.toContain("GitHub");
+  const both = renderDocument(
+    {
+      ...profile,
+      linkedin: "https://www.linkedin.com/in/example",
+      github: "https://github.com/example",
+    },
+    a(profile.id),
+    result,
+    "cover",
+    template,
+  );
+  expect(both).toContain('<a href="https://github.com/example">GitHub</a>');
+  expect(both).not.toContain("{{");
+});
+
+it("keeps exact generated template fields inside data without reinterpreting their names", async () => {
+  const profile = p(),
+    job = a(profile.id);
+  const data = {
+    content: "Exact generated content",
+    coverLetterBody: "Exact generated cover body",
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: { content: JSON.stringify({ status: "Done", data }) },
+              },
+            ],
+          }),
+        ),
+    ),
+  );
+  expect(
+    (
+      await generateCareer(
+        "key",
+        "model",
+        profile,
+        job,
+        undefined,
+        importedTemplates,
+      )
+    ).data,
+  ).toEqual(data);
 });

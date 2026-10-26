@@ -99,7 +99,7 @@ it("removes legacy Google-user configuration and credentials on startup while pr
   }
 });
 
-it("queues overlapping editor reads and coalesces duplicate requests for the same tab", async () => {
+it("coalesces duplicate reads while allowing cached Blacklist reads independently of Info", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-editor-queue-")),
     db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db),
@@ -142,7 +142,8 @@ it("queues overlapping editor reads and coalesces duplicate requests for the sam
       two = handlers.get("career:blacklist:read")!(p.id);
     await Promise.resolve();
     await Promise.resolve();
-    expect(events).toEqual(["info start"]);
+    expect(events).toContain("info start");
+    expect(events).toContain("blacklist");
     release();
     await expect(Promise.all([one, duplicate, two])).resolves.toEqual([
       [["Name:", "Example"]],
@@ -151,7 +152,7 @@ it("queues overlapping editor reads and coalesces duplicate requests for the sam
     ]);
     expect(info).toHaveBeenCalledTimes(1);
     expect(blacklist).toHaveBeenCalledTimes(1);
-    expect(events).toEqual(["info start", "info end", "blacklist"]);
+    expect(events).toEqual(["blacklist", "info start", "info end"]);
   } finally {
     release();
     info.mockRestore();

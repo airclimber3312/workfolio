@@ -102,41 +102,34 @@ it("marks red or struck-through application links without dropping copied rows i
     b.url,
   ]);
 });
-it("converts supplied Apps Script placeholders without executing script and repeats all profile employment entries", () => {
+it("converts Apps Script syntax without rewriting static HTML or renaming data keys", () => {
   const original =
-      '<html><head><style>@page{size:letter} .name{color:#2f5fa7}</style></head><body><h1><?= data.candidateName ?></h1><div class="section"><div class="section-title">Experience</div><div>Hardcoded Company <?!= data.companyExperience1Html ?></div><? if (data.projectName1) { ?>bad<? } ?></div><div class="section"><div class="section-title">Education</div><div>Wrong school</div></div></body></html>',
-    template = normalizeTemplate(original, "resume");
+    "<html><head><style>@page{size:letter}</style></head><body><h1><?= data.candidateName ?></h1><div>Hardcoded Company <?!= data.companyExperience1Html ?></div><? if (data.projectName1) { ?><p><?= data.projectName1 ?></p><? } ?><div>Original school</div></body></html>";
+  const template = normalizeTemplate(original, "resume");
   expect(template).not.toContain("<?");
-  expect(template).not.toContain("Hardcoded Company");
-  for (const length of [3, 4]) {
-    const p = profile(),
-      experience = Array.from({ length }, (_, i) => ({
-        company: "Company " + i,
-        role: "Engineer " + i,
-        dates: "2020–2024",
-        bullets: ["Verified achievement " + i],
-      })),
-      result = generatedSchema.parse({
-        summary: "Actual career",
-        skills: ["Python"],
-        experience,
-        education: ["Correct School"],
-        coverLetter: "Body",
-        score: 80,
-        strengths: [],
-        gaps: [],
-      }),
-      html = renderDocument(
-        p,
-        job(p.id, "2026-10-12"),
-        result,
-        "resume",
-        template,
-      );
-    expect(html).toContain("@page");
-    for (const row of experience) expect(html).toContain(row.company);
-    expect(html).toContain("Correct School");
-    expect(html).not.toContain("Wrong school");
-  }
+  expect(template).toContain("Hardcoded Company");
+  expect(template).toContain("{{data.companyExperience1Html}}");
+  const p = profile(),
+    result = generatedSchema.parse({
+      status: "Done",
+      data: {
+        candidateName: "Exact name",
+        companyExperience1Html: "Exact project bullet",
+        projectName1: "Verified project",
+      },
+    });
+  const html = renderDocument(
+    p,
+    job(p.id, "2026-10-12"),
+    result,
+    "resume",
+    template,
+  );
+  expect(html).toContain("@page");
+  expect(html).toContain("Exact name");
+  expect(html).toContain("Exact project bullet");
+  expect(html).toContain("Verified project");
+  expect(html).toContain("Original school");
+  expect(html).not.toContain("{{");
   expect(privateSchema.parse({ ssn: "000-00-0059" }).ssn).toBe("000000059");
 });

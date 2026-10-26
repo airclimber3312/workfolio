@@ -1,37 +1,8 @@
-/** Convert the supplied Apps Script presentation syntax without evaluating any script. */
-function replaceSection(html: string, title: string, placeholder: string) {
-  const heading = new RegExp(
-    "<[^>]+class=[\"'][^\"']*section-title[^\"']*[\"'][^>]*>\\s*" +
-      title +
-      "\\s*</[^>]+>",
-    "i",
-  ).exec(html);
-  if (!heading) return html;
-  const before = html.slice(0, heading.index),
-    starts = [...before.matchAll(/<div\s+class=["']section["'][^>]*>/gi)],
-    start = starts.at(-1)?.index;
-  if (start === undefined) return html;
-  const tokens = /<\/?div\b[^>]*>/gi;
-  tokens.lastIndex = start;
-  let depth = 0,
-    end = 0,
-    match;
-  while ((match = tokens.exec(html))) {
-    depth += /^<\//.test(match[0]) ? -1 : 1;
-    if (depth === 0) {
-      end = tokens.lastIndex;
-      break;
-    }
-  }
-  if (!end) throw new Error("Template section is not closed: " + title);
-  return (
-    html.slice(0, start) +
-    html.slice(start, heading.index + heading[0].length) +
-    placeholder +
-    "</div>" +
-    html.slice(end)
-  );
-}
+import {
+  templateDataKeys,
+  validTemplateKey,
+} from "../../../shared/careerTemplateData";
+/** Presentation syntax only: identifiers are preserved exactly; no template JS executes. */
 export function normalizeTemplate(input: string, kind: "resume" | "cover") {
   const documents = input
     .split(/(?=<!doctype\s+html)/i)
@@ -39,51 +10,40 @@ export function normalizeTemplate(input: string, kind: "resume" | "cover") {
   let html =
     documents.find((s) =>
       kind === "cover"
-        ? /coverLetterHtml|\{\{coverLetter/.test(s)
-        : /companyExperience\d+Html|\{\{experience\}\}|\{\{resume\}\}/.test(s),
+        ? /coverLetter/.test(s)
+        : /experience|resume|Investigation/.test(s),
     ) ||
     documents[0] ||
     input;
-  if (kind === "resume" && /companyExperience\d+Html/.test(html)) {
-    html = replaceSection(html, "Experience", "{{experience}}");
-    html = replaceSection(html, "Education", "{{education}}");
-  }
-  const aliases: Record<string, string> = {
-    candidateName: "name",
-    title: "jobTitle",
-    todayText: "today",
-    location: "location",
-    summaryHtml: "summary",
-    techStackHtml: "skillLines",
-    coverLetterHtml: "coverLetterBody",
-    linkedin: "linkedin",
-    email: "email",
-    phone: "phone",
-  };
   html = html.replace(
-    /<\?\s*if\s*\(data\.(linkedin|github)\)\s*\{\s*\?>([\s\S]*?)<\?\s*\}\s*\?>/g,
-    "$2",
+    /<\?\s*if\s*\(data\.([a-z][a-zA-Z0-9]*)\)\s*\{\s*\?>([\s\S]*?)<\?\s*\}\s*\?>/g,
+    (_, key: string, body: string) =>
+      "{{#if data." + key + "}}" + body + "{{/if}}",
   );
   html = html.replace(
-    /<\?[!=]+\s*data\.([\w]+)\s*\?>/g,
-    (_, key: string) => "{{" + (aliases[key] || key) + "}}",
+    /<\?[!=]+\s*data\.([a-zA-Z][a-zA-Z0-9_]*)\s*\?>/g,
+    (_, key: string) => "{{data." + key + "}}",
+  );
+  html = html.replace(
+    /(?<!\{)\{data\.([a-z][a-zA-Z0-9]*)\}(?!\})/g,
+    (_, key: string) => "{{data." + key + "}}",
+  );
+  html = html.replace(
+    /\{\{\s*(#if\s+)?(?:data\.)?([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g,
+    (_, condition: string, key: string) =>
+      "{{" + (condition ? "#if " : "") + "data." + key + "}}",
   );
   if (/<\?/.test(html))
     throw new Error(
-      "Unsupported Apps Script logic. Use the supplied dynamic sample templates; scripts are never executed.",
+      "Unsupported Apps Script logic. Only data field substitution and simple conditional blocks are supported.",
     );
-  if (kind === "cover")
-    html = html.replace(
-      /(Best\s+Regards,?\s*<\/div>\s*<div[^>]*>)[^<]*(<\/div>)/i,
-      "$1{{name}}$2",
-    );
-  if (
-    !/\{\{(content|resume|coverLetter|coverLetterBody|experience|observeAiInvestigationHtml)\}\}/.test(
-      html,
-    )
-  )
+  const keys = templateDataKeys(html);
+  if (!keys.length)
     throw new Error(
-      "Template needs {{content}}, {{experience}} or {{coverLetterBody}} to insert generated content.",
+      "Template needs at least one {{data.camelCaseKey}} variable.",
     );
+  for (const key of keys)
+    if (!validTemplateKey(key))
+      throw new Error("Template variable must be a safe camelCase key: " + key);
   return html;
 }

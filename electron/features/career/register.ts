@@ -1,11 +1,21 @@
-import { birthdayMonthDay, ssnLastFour } from "../../../shared/careerIdentity";
+import { profileTemplateValues } from "../../../shared/careerTemplateData";
+import { selectedProfileTemplates } from "../../../shared/careerJson";
+import { isCareerNotValid } from "./generationControl";
+import { birthdayForSheet, ssnLastFour } from "../../../shared/careerIdentity";
 import { fileURLToPath } from "node:url";
 import {
   saveProfilePdf,
+  saveProfileHtml,
   profilePdfLocation,
   validateOutputFolder,
 } from "./localOutput";
-import { dialog, clipboard, shell, type BrowserWindow } from "electron";
+import type { BrowserWindow } from "electron";
+import {
+  careerDialog as dialog,
+  careerShell as shell,
+  readCareerClipboard,
+  writeCareerClipboard,
+} from "./workerHost";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -36,7 +46,6 @@ import { renderDocument, printDocument, sanitizeDocument } from "./documents";
 import { ProfileDocuments } from "./profileDocuments";
 import { normalizeLinkedinHtml } from "./linkedinImport";
 import { normalizeTemplate } from "./templateImport";
-import { presetHtml, templatePresets } from "./templatePresets";
 import { applicationRow, serializeTsv } from "./tabular";
 import {
   visibleLogHeaders,
@@ -155,11 +164,16 @@ export function registerCareer(
     });
     return result;
   }
-  function editorRead(id: string, kind: string, fn: () => Promise<string[][]>) {
+  function editorRead(
+    id: string,
+    kind: string,
+    fn: () => Promise<string[][]>,
+    independent = false,
+  ) {
     const key = id + ":" + kind,
       existing = pendingReads.get(key);
     if (existing) return existing;
-    const result = locked(id, fn);
+    const result = independent ? fn() : locked(id, fn);
     pendingReads.set(key, result);
     const clear = () => {
       if (pendingReads.get(key) === result) pendingReads.delete(key);
@@ -209,13 +223,7 @@ export function registerCareer(
     };
   }
   handle("career:clipboard:read", async () => {
-    const text = await clipboard.readText();
-    const items = await clipboard.read();
-    const item = items.find((item) => item.types.includes("text/html"));
-    return {
-      text,
-      html: item ? await (await item.getType("text/html")).text() : "",
-    };
+    return readCareerClipboard();
   });
   handle("career:choices:save", (value) => {
     const list = z.array(z.string().trim().min(1).max(500)).max(500);
@@ -229,14 +237,13 @@ export function registerCareer(
       .run(JSON.stringify(parsed));
     return parsed;
   });
-  handle("career:tab:refresh", (value, tab) =>
-    locked(uuid.parse(value), () =>
-      sheets.refreshTab(
-        uuid.parse(value),
-        z.enum(["Overview", "Blacklist", "Info", "Links"]).parse(tab),
-      ),
-    ),
-  );
+  handle("career:tab:refresh", (value, tab) => {
+    const id = uuid.parse(value),
+      kind = z.enum(["Overview", "Blacklist", "Info", "Links"]).parse(tab);
+    return kind === "Overview" || kind === "Blacklist"
+      ? sheets.refreshTab(id, kind)
+      : locked(id, () => sheets.refreshTab(id, kind));
+  });
   handle("career:date:sync", (value, date) =>
     locked(uuid.parse(value), () =>
       sheets.syncDate(
@@ -248,11 +255,21 @@ export function registerCareer(
       ),
     ),
   );
-  handle("career:snapshot", (value) => {
+  handle("career:overview:read", (value) =>
+    sheets.readOverview(uuid.parse(value)),
+  );
+  handle("career:snapshot", (value, optionsValue) => {
+    const options = z
+      .object({ includeApplications: z.boolean().optional() })
+      .optional()
+      .parse(optionsValue);
     const id = value === undefined ? undefined : uuid.parse(value);
     return {
       profiles: repo.profiles(),
-      applications: id ? sheets.applications(id, true) : [],
+      applications:
+        id && options?.includeApplications !== false
+          ? sheets.applications(id, true)
+          : [],
       documents: [],
       templates: id ? repo.templates(id) : [],
       googleConnected: id ? google.connected(id) : false,
@@ -316,7 +333,9 @@ export function registerCareer(
         const previousSecret = repo.privateProfile(p.id);
         if (
           keys.length ||
-          (secret && JSON.stringify(secret) !== JSON.stringify(previousSecret))
+          (secret &&
+            JSON.stringify(secret) !== JSON.stringify(previousSecret)) ||
+          p.birthdaySyncFormat !== old.birthdaySyncFormat
         ) {
           const expected = await sheets.readInfo(p.id),
             rows = expected.map((row) => [...row]);
@@ -334,26 +353,33 @@ export function registerCareer(
               (p.city !== old.city || p.state !== old.state)
             )
               row[1] = [p.city, p.state].filter(Boolean).join(", ");
-            if (secret) {
-              const privateFields: Record<string, keyof typeof secret> = {
-                ssn: "ssn",
-                ssnlast4: "ssn",
-                dob: "dob",
-                dateofbirth: "dob",
-                password: "applicationPassword",
-              };
+            if (secret || p.birthdaySyncFormat !== old.birthdaySyncFormat) {
+              const values = secret || previousSecret;
+              const privateFields: Record<string, keyof typeof previousSecret> =
+                {
+                  ssn: "ssn",
+                  ssnlast4: "ssn",
+                  dob: "dob",
+                  dateofbirth: "dob",
+                  password: "applicationPassword",
+                };
               const key = privateFields[label];
-              if (key && secret[key] !== previousSecret[key])
+              if (
+                key &&
+                (values[key] !== previousSecret[key] ||
+                  (key === "dob" &&
+                    p.birthdaySyncFormat !== old.birthdaySyncFormat))
+              )
                 row[1] =
                   key === "ssn"
-                    ? ssnLastFour(secret[key])
+                    ? ssnLastFour(values[key])
                     : key === "dob"
-                      ? birthdayMonthDay(secret[key])
-                      : secret[key];
+                      ? birthdayForSheet(values[key], p.birthdaySyncFormat)
+                      : values[key];
             }
           }
           if (JSON.stringify(rows) !== JSON.stringify(expected))
-            await sheets.writeInfo(p.id, rows, expected);
+            await sheets.writeInfo(p.id, rows, expected, p.birthdaySyncFormat);
         }
       }
       repo.saveProfile(p, secret);
@@ -475,8 +501,11 @@ export function registerCareer(
     ),
   );
   handle("career:blacklist:read", (value) =>
-    editorRead(uuid.parse(value), "blacklist", () =>
-      sheets.readBlacklist(uuid.parse(value)),
+    editorRead(
+      uuid.parse(value),
+      "blacklist",
+      () => sheets.readBlacklist(uuid.parse(value)),
+      true,
     ),
   );
   handle("career:blacklist:write", (value, rows, expected) =>
@@ -522,6 +551,25 @@ export function registerCareer(
       return n + " red/struck rows removed from Google Sheets.";
     });
   });
+  handle("career:sheet:removeNotValid", (value, selection) => {
+    const selected =
+      selection === undefined
+        ? undefined
+        : z.array(uuid).max(50000).parse(selection);
+    return many(value, async (id) => {
+      const targets = sheets
+        .applications(id)
+        .filter(
+          (a) =>
+            a.processingStatus === "Not Valid" &&
+            (!selected || selected.includes(a.id)),
+        )
+        .map((a) => a.id);
+      if (!targets.length) return "0 Not Valid jobs removed.";
+      const count = await sheets.remove(id, targets);
+      return count + " Not Valid jobs removed from Google Sheets.";
+    });
+  });
   handle("career:application:read", (id, key) =>
     locked(uuid.parse(id), () =>
       sheets.readApplication(uuid.parse(id), uuid.parse(key)),
@@ -565,7 +613,7 @@ export function registerCareer(
       return repo.application(a.profileId, a.id);
     });
   });
-  handle("career:rows:copy", (value, options = {}) => {
+  handle("career:rows:copy", async (value, options = {}) => {
     const id = uuid.parse(value),
       selection = z
         .object({
@@ -585,7 +633,7 @@ export function registerCareer(
         applicationRow(a, index, repo.profile(id)).slice(0, 15),
       );
     if (selection.headers) rows.unshift([...visibleLogHeaders]);
-    clipboard.writeText(serializeTsv(rows, true));
+    await writeCareerClipboard(serializeTsv(rows, true));
   });
   async function status(id: string, app: CareerApplication) {
     await sheets.updateApplications(id, [app], [12, 13, 14]);
@@ -611,9 +659,10 @@ export function registerCareer(
           ? "Rendering and saving resume locally"
           : "Rendering and saving cover letter locally",
       );
-      const bytes = await printDocument(
-        kind === "resume" ? d.resumeHtml : d.coverHtml,
-      );
+      const html = kind === "resume" ? d.resumeHtml : d.coverHtml;
+      await saveProfileHtml(p.outputFolder, p, app, kind, html);
+      signal?.throwIfAborted();
+      const bytes = await printDocument(html);
       signal?.throwIfAborted();
       const file = await saveProfilePdf(p.outputFolder, p, app, kind, bytes);
       const saved = repo.document(id);
@@ -673,6 +722,8 @@ export function registerCareer(
     key: string,
     signal?: AbortSignal,
     progress?: (stage: string) => void,
+    manageStatus = true,
+    reuseGenerated = false,
   ) {
     signal?.throwIfAborted();
     progress?.("Reading job for resume and cover letter");
@@ -693,18 +744,21 @@ export function registerCareer(
       throw new Error(
         "Set the Google Drive folder matching your local synced output folder in Edit connection.",
       );
-    const templates = repo.templates(id),
-      resume = templates.find(
-        (t) => t.id === p.defaultResumeTemplate && t.kind === "resume",
-      )?.html,
-      cover = templates.find(
-        (t) => t.id === p.defaultCoverTemplate && t.kind === "cover",
-      )?.html,
-      model = p.generationModel || repo.config().model;
+    const { resume, cover, complete } = selectedProfileTemplates(
+      p,
+      repo.templates(id),
+    );
+    if (!complete)
+      throw new Error(
+        "Import and select this profile's resume and cover letter HTML templates in AI & templates before generating.",
+      );
+    const model = p.generationModel || repo.config().model;
     const sourceHash = createHash("sha256")
       .update(
         JSON.stringify({
           profile: professionalData(p),
+          templateValues: profileTemplateValues(p),
+          documentFormat: "template-text-v1",
           prompt: p.tailoringPrompt,
           description: a.description,
           title: a.title,
@@ -715,17 +769,18 @@ export function registerCareer(
         }),
       )
       .digest("hex");
-    await locked(id, () =>
-      status(id, {
-        ...repo.application(id, key),
-        processingStatus: "Processing",
-        error: "",
-        lastRunAt: Date.now(),
-      }),
-    );
+    if (manageStatus)
+      await locked(id, () =>
+        status(id, {
+          ...repo.application(id, key),
+          processingStatus: "Processing",
+          error: "",
+          lastRunAt: Date.now(),
+        }),
+      );
     try {
       let document =
-        a.processingStatus === "Error"
+        reuseGenerated || a.processingStatus === "Failed"
           ? repo
               .documents(id)
               .find(
@@ -757,25 +812,29 @@ export function registerCareer(
       }
       await saveDocuments(document.id, signal, progress);
       signal?.throwIfAborted();
-      await locked(id, () =>
-        status(id, {
-          ...repo.application(id, key),
-          processingStatus: "DONE",
-          error: "",
-          lastRunAt: Date.now(),
-        }),
-      );
+      if (manageStatus)
+        await locked(id, () =>
+          status(id, {
+            ...repo.application(id, key),
+            processingStatus: "Done",
+            error: "",
+            lastRunAt: Date.now(),
+          }),
+        );
       return { document: repo.document(document.id), syncError: undefined };
     } catch (error) {
       const failed = {
         ...repo.application(id, key),
-        processingStatus: "Error" as const,
+        processingStatus: isCareerNotValid(error)
+          ? ("Not Valid" as const)
+          : ("Failed" as const),
         error: (error as Error).message,
         lastRunAt: Date.now(),
       };
-      repo.saveApplication(failed);
+      if (manageStatus) repo.saveApplication(failed);
       try {
-        if (!signal?.aborted) await locked(id, () => status(id, failed));
+        if (manageStatus && !signal?.aborted)
+          await locked(id, () => status(id, failed));
       } catch {
         /* Keep the original failure; a refresh/retry reconciles the remote status. */
       }
@@ -813,19 +872,6 @@ export function registerCareer(
       ),
     });
   });
-  handle("career:template:preset", (value, kind, preset) => {
-    const id = uuid.parse(value),
-      type = z.enum(["resume", "cover"]).parse(kind),
-      name = z.string().parse(preset);
-    unlocked(id);
-    repo.saveTemplate({
-      id: randomUUID(),
-      profileId: id,
-      name: templatePresets[name]?.name || name,
-      kind: type,
-      html: presetHtml(type, name),
-    });
-  });
   handle("career:template:delete", (profile, value) => {
     const id = uuid.parse(profile);
     unlocked(id);
@@ -851,20 +897,27 @@ export function registerCareer(
     });
     return result.canceled ? null : result.filePaths[0] || null;
   });
-  handle("career:links:sortStack", async (values, dateValue) => {
-    const targets = z.array(uuid).min(1).max(500).parse(values),
-      date = z
-        .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/)
-        .parse(dateValue);
-    for (const id of targets)
-      if (batch.active(id))
-        throw new Error(
-          "Wait for this profile's generation to finish before sorting.",
-        );
-    for (const id of targets)
-      await locked(id, () => sheets.sortByStack(id, date));
-  });
+  handle(
+    "career:links:sortStack",
+    async (values, dateValue, directionValue) => {
+      const direction = z
+        .enum(["asc", "desc"])
+        .default("asc")
+        .parse(directionValue);
+      const targets = z.array(uuid).min(1).max(500).parse(values),
+        date = z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .parse(dateValue);
+      for (const id of targets)
+        if (batch.active(id))
+          throw new Error(
+            "Wait for this profile's generation to finish before sorting.",
+          );
+      for (const id of targets)
+        await locked(id, () => sheets.sortByStack(id, date, direction));
+    },
+  );
   handle("career:generated:clear", async (values, selections, kindValue) => {
     const targets = z.array(uuid).min(1).parse(values),
       selected = z.array(uuid).min(1).parse(selections),
@@ -883,6 +936,9 @@ export function registerCareer(
           const live = await sheets.readApplication(id, app.id);
           const next = { ...live };
           const fields: number[] = [];
+          next.processingStatus = "Ready";
+          next.error = "";
+          fields.push(13, 14);
           if (kind !== "documents") {
             Object.assign(next, {
               salaryText: "",
@@ -897,7 +953,7 @@ export function registerCareer(
             Object.assign(next, {
               resumeUrl: "",
               coverUrl: "",
-              processingStatus: "Pending",
+              processingStatus: "Ready",
               error: "",
               lastRunAt: 0,
             });
@@ -955,8 +1011,11 @@ export function registerCareer(
         removePoe: z.boolean().optional(),
       })
       .parse(input);
+    const saveKey = v.poeKey
+      ? repo.prepareSecretSave("poe", v.poeKey)
+      : undefined;
     db.transaction(() => {
-      if (v.poeKey) repo.setSecret("poe", v.poeKey);
+      saveKey?.();
       if (v.removePoe) repo.removeSecret("poe");
       repo.saveConfig({ model: v.model });
     });
@@ -1008,7 +1067,29 @@ export function registerCareer(
     summary: (id) => sheets.summary(id),
     unlocked,
     locked,
-    generate,
+    validateDocuments: (id) => {
+      if (
+        !selectedProfileTemplates(repo.profile(id), repo.templates(id)).complete
+      )
+        throw new Error(
+          "Import and select this profile's resume and cover letter HTML templates in AI & templates before generating.",
+        );
+    },
+    generate: (id, key, signal, progress, reuse) =>
+      generate(id, key, signal, progress, false, reuse),
+    generationStatuses: (id, apps) =>
+      locked(id, () =>
+        sheets.updateApplications(
+          id,
+          apps.map((app) => ({
+            ...repo.application(id, app.id, true),
+            processingStatus: app.processingStatus,
+            error: app.error,
+            lastRunAt: app.lastRunAt,
+          })),
+          [12, 13, 14],
+        ),
+      ),
     applications: (id, omitDescription) =>
       sheets.applications(id, omitDescription),
     append: (id, apps) => sheets.append(id, apps),

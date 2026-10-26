@@ -8,7 +8,7 @@ import {
 } from "../../../../shared/career";
 import { isHttpsJobLink, jobRuleReasons } from "../../../../shared/careerRules";
 import { displayDate, profileToday } from "../../../../shared/careerWorkbook";
-import { bidSalaryLabel } from "../../../../shared/careerSalary";
+import { salaryRangeLabel } from "../../../../shared/careerSalary";
 import { importResultMessage } from "../../../../shared/careerImport";
 import type { Perform } from "./SheetSetup";
 export function SheetJobs({
@@ -46,6 +46,7 @@ export function SheetJobs({
     [editing, setEditing] = useState<CareerApplication>(),
     [editingOriginal, setEditingOriginal] = useState<CareerApplication>(),
     [onlyFailed, setOnlyFailed] = useState(false),
+    [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc"),
     [page, setPage] = useState(0),
     [importErrors, setImportErrors] = useState<string[]>([]),
     [runAfterCopy, setRunAfterCopy] = useState(
@@ -81,12 +82,8 @@ export function SheetJobs({
     (a) =>
       (!date || a.date === date) &&
       (!onlyFailed ||
-        a.processingStatus === "Error" ||
-        tasks.some(
-          (t) =>
-            t.applicationId === a.id &&
-            ["Error", "Cancelled"].includes(t.state),
-        )) &&
+        a.processingStatus === "Failed" ||
+        tasks.some((t) => t.applicationId === a.id && t.state === "Error")) &&
       [a.title, a.company, a.stack, a.url]
         .join(" ")
         .toLowerCase()
@@ -104,6 +101,9 @@ export function SheetJobs({
     (t) => ids.includes(t.profileId) && ["Running", "Queued"].includes(t.state),
   );
   const hasActive = activeTasks.length > 0;
+  const missingTemplates = profiles.some(
+    (p) => !p.defaultResumeTemplate || !p.defaultCoverTemplate,
+  );
   const batchLocked = batchMode && hasActive;
   const alreadyRunning = (action: "salary" | "tailor") =>
     activeTasks.some((t) => t.action === action || t.action === "workflow");
@@ -128,12 +128,10 @@ export function SheetJobs({
         ? selection.filter(
             (id) =>
               tasks.some(
-                (t) =>
-                  ["Error", "Cancelled"].includes(t.state) &&
-                  t.applicationId === id,
+                (t) => t.state === "Error" && t.applicationId === id,
               ) ||
               applications.some(
-                (a) => a.id === id && a.processingStatus === "Error",
+                (a) => a.id === id && a.processingStatus === "Failed",
               ),
           )
         : selection;
@@ -168,7 +166,7 @@ export function SheetJobs({
           error.message,
       ),
     );
-    if (runAfterCopy && result.applications.length) {
+    if (runAfterCopy && !missingTemplates && result.applications.length) {
       const failedProfiles = new Set(
         (result.errors || []).map((e) => e.profileId),
       );
@@ -185,7 +183,7 @@ export function SheetJobs({
     return result.errors?.length
       ? "Some Google Sheets could not receive the copied links. See the per-profile errors."
       : importResultMessage(result, profiles) +
-          (runAfterCopy && result.applications.length
+          (runAfterCopy && !missingTemplates && result.applications.length
             ? " Complete workflow queued for copied jobs."
             : "");
   };
@@ -236,7 +234,7 @@ export function SheetJobs({
             <input
               type="checkbox"
               checked={runAfterCopy}
-              disabled={busy || hasActive}
+              disabled={busy || hasActive || missingTemplates}
               onChange={(e) => {
                 const enabled = e.target.checked;
                 setRunAfterCopy(enabled);
@@ -259,6 +257,13 @@ export function SheetJobs({
             />
             Run complete workflow for copied jobs after clipboard copying
           </label>
+          {missingTemplates && (
+            <p role="status">
+              Import and select both resume and cover letter HTML templates in
+              each selected profile's AI & templates tab to enable document
+              generation and the complete workflow.
+            </p>
+          )}
           {!!activeTasks.length && (
             <div
               className="native-section-heading"
@@ -301,7 +306,8 @@ export function SheetJobs({
                 busy ||
                 batchLocked ||
                 !selection.length ||
-                alreadyRunning("tailor")
+                alreadyRunning("tailor") ||
+                missingTemplates
               }
               onClick={() => start("tailor")}
             >
@@ -309,7 +315,13 @@ export function SheetJobs({
             </button>
             <button
               className="primary career-workflow-primary"
-              disabled={busy || !selection.length || !ids.length || hasActive}
+              disabled={
+                busy ||
+                !selection.length ||
+                !ids.length ||
+                hasActive ||
+                missingTemplates
+              }
               onClick={() => start("workflow")}
             >
               Run complete workflow
@@ -321,18 +333,16 @@ export function SheetJobs({
                 !selection.some(
                   (id) =>
                     tasks.some(
-                      (t) =>
-                        ["Error", "Cancelled"].includes(t.state) &&
-                        t.applicationId === id,
+                      (t) => t.state === "Error" && t.applicationId === id,
                     ) ||
                     applications.some(
-                      (a) => a.id === id && a.processingStatus === "Error",
+                      (a) => a.id === id && a.processingStatus === "Failed",
                     ),
                 )
               }
               onClick={() => start("workflow", true)}
             >
-              Retry failed / cancelled jobs
+              Retry failed jobs
             </button>
             <button
               disabled={busy || hasActive || !selection.length}
@@ -431,20 +441,42 @@ export function SheetJobs({
               Select all filtered jobs
             </button>
             <button onClick={() => setSelected([])}>Clear selection</button>
-            <button
-              disabled={busy || hasActive || !date || !ids.length}
-              onClick={() =>
-                void perform(
-                  "Selected date sorted by tech stack.",
-                  async () => {
-                    await window.desktop.careerSortByStack(ids, date);
-                    await refresh();
-                  },
-                )
-              }
+            <div
+              className="career-stack-sort"
+              role="group"
+              aria-label="Sort jobs within selected date"
             >
-              Sort by tech stack
-            </button>
+              <label>
+                <select
+                  aria-label="Tech stack sort direction"
+                  value={sortDirection}
+                  onChange={(e) =>
+                    setSortDirection(e.target.value as "asc" | "desc")
+                  }
+                >
+                  <option value="asc">A to Z</option>
+                  <option value="desc">Z to A</option>
+                </select>
+              </label>
+              <button
+                disabled={busy || hasActive || !date || !ids.length}
+                onClick={() =>
+                  void perform(
+                    "Selected date sorted by tech stack.",
+                    async () => {
+                      await window.desktop.careerSortByStack(
+                        ids,
+                        date,
+                        sortDirection,
+                      );
+                      await refresh();
+                    },
+                  )
+                }
+              >
+                Sort by tech stack
+              </button>
+            </div>
             <button
               disabled={busy || hasActive || !selection.length}
               onClick={() => {
@@ -473,6 +505,35 @@ export function SheetJobs({
               }}
             >
               Remove red rows from Sheets
+            </button>
+            <button
+              disabled={
+                busy ||
+                hasActive ||
+                !selection.some((id) =>
+                  applications.some(
+                    (a) => a.id === id && a.processingStatus === "Not Valid",
+                  ),
+                )
+              }
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Remove Not Valid jobs in this date/selection from Google Sheets?",
+                  )
+                )
+                  void perform("", async () => {
+                    const results = await window.desktop.careerRemoveNotValid(
+                      ids,
+                      selection,
+                    );
+                    setSelected([]);
+                    await refresh();
+                    return results.map((r) => r.message).join("\n");
+                  });
+              }}
+            >
+              Remove Not Valid jobs
             </button>
             <button
               disabled={busy || hasActive || !selectedRows.length}
@@ -679,10 +740,7 @@ export function SheetJobs({
                         <td className="career-job-salary">
                           {a.salaryText ||
                             (a.salaryMin || a.salaryMax
-                              ? bidSalaryLabel(
-                                  profiles.find((p) => p.id === a.profileId)!,
-                                  a,
-                                )
+                              ? salaryRangeLabel(a)
                               : "\u2014")}
                         </td>
                         <td className="career-job-comment">
@@ -692,7 +750,9 @@ export function SheetJobs({
                           <span
                             className={
                               "native-generation " +
-                              a.processingStatus.toLowerCase()
+                              a.processingStatus
+                                .toLowerCase()
+                                .replace(/\s+/g, "-")
                             }
                           >
                             {a.processingStatus}
@@ -863,10 +923,7 @@ export function SheetJobs({
                 value={
                   editing.salaryText ||
                   (editing.salaryMin || editing.salaryMax
-                    ? bidSalaryLabel(
-                        profiles.find((p) => p.id === editing.profileId)!,
-                        editing,
-                      )
+                    ? salaryRangeLabel(editing)
                     : "")
                 }
                 onChange={(e) =>

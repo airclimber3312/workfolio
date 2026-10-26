@@ -12,19 +12,23 @@ export class CareerSheetCache {
         "SELECT profile_id,spreadsheet_id,tab,start_row,end_row,data FROM career_sheet_cache WHERE kind='values:A:B' AND substr(data,1,10)<>'encrypted:'",
       )
       .all();
+    const encrypted = legacy.map((block) => ({
+      block,
+      sealed: "encrypted:" + repo.cipher.seal(String(block.data)),
+    }));
     repo.db.transaction(() => {
-      for (const block of legacy)
+      for (const block of encrypted)
         repo.db.connection
           .prepare(
             "UPDATE career_sheet_cache SET data=? WHERE profile_id=? AND spreadsheet_id=? AND tab=? AND kind='values:A:B' AND start_row=? AND end_row=?",
           )
           .run(
-            "encrypted:" + repo.cipher.seal(String(block.data)),
-            block.profile_id,
-            block.spreadsheet_id,
-            block.tab,
-            block.start_row,
-            block.end_row,
+            block.sealed,
+            block.block.profile_id,
+            block.block.spreadsheet_id,
+            block.block.tab,
+            block.block.start_row,
+            block.block.end_row,
           );
     });
   }

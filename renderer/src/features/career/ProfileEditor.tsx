@@ -1,6 +1,7 @@
+import { TemplateFieldsEditor } from "./TemplateFieldsEditor";
 import {
   birthdayDateInput,
-  birthdayMonthDay,
+  birthdayForSheet,
   ssnLastFour,
 } from "../../../../shared/careerIdentity";
 import { ProfileDocumentsView } from "./ProfileDocumentsView";
@@ -28,16 +29,18 @@ export function ProfileEditor({
   perform,
   refresh,
   choices,
+  initialSection="Contact",
 }: {
   profile: CareerProfile;
   busy: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
   choices?: CareerChoices;
+  initialSection?:string;
 }) {
   const [draft, setDraft] = useState(profile),
     [secret, setSecret] = useState<PrivateProfile>(),
-    [section, setSection] = useState("Contact"),
+    [section, setSection] = useState(initialSection),
     [dirty, setDirty] = useState(false),
     [reveal, setReveal] = useState(false);
   useUnsavedSheet(dirty);
@@ -49,6 +52,10 @@ export function ProfileEditor({
     return () => {
       active = false;
     };
+  }, [profile.id]);
+  const [editingEnabled, setEditingEnabled] = useState(false);
+  useEffect(() => {
+    setEditingEnabled(false);
   }, [profile.id]);
   const field = (key: keyof CareerProfile, label: string, large = false) => (
     <label key={key}>
@@ -113,8 +120,13 @@ export function ProfileEditor({
       )}
       {key === "dob" && (
         <small>
-          Sheet birthday: {birthdayMonthDay(secret?.dob || "") || "Not set"}.
-          The birth year stays local.
+          Sheet birthday:{" "}
+          {birthdayForSheet(secret?.dob || "", draft.birthdaySyncFormat) ||
+            "Not set"}
+          .{" "}
+          {draft.birthdaySyncFormat === "month-day"
+            ? "The birth year stays local."
+            : "The birth year is included in Google Sheets."}
         </small>
       )}
     </label>
@@ -148,22 +160,43 @@ export function ProfileEditor({
     <section className="card">
       <div className="native-section-heading">
         <h2>{profile.preferredName || profile.name} / Profile</h2>
-        <button
-          className="primary"
-          disabled={busy || !dirty || !secret}
-          onClick={() =>
-            void perform("Profile saved.", async () => {
-              await window.desktop.careerSaveProfile(
-                profileSchema.parse(draft),
-                privateSchema.parse(secret),
-              );
-              setDirty(false);
-              await refresh();
-            })
-          }
-        >
-          Save profile
-        </button>
+        <div className="career-profile-actions">
+          <label className="native-check career-edit-toggle">
+            <input
+              type="checkbox"
+              aria-label="Enable profile editing"
+              checked={editingEnabled}
+              onChange={(e) => setEditingEnabled(e.target.checked)}
+            />
+            Enable editing
+          </label>
+          {section === "Identity" && (
+            <label className="native-check career-edit-toggle">
+              <input
+                type="checkbox"
+                checked={reveal}
+                onChange={(e) => setReveal(e.target.checked)}
+              />
+              Show private values
+            </label>
+          )}
+          <button
+            className="primary"
+            disabled={busy || !editingEnabled || !dirty || !secret}
+            onClick={() =>
+              void perform("Profile saved.", async () => {
+                await window.desktop.careerSaveProfile(
+                  profileSchema.parse(draft),
+                  privateSchema.parse(secret),
+                );
+                setDirty(false);
+                await refresh();
+              })
+            }
+          >
+            Save profile
+          </button>
+        </div>
       </div>
       <nav className="native-profile-tabs">
         {[
@@ -171,227 +204,259 @@ export function ProfileEditor({
           "Identity",
           "Experience",
           "References & history",
+          "Template fields",
           "Documents",
           "Options",
         ].map((v) => (
           <button
             key={v}
             className={section === v ? "active" : ""}
-            onClick={() => setSection(v)}
+            onClick={() => {
+              setEditingEnabled(false);
+              setSection(v);
+            }}
           >
             {v}
           </button>
         ))}
       </nav>
+
       <p className="muted">
         Existing Info fields sync to Google Sheets when saved. Additional
         profile details stay in this workspace.
       </p>
-      {section === "Contact" && (
-        <div className="native-info-grid">
-          {field("name", "Full name")}
-          {field("preferredName", "Preferred name")}
-          {field("email", "Email address")}
-          {field("phone", "Phone")}
-          {field("linkedin", "LinkedIn URL")}
-          {field("github", "GitHub URL")}
-          {field("street", "Street address")}
-          {field("city", "City")}
-          {field("state", "State")}
-          {field("postalCode", "Postal code")}
-          {choice(
-            "country",
-            "Country",
-            countries.map((c) => c[0]),
-          )}
-          {field("timezone", "Time zone")}
-          {field("currentCompany", "Current company")}
-        </div>
-      )}
-      {section === "Identity" && (
-        <>
-          <label className="native-check">
-            <input
-              type="checkbox"
-              checked={reveal}
-              onChange={(e) => setReveal(e.target.checked)}
-            />
-            Show private values
-          </label>
+      <fieldset className="career-edit-lock" disabled={!editingEnabled}>
+        {section === "Contact" && (
           <div className="native-info-grid">
+            {field("name", "Full name")}
+            {field("preferredName", "Preferred name")}
+            {field("email", "Email address")}
+            {field("phone", "Phone")}
+            {field("linkedin", "LinkedIn URL")}
+            {field("github", "GitHub URL")}
+            {field("street", "Street address")}
+            {field("city", "City")}
+            {field("state", "State")}
+            {field("postalCode", "Postal code")}
             {choice(
-              "sex",
-              "Sex",
-              profileSchema.shape.sex.removeDefault().options,
+              "country",
+              "Country",
+              countries.map((c) => c[0]),
             )}
-            {choice(
-              "ethnicity",
-              "Ethnicity",
-              profileSchema.shape.ethnicity.removeDefault().options,
-            )}
-            {secret && (
-              <>
-                {privateField("ssn", "SSN")}
-                {privateField("dob", "Date of birth")}
-                {privateField("dlNumber", "Driver license number")}
-                <label>
-                  License country
-                  <select
-                    value={secret.dlCountry}
-                    onChange={(e) => {
-                      setSecret({ ...secret, dlCountry: e.target.value });
-                      setDirty(true);
-                    }}
-                  >
-                    {[
-                      ...new Set([
-                        secret.dlCountry,
-                        ...countries.map((c) => c[0]),
-                      ]),
-                    ].map((c) => (
-                      <option key={c} value={c}>
-                        {countries.find((v) => v[0] === c)?.[1] || c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {privateField("dlState", "License state")}
-                {privateField("emailPassword", "Email password")}
-                {privateField("applicationPassword", "Application password")}
-                {privateField("mvr", "MVR information", true)}
-              </>
-            )}
+            {field("timezone", "Time zone")}
+            {field("currentCompany", "Current company")}
           </div>
-        </>
-      )}
-      {section === "Experience" && (
-        <div className="native-info-grid">
-          {field("summary", "Professional summary", true)}
-          {field("experience", "Verified experience", true)}
-          {field("education", "School / education")}
-          {field("degree", "Degree")}
-          {field("discipline", "Discipline")}
-          {field("educationDates", "Education dates")}
-          {field("noticePeriod", "Notice period")}
-          {field("bidPrompt", "Bid prompt", true)}
-          <section className="career-employment">
-            <h3>Employment & projects</h3>
-            {draft.employment.map((job, index) => (
-              <fieldset key={job.id}>
-                <legend>Experience {index + 1}</legend>
-                {(
-                  [
-                    "company",
-                    "role",
-                    "dates",
-                    "projectName",
-                    "location",
-                    "details",
-                  ] as const
-                ).map((key) => (
-                  <label key={key}>
-                    {key}
-                    <textarea
-                      rows={key === "details" ? 4 : 1}
-                      value={job[key] || ""}
+        )}
+        {section === "Identity" && (
+          <>
+            <div className="native-info-grid">
+              {choice(
+                "sex",
+                "Sex",
+                profileSchema.shape.sex.removeDefault().options,
+              )}
+              {choice(
+                "ethnicity",
+                "Ethnicity",
+                profileSchema.shape.ethnicity.removeDefault().options,
+              )}
+              {secret && (
+                <>
+                  {privateField("ssn", "SSN")}
+                  {privateField("dob", "Date of birth")}
+                  <label>
+                    Birthday sync to Google Sheets
+                    <select
+                      aria-label="Birthday sync to Google Sheets"
+                      value={draft.birthdaySyncFormat}
                       onChange={(e) => {
                         setDraft({
                           ...draft,
-                          employment: draft.employment.map((v, i) =>
-                            i === index ? { ...v, [key]: e.target.value } : v,
-                          ),
+                          birthdaySyncFormat: e.target.value as
+                            | "month-day"
+                            | "full",
                         });
                         setDirty(true);
                       }}
-                    />
+                    >
+                      <option value="month-day">
+                        Month / day only (MM/DD)
+                      </option>
+                      <option value="full">
+                        Full date, including year (YYYY-MM-DD)
+                      </option>
+                    </select>
                   </label>
-                ))}
-                <button
-                  onClick={() => {
-                    setDraft({
-                      ...draft,
-                      employment: draft.employment.filter(
-                        (v) => v.id !== job.id,
-                      ),
-                    });
-                    setDirty(true);
-                  }}
-                >
-                  Remove experience
-                </button>
-              </fieldset>
-            ))}
-            <button
-              onClick={() => {
-                setDraft({
-                  ...draft,
-                  employment: [
-                    ...draft.employment,
-                    {
-                      id: crypto.randomUUID(),
-                      company: "",
-                      role: "",
-                      dates: "",
-                      location: "",
-                      details: "",
-                    },
-                  ],
-                });
-                setDirty(true);
-              }}
-            >
-              Add employment / project
-            </button>
-          </section>
-        </div>
-      )}
-      {section === "References & history" && (
-        <div className="native-info-grid">
-          {field("references", "Reference check information", true)}
-          {field("addressHistory", "Address history", true)}
-        </div>
-      )}
+                  {privateField("dlNumber", "Driver license number")}
+                  <label>
+                    License country
+                    <select
+                      value={secret.dlCountry}
+                      onChange={(e) => {
+                        setSecret({ ...secret, dlCountry: e.target.value });
+                        setDirty(true);
+                      }}
+                    >
+                      {[
+                        ...new Set([
+                          secret.dlCountry,
+                          ...countries.map((c) => c[0]),
+                        ]),
+                      ].map((c) => (
+                        <option key={c} value={c}>
+                          {countries.find((v) => v[0] === c)?.[1] || c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {privateField("dlState", "License state")}
+                  {privateField("emailPassword", "Email password")}
+                  {privateField("applicationPassword", "Application password")}
+                  {privateField("mvr", "MVR information", true)}
+                </>
+              )}
+            </div>
+          </>
+        )}
+        {section === "Experience" && (
+          <div className="native-info-grid">
+            {field("summary", "Professional summary", true)}
+            {field("experience", "Verified experience", true)}
+            {field("education", "School / education")}
+            {field("degree", "Degree")}
+            {field("discipline", "Discipline")}
+            {field("educationDates", "Education dates")}
+            {field("noticePeriod", "Notice period")}
+            {field("bidPrompt", "Bid prompt", true)}
+            <section className="career-employment">
+              <h3>Employment & projects</h3>
+              {draft.employment.map((job, index) => (
+                <fieldset key={job.id}>
+                  <legend>Experience {index + 1}</legend>
+                  {(
+                    [
+                      "company",
+                      "role",
+                      "dates",
+                      "projectName",
+                      "location",
+                      "details",
+                    ] as const
+                  ).map((key) => (
+                    <label key={key}>
+                      {key}
+                      <textarea
+                        rows={key === "details" ? 4 : 1}
+                        value={job[key] || ""}
+                        onChange={(e) => {
+                          setDraft({
+                            ...draft,
+                            employment: draft.employment.map((v, i) =>
+                              i === index ? { ...v, [key]: e.target.value } : v,
+                            ),
+                          });
+                          setDirty(true);
+                        }}
+                      />
+                    </label>
+                  ))}
+                  <button
+                    onClick={() => {
+                      setDraft({
+                        ...draft,
+                        employment: draft.employment.filter(
+                          (v) => v.id !== job.id,
+                        ),
+                      });
+                      setDirty(true);
+                    }}
+                  >
+                    Remove experience
+                  </button>
+                </fieldset>
+              ))}
+              <button
+                onClick={() => {
+                  setDraft({
+                    ...draft,
+                    employment: [
+                      ...draft.employment,
+                      {
+                        id: crypto.randomUUID(),
+                        company: "",
+                        role: "",
+                        dates: "",
+                        location: "",
+                        details: "",
+                      },
+                    ],
+                  });
+                  setDirty(true);
+                }}
+              >
+                Add employment / project
+              </button>
+            </section>
+          </div>
+        )}
+        {section === "References & history" && (
+          <div className="native-info-grid">
+            {field("references", "Reference check information", true)}
+            {field("addressHistory", "Address history", true)}
+          </div>
+        )}
+        {section === "Template fields" && (
+          <TemplateFieldsEditor
+            profile={draft}
+            onChange={(next) => {
+              setDraft(next);
+              setDirty(true);
+            }}
+          />
+        )}
+        {section === "Options" && (
+          <>
+            <p>
+              Shared catalogs are edited in Shared lists. Choose eligible resume
+              types in this profile's Blacklist tab.
+            </p>
+            <fieldset className="native-stack-picker">
+              <legend>Apply statuses available to this profile</legend>
+              {[
+                ...new Set([
+                  ...(choices?.applyStatuses || []),
+                  ...draft.applyStatusOptions,
+                ]),
+              ].map((value) => (
+                <label key={value}>
+                  <input
+                    type="checkbox"
+                    checked={draft.applyStatusOptions.includes(value)}
+                    onChange={(e) => {
+                      setDraft({
+                        ...draft,
+                        applyStatusOptions: e.target.checked
+                          ? [...draft.applyStatusOptions, value]
+                          : draft.applyStatusOptions.filter((v) => v !== value),
+                      });
+                      setDirty(true);
+                    }}
+                  />
+                  {value}
+                </label>
+              ))}
+            </fieldset>
+          </>
+        )}
+      </fieldset>
       {section === "Documents" && (
         <ProfileDocumentsView
           profileId={profile.id}
           busy={busy || dirty}
+          editingEnabled={editingEnabled}
           perform={perform}
           refresh={refresh}
         />
-      )}
-      {section === "Options" && (
-        <>
-          <p>
-            Shared catalogs are edited in Shared lists. Choose eligible resume
-            types in this profile's Blacklist tab.
-          </p>
-          <fieldset className="native-stack-picker">
-            <legend>Apply statuses available to this profile</legend>
-            {[
-              ...new Set([
-                ...(choices?.applyStatuses || []),
-                ...draft.applyStatusOptions,
-              ]),
-            ].map((value) => (
-              <label key={value}>
-                <input
-                  type="checkbox"
-                  checked={draft.applyStatusOptions.includes(value)}
-                  onChange={(e) => {
-                    setDraft({
-                      ...draft,
-                      applyStatusOptions: e.target.checked
-                        ? [...draft.applyStatusOptions, value]
-                        : draft.applyStatusOptions.filter((v) => v !== value),
-                    });
-                    setDirty(true);
-                  }}
-                />
-                {value}
-              </label>
-            ))}
-          </fieldset>
-        </>
       )}
     </section>
   );

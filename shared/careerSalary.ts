@@ -1,4 +1,4 @@
-import type { CareerApplication, CareerProfile } from "./career";
+import type { CareerApplication } from "./career";
 export function salaryFromDescription(description: string):
   | {
       min: number;
@@ -34,69 +34,32 @@ export function salaryFromDescription(description: string):
       };
   }
 }
-export function adjustedSalary(p: CareerProfile, a: CareerApplication) {
-  const factor = 1 + p.salaryAdjustmentPercent / 100,
-    period = a.salaryPeriod === "Hourly" ? p.hoursPerYear : 1;
-  return {
-    annualMin: a.salaryMin * period * factor,
-    annualMax: a.salaryMax * period * factor,
-    hourlyMin: (a.salaryMin * period * factor) / p.hoursPerYear,
-    hourlyMax: (a.salaryMax * period * factor) / p.hoursPerYear,
-  };
-}
-/** Mirrors the executable branches in the supplied salary script (not its conflicting comments). */
-export function bidSalary(p: CareerProfile, a: CareerApplication) {
-  const raw = adjustedSalary(p, a),
-    min = raw.annualMin,
-    max = raw.annualMax,
-    mid = (min + max) / 2,
-    spread = max - min;
-  if (!p.useScriptBidMath) return { min, max, rawMin: min, rawMax: max };
-  let low: number, high: number;
-  if (spread >= 100000) {
-    low = mid + 10000;
-    high = mid + 30000;
-  } else if (mid >= 200000) {
-    low = mid;
-    high = mid + p.bidUpperAdd;
-  } else if (spread >= 60000) {
-    low = max - p.bidWideSubtract;
-    high = max + p.bidUpperAdd;
-  } else if (spread <= 10000) {
-    low = max;
-    high = max + p.bidUpperAdd;
-  } else {
-    low = max - p.bidNormalSubtract;
-    high = max + p.bidUpperAdd;
-  }
-  const floor = (n: number) => Math.floor(n / p.bidRounding) * p.bidRounding;
-  let rounded = floor(low);
-  if (rounded < floor(min))
-    rounded = Math.ceil(low / p.bidRounding) * p.bidRounding;
-  return {
-    min: Math.max(min, rounded),
-    max: Math.max(min, rounded, floor(high)),
-    rawMin: min,
-    rawMax: max,
-  };
-}
-export function bidSalaryLabel(p: CareerProfile, a: CareerApplication) {
-  if (!a.salaryMin) return "";
-  const value = bidSalary(p, a),
-    k = (n: number) => "$" + Number((n / 1000).toFixed(1)) + "k";
-  return (
-    (a.salarySource === "Job description"
+/** Presentation only: preserve the final AI/manual range without adjusting its values. */
+export function salaryRangeLabel(a: CareerApplication) {
+  if (!a.salaryMin && !a.salaryMax) return "";
+  const money = (value: number) =>
+    value % 1000 === 0 && a.salaryPeriod === "Annual"
+      ? "$" + value / 1000 + "k"
+      : "$" + value.toLocaleString("en-US", { maximumFractionDigits: 20 });
+  const prefix =
+    a.salarySource === "Job description"
       ? "JD: "
       : a.salarySource === "Manual"
         ? "Manual: "
-        : "Est: ") +
-    k(value.min) +
+        : "Est: ";
+  return (
+    prefix +
+    money(a.salaryMin) +
     " - " +
-    k(value.max) +
-    " (" +
-    k(value.rawMin) +
-    " - " +
-    k(value.rawMax) +
-    ")"
+    money(a.salaryMax) +
+    (a.salaryPeriod === "Hourly" ? " / hour" : "")
   );
+}
+
+/** Decimal unit conversion avoids introducing binary multiplication artifacts. */
+export function annualThousandsToDollars(value: unknown) {
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:e([+-]?\d+))?$/i.exec(
+    String(value).trim(),
+  );
+  return match ? Number(match[1] + "e" + (Number(match[2] || 0) + 3)) : NaN;
 }

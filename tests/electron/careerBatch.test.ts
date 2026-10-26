@@ -1,3 +1,7 @@
+import {
+  sampleResumeHtml,
+  sampleCoverHtml,
+} from "../../electron/features/career/sampleTemplates";
 import { it, expect, vi } from "vitest";
 vi.mock("electron", () => ({
   dialog: {},
@@ -14,7 +18,7 @@ import {
   applyStatuses,
 } from "../../shared/career";
 import { jobRuleReasons } from "../../shared/careerRules";
-import { bidSalary } from "../../shared/careerSalary";
+import { salaryRangeLabel } from "../../shared/careerSalary";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { registerCareerBatch } from "../../electron/features/career/batch";
@@ -64,7 +68,7 @@ it("evaluates all six supplied conditional rules per profile and leaves red tech
     jobRuleReasons(p, [{ ...a, stack: "Python backend" }]).get(a.id),
   ).toEqual([]);
 });
-it("keeps Apply Status separate from app-only progress and mirrors supplied bid branches", () => {
+it("keeps Apply Status separate and displays final salary ranges without bid adjustments", () => {
   const p = profile(),
     a = job(p.id);
   expect(applyStatuses).not.toContain("Interview");
@@ -76,60 +80,29 @@ it("keeps Apply Status separate from app-only progress and mirrors supplied bid 
     }),
   ).toMatchObject({ status: "Interview", progress: "Interview" });
   expect(
-    bidSalary(p, { ...a, salaryMin: 100000, salaryMax: 240000 }),
-  ).toMatchObject({ min: 180000, max: 200000 });
+    salaryRangeLabel({ ...a, salaryMin: 100000, salaryMax: 240000 }),
+  ).toContain("$100k - $240k");
   expect(
-    bidSalary(p, { ...a, salaryMin: 110000, salaryMax: 180000 }),
-  ).toMatchObject({ min: 150000, max: 190000 });
+    salaryRangeLabel({ ...a, salaryMin: 110000, salaryMax: 180000 }),
+  ).toContain("$110k - $180k");
   expect(
-    bidSalary(
-      { ...p, bidNormalSubtract: 10000 },
-      { ...a, salaryMin: 130000, salaryMax: 170000 },
-    ),
-  ).toMatchObject({ min: 160000, max: 180000 });
+    salaryRangeLabel({ ...a, salaryMin: 132456.78, salaryMax: 174321.12 }),
+  ).toContain("$132,456.78 - $174,321.12");
 });
-it("maps legacy resume JSON into original HTML classes with variable employment counts, projects and signature", () => {
-  const p = {
-      ...profile(),
-      employment: Array.from({ length: 4 }, (_, i) => ({
-        id: randomUUID(),
-        company: "Verified " + i,
-        role: "Engineer",
-        dates: "2020 - 2024",
-        location: "US",
-        details: "Actual work",
-        projectName: "Verified project " + i,
-      })),
-      educationRecords: [
-        {
-          id: randomUUID(),
-          school: "Verified School",
-          degree: "BS",
-          discipline: "CS",
-          dates: "2010 - 2014",
-        },
-      ],
-    },
-    legacy = {
+it("keeps historical JSON readable but requires text-field regeneration instead of inferring template layout", () => {
+  const p = profile();
+  const legacy = normalizeCareerResponse(
+    {
       summary: "Actual summary",
       tech_stack: ["Python"],
-      company_experience_1: ["A"],
-      company_experience_2: ["B"],
-      company_experience_3: ["C"],
-      company_experience_4: ["D"],
-      cover_letter: "Dear team,\n\nActual letter",
+      cover_letter: "Actual letter",
     },
-    r = normalizeCareerResponse(legacy, p),
-    html = renderDocument(p, job(p.id), r, "resume"),
-    cover = renderDocument(p, job(p.id), r, "cover");
-  expect(r.experience).toHaveLength(4);
-  expect(html).toContain("job-title-row");
-  expect(html).toContain("project-name-inline");
-  expect(html).toContain("Verified project 3");
-  expect(html).toContain("edu-school");
-  expect(html).toContain("Verified School");
-  expect(cover).toContain("Best Regards,");
-  expect(cover).toContain("Actual letter");
+    p,
+  );
+  expect(legacy.summary).toBe("Actual summary");
+  expect(() =>
+    renderDocument(p, job(p.id), legacy, "resume", sampleResumeHtml),
+  ).toThrow("old document format");
   expect(() =>
     normalizeCareerResponse({ summary: "FAILED: incompatible role" }, p),
   ).toThrow("incompatible");
@@ -218,12 +191,13 @@ it("pastes once into selected profiles with unique identities, preserves duplica
       flagged.id,
       expect.any(AbortSignal),
       expect.any(Function),
+      undefined,
     );
     expect(salary).toHaveBeenCalledTimes(9);
     expect(sync).toHaveBeenCalledTimes(1);
     const oldFailure = repo.saveApplication({
       ...job(p.id, 77),
-      processingStatus: "Error",
+      processingStatus: "Failed",
       error: "Old sheet failure",
     });
     handlers.get("career:batch:start")!("retry", [p.id], [oldFailure.id]);
@@ -234,6 +208,7 @@ it("pastes once into selected profiles with unique identities, preserves duplica
       oldFailure.id,
       expect.any(AbortSignal),
       expect.any(Function),
+      true,
     );
     expect(
       handlers.get("career:batch:snapshot")!().tasks.find(
@@ -471,7 +446,7 @@ it("runs salary and documents together, accepts another action while running, ex
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
-it("cancels active model requests and queued rows, then retries cancelled salary and document tasks independently", async () => {
+it("cancels active requests without including cancelled tasks in Retry failed", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-cancel-"));
   const db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
@@ -513,17 +488,12 @@ it("cancels active model requests and queued rows, then retries cancelled salary
         .every((t: any) => t.state === "Cancelled"),
     ).toBe(true);
     hold = false;
-    handlers.get("career:batch:start")!("retry", [p.id]);
-    await vi.waitFor(() =>
-      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    expect(() => handlers.get("career:batch:start")!("retry", [p.id])).toThrow(
+      "No failed jobs selected",
     );
-    const tasks = handlers.get("career:batch:snapshot")!().tasks;
     expect(
-      tasks.filter((t: any) => t.action === "salary" && t.state === "Done"),
-    ).toHaveLength(3);
-    expect(
-      tasks.filter((t: any) => t.action === "tailor" && t.state === "Done"),
-    ).toHaveLength(3);
+      repo.applications(p.id).every((a) => a.processingStatus === "Ready"),
+    ).toBe(true);
   } finally {
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -632,27 +602,32 @@ it("retries failed salary and document operations three times after the initial 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
-it("stops the affected profile on HTTP 429 without retrying or starting its queued jobs", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-rate-stop-"));
+it("retries HTTP 429 while continuing the same profile's active and queued jobs", async () => {
+  vi.useFakeTimers();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-rate-retry-"));
   const db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
   const handlers = new Map<string, Function>();
   try {
     const p = repo.saveProfile(profile());
-    for (let i = 0; i < 40; i++) repo.saveApplication(job(p.id, i));
-    let rejectFirst!: (error: Error) => void;
+    const apps = Array.from({ length: 40 }, (_, i) =>
+      repo.saveApplication(job(p.id, i)),
+    );
+    let first = true;
     const salary = vi.fn(
-      async (_p: string, _a: string, signal?: AbortSignal) => {
-        await new Promise<void>((_resolve, reject) => {
-          if (salary.mock.calls.length === 1) rejectFirst = reject;
-          signal!.addEventListener("abort", () => reject(signal!.reason), {
-            once: true,
+      async (_id: string, app: string, signal?: AbortSignal) => {
+        signal!.throwIfAborted();
+        if (app === apps[0].id && first) {
+          first = false;
+          throw Object.assign(new Error("HTTP 429"), {
+            status: 429,
+            retryAfterMs: 3000,
           });
-        });
+        }
       },
     );
     registerCareerBatch(
-      (k, fn) => handlers.set(k, fn),
+      (key, fn) => handlers.set(key, fn),
       repo,
       () => null as any,
       {
@@ -664,33 +639,28 @@ it("stops the affected profile on HTTP 429 without retrying or starting its queu
       },
     );
     handlers.get("career:batch:start")!("salary", [p.id]);
-    expect(salary).toHaveBeenCalledTimes(30);
-    rejectFirst(
-      Object.assign(new Error("api.poe.com request failed (HTTP 429)"), {
-        status: 429,
-      }),
-    );
-    await vi.waitFor(() =>
-      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
-    );
-    const snapshot = handlers.get("career:batch:snapshot")!();
-    expect(snapshot.stopReason).toContain("HTTP 429");
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(salary).toHaveBeenCalledTimes(40);
     expect(
-      snapshot.tasks.every(
-        (t: any) => !["Queued", "Running"].includes(t.state),
+      handlers.get("career:batch:snapshot")!().tasks.filter(
+        (t: any) => t.state === "Done",
       ),
-    ).toBe(true);
-    expect(
-      snapshot.tasks.filter((t: any) => t.attempt === undefined),
-    ).toHaveLength(10);
-    expect(salary).toHaveBeenCalledTimes(30);
+    ).toHaveLength(39);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runAllTimersAsync();
+    const snapshot = handlers.get("career:batch:snapshot")!();
+    expect(snapshot.running).toBe(false);
+    expect(snapshot.stopReason).toBe("");
+    expect(snapshot.tasks.every((t: any) => t.state === "Done")).toBe(true);
+    expect(salary).toHaveBeenCalledTimes(41);
   } finally {
+    vi.useRealTimers();
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
-
-it("keeps another profile running after one profile gets HTTP 429", async () => {
+it("exhausts only the rate-limited job's retry budget without cancelling other profiles", async () => {
+  vi.useFakeTimers();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-profile-rate-"));
   const db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
@@ -700,16 +670,12 @@ it("keeps another profile running after one profile gets HTTP 429", async () => 
       q = repo.saveProfile(profile());
     repo.saveApplication(job(p.id));
     repo.saveApplication(job(q.id));
-    const salary = vi.fn(
-      async (id: string, _a: string, signal?: AbortSignal) => {
-        if (id === p.id)
-          throw Object.assign(new Error("HTTP 429"), { status: 429 });
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        signal!.throwIfAborted();
-      },
-    );
+    const salary = vi.fn(async (id: string) => {
+      if (id === p.id)
+        throw Object.assign(new Error("HTTP 429"), { status: 429 });
+    });
     registerCareerBatch(
-      (k, fn) => handlers.set(k, fn),
+      (key, fn) => handlers.set(key, fn),
       repo,
       () => null as any,
       {
@@ -721,14 +687,19 @@ it("keeps another profile running after one profile gets HTTP 429", async () => 
       },
     );
     handlers.get("career:batch:start")!("salary", [p.id, q.id]);
-    await vi.waitFor(() =>
-      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    await vi.runAllTimersAsync();
+    const snapshot = handlers.get("career:batch:snapshot")!();
+    expect(snapshot.running).toBe(false);
+    expect(snapshot.stopReason).toBe("");
+    expect(snapshot.tasks.find((t: any) => t.profileId === p.id)).toMatchObject(
+      { state: "Error", attempt: 4 },
     );
-    const tasks = handlers.get("career:batch:snapshot")!().tasks;
-    expect(tasks.find((t: any) => t.profileId === p.id).state).toBe("Error");
-    expect(tasks.find((t: any) => t.profileId === q.id).state).toBe("Done");
-    expect(salary).toHaveBeenCalledTimes(2);
+    expect(snapshot.tasks.find((t: any) => t.profileId === q.id).state).toBe(
+      "Done",
+    );
+    expect(salary).toHaveBeenCalledTimes(5);
   } finally {
+    vi.useRealTimers();
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }

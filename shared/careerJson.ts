@@ -1,97 +1,67 @@
-/** The same JSON contract is used by the model request and the template UI. */
-export const standardResumeJson = {
-  summary: "Professional summary",
-  skills: ["Confirmed skill"],
-  experience: [
-    {
-      company: "Actual employer",
-      role: "Actual role",
-      dates: "Actual dates",
-      experienceId: "00000000-0000-4000-8000-000000000000",
-      projectName: "Verified project name, or empty string",
-      bullets: ["Evidence-based achievement"],
-    },
-  ],
-  education: ["Actual education"],
-  coverLetter: "Cover letter text",
-  score: 0,
-  strengths: ["Evidence from supplied profile"],
-  gaps: ["Unmet job requirements"],
-  salary: {
-    min: 100000,
-    max: 150000,
-    period: "Annual",
-    source: "AI estimate",
-    explanation:
-      "Estimated USD range based on role, seniority and location; not verified against live market data.",
+import type { CareerProfile } from "./career";
+import { localTemplateKeys, templateDataKeys } from "./careerTemplateData";
+export const aiStatusInstructions =
+  'Return one JSON object {"status":"Done","data":{...}}. All content keys belong inside data and use the exact camelCase names in the template contract. Never rename or translate keys, never use snake_case. status must be Done or Not Valid. For an unsuitable job return {"status":"Not Valid","data":{},"reason":"explanation"}. Data fields are required only for Done.';
+export const salaryJson = {
+  status: "Done",
+  data: {
+    found: true,
+    isEstimated: false,
+    isRange: true,
+    currency: "$",
+    minAnnualK: 130,
+    maxAnnualK: 170,
+    explanation: "Basis for the final salary expectation range",
   },
 };
-export const salaryJson = {
-  found: true,
-  is_estimated: false,
-  is_range: true,
-  currency: "$",
-  min_annual_k: 130,
-  max_annual_k: 170,
-  explanation: "Reason for the extracted or estimated salary",
-};
-const originalProjects = [
-  "observe_ai_investigation",
-  "observe_apm",
-  "observe_kubernetes",
-  "blend_mortgage_originations",
-  "blend_consumer_banking",
-  "blend_financial_verification",
-  "blend_digital_mortgage",
-  "meta_ads_manager",
-];
-export function hasOriginalResumePrompt(prompt: string) {
-  return (
-    /"observe_ai_investigation"/.test(prompt) && /"cover_letter"/.test(prompt)
-  );
-}
 export function resumeJsonContract(
   resumeHtml = "",
   coverHtml = "",
-  prompt = "",
+  profileOrLegacyPrompt?: Partial<CareerProfile> | string,
 ) {
-  const builtIn = new Set(["summaryHtml", "techStackHtml", "coverLetterHtml"]);
-  const sections = [
-    ...new Set(
-      [
-        ...(resumeHtml + "\n" + coverHtml).matchAll(
-          /(?:\{\{\s*|data\.)([a-zA-Z][a-zA-Z0-9]*Html)(?:\s*\}\}|\s*\?>)/g,
-        ),
-      ]
-        .map((match) => match[1])
-        .filter((key) => !builtIn.has(key)),
-    ),
-  ];
-  const keys = sections.map((key) =>
-    key
-      .replace(/Html$/, "")
-      .replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase()),
-  );
-  const original = hasOriginalResumePrompt(prompt);
-  if (!keys.length && !original)
-    return {
-      kind: "standard" as const,
-      example: standardResumeJson,
-      sections: [] as string[],
-    };
-  const arrays = keys.length
-    ? keys
-    : originalProjects.flatMap((key) => [key, key + "_tech_stack"]);
-  const example: Record<string, unknown> = {
-    summary: "Professional summary",
-    tech_stack: ["Confirmed skill"],
+  const profile =
+    typeof profileOrLegacyPrompt === "object"
+      ? profileOrLegacyPrompt
+      : undefined;
+  const keys = templateDataKeys(resumeHtml + "\n" + coverHtml);
+  const local = localTemplateKeys(profile);
+  const fields = keys.filter((key) => !local.has(key));
+  const data: Record<string, string> = {};
+  for (const key of fields) data[key] = "Text for " + key;
+  return {
+    kind:
+      !resumeHtml.trim() && !coverHtml.trim()
+        ? ("missing" as const)
+        : ("template" as const),
+    example: { status: "Done", data },
+    fields,
+    localKeys: keys.filter((key) => local.has(key)),
   };
-  for (const key of arrays)
-    example[key] = [
-      key.endsWith("_tech_stack")
-        ? "Confirmed project technology"
-        : "Evidence-based project achievement",
-    ];
-  example.cover_letter = "Cover letter text without a signature";
-  return { kind: "projects" as const, example, sections: arrays };
+}
+export function selectedProfileTemplates(
+  profile: {
+    id: string;
+    defaultResumeTemplate: string;
+    defaultCoverTemplate: string;
+  },
+  templates: {
+    id: string;
+    profileId: string;
+    kind: "resume" | "cover";
+    html: string;
+  }[],
+) {
+  const resume = templates.find(
+    (t) =>
+      t.profileId === profile.id &&
+      t.id === profile.defaultResumeTemplate &&
+      t.kind === "resume",
+  )?.html;
+  const cover = templates.find(
+    (t) =>
+      t.profileId === profile.id &&
+      t.id === profile.defaultCoverTemplate &&
+      t.kind === "cover",
+  )?.html;
+  return { resume, cover, complete: !!resume?.trim() && !!cover?.trim() };
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   saveGeneratedPdf,
   saveProfilePdf,
+  saveProfileHtml,
   profilePdfLocation,
   validateOutputFolder,
 } from "../../electron/features/career/localOutput";
@@ -65,6 +66,36 @@ it("uses profile/date/company folders and the requested document names", async (
     );
     expect(path.basename(resume)).toBe("AaroncResume.pdf");
     expect(await fs.readFile(cover, "utf8")).toBe("%PDF-cover");
+    const html =
+      "<!doctype html><html><head><style>body { color: teal; }</style></head><body>Resume &amp; cover ? r?sum?</body></html>";
+    const resumeHtml = await saveProfileHtml(
+      root,
+      profile,
+      job,
+      "resume",
+      html,
+    );
+    const coverHtml = await saveProfileHtml(root, profile, job, "cover", html);
+    expect(resumeHtml).toBe(resume.replace(/\.pdf$/, ".html"));
+    expect(coverHtml).toBe(cover.replace(/\.pdf$/, ".html"));
+    expect(await fs.readFile(resumeHtml, "utf8")).toBe(html);
+    await saveProfileHtml(
+      root,
+      profile,
+      job,
+      "resume",
+      "<html>Regenerated</html>",
+    );
+    expect(await fs.readFile(resumeHtml, "utf8")).toBe(
+      "<html>Regenerated</html>",
+    );
+    expect(await fs.readFile(resume, "utf8")).toBe("%PDF-resume");
+    expect(
+      (await fs.readdir(path.dirname(resume))).filter((name) =>
+        name.endsWith(".tmp"),
+      ),
+    ).toEqual([]);
+
     const unsafe = profilePdfLocation(
       { name: "../Aaron", preferredName: "Aaron" },
       { ...job, company: "../Company" },

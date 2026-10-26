@@ -91,19 +91,19 @@
   </head>
   <body>
     <div class="top">
-      <div class="name">{{name}}</div>
-      <div class="title">{{jobTitle}}</div>
+      <div class="name">{{data.name}}</div>
+      <div class="title">{{data.jobTitle}}</div>
       <div class="location-contact">
-        {{location}}<br />{{email}} | {{phone}}<br />{{linkedin}} {{github}}
+        {{data.location}}<br />{{data.email}} | {{data.phone}}<br />{{data.linkedin}} {{data.github}}
       </div>
     </div>
-    <div class="letter-date">{{date}}</div>
+    <div class="letter-date">{{data.date}}</div>
     <div class="letter-label">Cover Letter</div>
-    <div class="content">{{coverLetterBody}}</div>
+    <div class="content">{{data.coverLetterBody}}</div>
     <div class="closing">
       <div>Best Regards,</div>
-      <div class="signature-name">{{name}}</div>
-      <div class="signature-title">{{jobTitle}}</div>
+      <div class="signature-name">{{data.name}}</div>
+      <div class="signature-title">{{data.jobTitle}}</div>
     </div>
   </body>
 </html>

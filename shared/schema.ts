@@ -41,6 +41,7 @@ export const settingsSchema = z.object({
   recordSourceAudio: z.boolean().default(true),
   recordMicrophoneDeviceId: z.string().max(1024).default(''),
   recordScreen: z.boolean().default(true),
+  recordingLiveCaptions: z.boolean().default(true),
   liveModel: z.enum(liveModelIds).default('nemotron-streaming'),
   liveDevice: z.enum(['auto', 'cpu', 'cuda']).default('auto'),
   autoNotes: z.boolean().default(true),

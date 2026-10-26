@@ -1,3 +1,5 @@
+import { validTemplateKey, protectedTemplateKeys } from "./careerTemplateData";
+import { defaultSalaryPrompt } from "./careerSalaryPrompt";
 import { z } from "zod";
 
 const text = z.string().max(10000),
@@ -87,7 +89,25 @@ export const profileDocumentSchema = z.object({
   warnings: z.array(short).max(20).default([]),
 });
 export type ProfileDocument = z.infer<typeof profileDocumentSchema>;
+export const templateFieldSchema = z.object({
+  key: z
+    .string()
+    .refine(
+      (key) => validTemplateKey(key) && !protectedTemplateKeys.includes(key),
+      "Use a unique camelCase key that is not a linked Contact field or today.",
+    ),
+  value: z.string().max(100000),
+});
 export const profileSchema = z.object({
+  templateFields: z
+    .array(templateFieldSchema)
+    .max(200)
+    .default([])
+    .refine(
+      (fields) => new Set(fields.map((f) => f.key)).size === fields.length,
+      "Template field keys must be unique.",
+    ),
+  birthdaySyncFormat: z.enum(["month-day", "full"]).default("month-day"),
   outputFolder: z.string().max(4000).default(""),
   driveFolderId: z
     .string()
@@ -116,15 +136,10 @@ export const profileSchema = z.object({
     .default([...applyStatuses]),
   generationModel: short.default(""),
   salaryModel: short.default(""),
-  useScriptBidMath: z.boolean().default(true),
-  bidRounding: z.number().min(1).max(100000).default(10000),
-  bidUpperAdd: z.number().min(0).max(500000).default(10000),
-  bidNormalSubtract: z.number().min(0).max(500000).default(20000),
-  bidWideSubtract: z.number().min(0).max(500000).default(30000),
   bidPrompt: z.string().max(100000).default(""),
   autoWorkflowAfterCopy: z.boolean().default(false),
   tailoringPrompt: z.string().max(100000).default(""),
-  salaryPrompt: z.string().max(100000).default(""),
+  salaryPrompt: z.string().max(100000).default(defaultSalaryPrompt),
   tailoringPromptName: short.default(""),
   salaryPromptName: short.default(""),
   id: z.string().uuid(),
@@ -202,7 +217,6 @@ export const profileSchema = z.object({
   salaryMin: z.number().nonnegative().default(0),
   salaryMax: z.number().nonnegative().default(0),
   hoursPerYear: z.number().min(1).max(10000).default(2080),
-  salaryAdjustmentPercent: z.number().min(-90).max(500).default(0),
   bidRate: z.number().nonnegative().max(10000).default(0.05),
   payPeriodWeeks: z.union([z.literal(1), z.literal(2)]).default(1),
   payPeriodStart: z.union([z.literal(""), dateValue]).default(""),
@@ -263,6 +277,24 @@ const normalizedChoice = (value: unknown, choices: readonly string[]) => {
     value.trim()
   );
 };
+export const generationStatuses = [
+  "Done",
+  "Not Valid",
+  "Failed",
+  "Processing",
+  "Pending",
+  "Ready",
+] as const;
+export function normalizeGenerationStatus(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) return "Ready";
+  const normalized = value.trim().replace(/\s+/g, " ");
+  if (/^error$/i.test(normalized)) return "Failed";
+  return (
+    generationStatuses.find(
+      (status) => status.toLowerCase() === normalized.toLowerCase(),
+    ) || "Ready"
+  );
+}
 export const applicationSchema = z.preprocess(
   (raw: any) =>
     raw && typeof raw === "object"
@@ -276,12 +308,7 @@ export const applicationSchema = z.preprocess(
             )
               ? normalizedChoice(raw.status, careerProgress)
               : "Saved"),
-          processingStatus: normalizedChoice(raw.processingStatus, [
-            "Pending",
-            "Processing",
-            "DONE",
-            "Error",
-          ]),
+          processingStatus: normalizeGenerationStatus(raw.processingStatus),
         }
       : raw,
   z.object({
@@ -300,9 +327,7 @@ export const applicationSchema = z.preprocess(
     progress: z.enum(careerProgress).default("Saved"),
     comment: text.default(""),
     excluded: z.boolean().default(false),
-    processingStatus: z
-      .enum(["Pending", "Processing", "DONE", "Error"])
-      .default("Pending"),
+    processingStatus: z.enum(generationStatuses).default("Ready"),
     lastRunAt: z.number().optional(),
     error: text.default(""),
     salaryText: text.default(""),
@@ -337,10 +362,24 @@ export const salaryEstimateSchema = z
     (s) => s.max >= s.min,
     "Salary maximum must be at least the minimum.",
   );
+export const templateDataValueSchema = z.union([
+  z.string().max(100000),
+  z.array(z.string().max(100000)).max(200),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+]);
 export const generatedSchema = z.object({
+  data: z
+    .record(
+      z.string().refine(validTemplateKey, "Template keys must be camelCase."),
+      templateDataValueSchema,
+    )
+    .optional(),
+  status: z.enum(["Done", "Not Valid", "Failed"]).default("Done"),
   legacySections: z.record(z.array(text).max(50)).default({}),
-  summary: z.string().min(1).max(10000),
-  skills: z.array(short).max(200),
+  summary: z.string().max(10000).default(""),
+  skills: z.array(short).max(200).default([]),
   experience: z
     .array(
       z.object({
@@ -352,12 +391,13 @@ export const generatedSchema = z.object({
         bullets: z.array(text).max(30),
       }),
     )
-    .max(50),
-  education: z.array(short).max(30),
-  coverLetter: z.string().min(1).max(30000),
-  score: z.number().min(0).max(100),
-  strengths: z.array(short).max(30),
-  gaps: z.array(short).max(30),
+    .max(50)
+    .default([]),
+  education: z.array(short).max(30).default([]),
+  coverLetter: z.string().max(30000).default(""),
+  score: z.number().min(0).max(100).default(0),
+  strengths: z.array(short).max(30).default([]),
+  gaps: z.array(short).max(30).default([]),
   salary: salaryEstimateSchema.optional(),
 });
 export type GeneratedCareer = z.infer<typeof generatedSchema>;
@@ -437,7 +477,8 @@ export interface CareerSnapshot {
 }
 export interface CareerAPI {
   careerReadClipboard(): Promise<{ text: string; html: string }>;
-  careerSnapshot(profile?: string): Promise<CareerSnapshot>;
+  careerSnapshot(profile?: string, options?:{includeApplications?:boolean}): Promise<CareerSnapshot>;
+  careerReadOverview(profile:string):Promise<string[][]>;
   careerSaveChoices(choices: CareerChoices): Promise<CareerChoices>;
   careerRefreshTab(
     profile: string,
@@ -523,7 +564,15 @@ export interface CareerAPI {
     applications?: string[],
     scope?: { date?: string; allForDate?: boolean },
   ): Promise<void>;
-  careerSortByStack(profiles: string[], date: string): Promise<void>;
+  careerSortByStack(
+    profiles: string[],
+    date: string,
+    direction?: "asc" | "desc",
+  ): Promise<void>;
+  careerRemoveNotValid(
+    profiles: string[],
+    applications?: string[],
+  ): Promise<SheetActionResult[]>;
   careerSaveCopyWorkflowPreference(
     profile: string | undefined,
     enabled: boolean,
@@ -561,6 +610,7 @@ export interface CareerAPI {
   careerOpenUrl(url: string): Promise<void>;
 }
 export interface CareerBatchTask {
+  reuseGenerated?: boolean;
   workflowScope?: { date?: string; applicationIds?: string[] };
   attempt?: number;
   stage?: string;
@@ -568,7 +618,7 @@ export interface CareerBatchTask {
   profileId: string;
   applicationId: string;
   action: "prepare" | "salary" | "tailor" | "sync" | "workflow";
-  state: "Queued" | "Running" | "Done" | "Error" | "Cancelled";
+  state: "Queued" | "Running" | "Done" | "Error" | "Cancelled" | "Not Valid";
   error: string;
 }
 export interface CareerBatchSnapshot {

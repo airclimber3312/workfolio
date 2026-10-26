@@ -20,6 +20,7 @@ const sections = [
   ["overview", "Overview"],
   ["blacklist", "Blacklist & eligibility"],
   ["profile", "Profile"],
+  ["fields", "Template fields"],
   ["ai", "AI & templates"],
 ];
 export function CareerWorkspace({
@@ -35,30 +36,39 @@ export function CareerWorkspace({
     [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState("batch"),
     [section, setSection] = useState("links"),
-    [busy, setBusy] = useState(false),
-    [busyView, setBusyView] = useState(""),
-    [loading, setLoading] = useState(""),
+    [busyViews, setBusyViews] = useState<Record<string, string>>({}),
+    [overviewRows, setOverviewRows] = useState<Record<string, string[][]>>({}),
     [editing, setEditing] = useState<CareerProfile | null | undefined>(),
     [results, setResults] = useState<string[]>([]),
-    [editorEpoch, setEditorEpoch] = useState(0),
+    [editorEpochs, setEditorEpochs] = useState<Record<string, number>>({}),
     [linksDate, setLinksDate] = useState(() =>
       profileToday({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }),
     );
   const viewKey = mode + ":" + current + ":" + section;
+  const busy = !!busyViews[viewKey],
+    busyView = viewKey,
+    loading = busyViews[viewKey] || "",
+    editorEpoch = editorEpochs[viewKey] || 0;
   const viewRef = useRef(viewKey);
   viewRef.current = viewKey;
   const currentRef = useRef(""),
     alive = useRef(true),
-    working = useRef(false),
-    pendingOverview = useRef(""),
+    working = useRef(new Set<string>()),
+    operationLabels = useRef(new Map<string, string>()),
     initialized = useRef(false);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (includeJobs?: boolean) => {
+    const withJobs =
+      includeJobs ??
+      (viewRef.current.startsWith("batch:") ||
+        viewRef.current.endsWith(":links"));
     const requested = currentRef.current;
     const [snap, queue] = await Promise.all([
-      window.desktop.careerSnapshot(requested || undefined),
-      window.desktop.careerBatchSnapshot(),
+      window.desktop.careerSnapshot(requested || undefined, {
+        includeApplications: false,
+      }),
+      window.desktop.careerBatchSnapshot(withJobs),
     ]);
     if (!alive.current || requested !== currentRef.current) return;
     if (!initialized.current) {
@@ -72,17 +82,27 @@ export function CareerWorkspace({
     setCurrent(id);
     setSnapshot(
       id !== requested
-        ? await window.desktop.careerSnapshot(id || undefined)
+        ? await window.desktop.careerSnapshot(id || undefined, {
+            includeApplications: false,
+          })
         : snap,
     );
-    setBatch(queue);
+    setBatch((previous) => ({
+      ...queue,
+      applications: withJobs
+        ? queue.applications
+        : previous?.applications || [],
+    }));
   }, []);
   const perform: Perform = useCallback(
-    async (message, action) => {
-      if (working.current) return;
-      working.current = true;
-      setBusyView(viewRef.current);
-      setBusy(true);
+    async (message, action, operationKey = viewRef.current) => {
+      if (working.current.has(operationKey)) return;
+      working.current.add(operationKey);
+      setBusyViews((previous) => ({
+        ...previous,
+        [operationKey]:
+          operationLabels.current.get(operationKey) || "Saving changes...",
+      }));
       try {
         state.setError("");
         const result = await action();
@@ -97,81 +117,91 @@ export function CareerWorkspace({
         );
         await refresh().catch(() => {});
       } finally {
-        working.current = false;
-        setBusy(false);
-        setLoading("");
+        working.current.delete(operationKey);
+        operationLabels.current.delete(operationKey);
+        if (alive.current)
+          setBusyViews((previous) => {
+            const next = { ...previous };
+            delete next[operationKey];
+            return next;
+          });
       }
     },
     [refresh],
   );
   useEffect(() => {
     alive.current = true;
-    void refresh().catch((e) => state.setError(e.message));
     return () => {
       alive.current = false;
     };
-  }, [refresh]);
+  }, []);
   useEffect(() => {
-    const timer = setInterval(
-      () =>
-        void window.desktop
-          .careerBatchSnapshot(false)
-          .then((queue) => {
-            if (!alive.current) return;
-            setBatch((previous) => {
-              const membershipsChanged =
-                previous &&
+    if (visible) void refresh().catch((e) => state.setError(e.message));
+  }, [refresh, visible]);
+  useEffect(() => {
+    if (!visible) return;
+    let polling = false,
+      previousPoll = "";
+    const timer = setInterval(() => {
+      if (polling) return;
+      polling = true;
+      void window.desktop
+        .careerBatchSnapshot(false)
+        .then((queue) => {
+          if (!alive.current) return;
+          const signature = JSON.stringify(queue);
+          if (signature === previousPoll) return;
+          previousPoll = signature;
+          setBatch((previous) => {
+            const membershipsChanged =
+              previous &&
+              JSON.stringify(
+                Object.entries(previous.sheets || {}).map(([id, sheet]) => [
+                  id,
+                  sheet.applicationIds,
+                ]),
+              ) !==
                 JSON.stringify(
-                  Object.entries(previous.sheets || {}).map(([id, sheet]) => [
+                  Object.entries(queue.sheets || {}).map(([id, sheet]) => [
                     id,
                     sheet.applicationIds,
                   ]),
-                ) !==
-                  JSON.stringify(
-                    Object.entries(queue.sheets || {}).map(([id, sheet]) => [
-                      id,
-                      sheet.applicationIds,
-                    ]),
-                  );
-              if ((previous?.running && !queue.running) || membershipsChanged)
-                void refresh();
-              const updates = new Map(
-                (queue.updatedApplications || []).map((a) => [a.id, a]),
-              );
-              return {
-                ...queue,
-                applications: (previous?.applications || []).map(
-                  (a) => updates.get(a.id) || a,
-                ),
-              };
-            });
-          })
-          .catch(() => {}),
-      1500,
-    );
+                );
+            if ((previous?.running && !queue.running) || membershipsChanged)
+              void refresh();
+            const updates = new Map(
+              (queue.updatedApplications || []).map((a) => [a.id, a]),
+            );
+            return {
+              ...queue,
+              applications: (previous?.applications || []).map(
+                (a) => updates.get(a.id) || a,
+              ),
+            };
+          });
+        })
+        .catch(() => {})
+        .finally(() => {
+          polling = false;
+        });
+    }, 1500);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, visible]);
   useEffect(() => {
     if (visible && snapshot && mode === "profile" && section === "overview")
       freshOverview(currentRef.current);
-  }, [visible]);
-  useEffect(() => {
-    if (!busy && pendingOverview.current) {
-      const id = pendingOverview.current;
-      pendingOverview.current = "";
-      if (
-        snapshot &&
-        mode === "profile" &&
-        section === "overview" &&
-        current === id
-      )
-        freshOverview(id);
-    }
-  }, [busy]);
+  }, [visible, mode, current, section]);
+  if (!visible) return null;
   if (!snapshot) return <section className="card">Loading profiles...</section>;
   const profile = snapshot.profiles.find((p) => p.id === current),
     targets = snapshot.profiles.filter((p) => selected.includes(p.id)),
-    disabled = busy || !!batch?.running;
+    disabled =
+      busy ||
+      !!batch?.tasks.some(
+        (task) =>
+          task.profileId === current &&
+          ["Queued", "Running"].includes(task.state),
+      );
   const choices = snapshot.config.choices || {
     resumeTypes: defaultResumeTypes,
     applyStatuses: [...applyStatuses],
@@ -184,29 +214,25 @@ export function CareerWorkspace({
       setCurrent(id);
       const p = snapshot.profiles.find((p) => p.id === id);
       if (p) setLinksDate(profileToday(p));
-      if (section === "overview" && !busy) freshOverview(id);
-      else {
-        if (section === "overview") pendingOverview.current = id;
-        void refresh();
-      }
-    }
+      void refresh(
+        nextMode === "batch" || (nextMode === "profile" && section === "links"),
+      );
+    } else void refresh(nextMode === "batch");
   };
   const freshOverview = (id: string) => {
-    setSnapshot((previous) =>
-      previous
-        ? {
-            ...previous,
-            sheet: previous.sheet
-              ? { ...previous.sheet, overview: [] }
-              : undefined,
-          }
-        : previous,
+    const key = "profile:" + id + ":overview";
+    if (working.current.has(key)) return;
+    setOverviewRows((previous) => ({ ...previous, [id]: [] }));
+    operationLabels.current.set(key, "Refreshing Overview");
+    void perform(
+      "",
+      async () => {
+        const rows = await window.desktop.careerReadOverview(id);
+        if (alive.current)
+          setOverviewRows((previous) => ({ ...previous, [id]: rows }));
+      },
+      key,
     );
-    setLoading("Refreshing Overview");
-    void perform("", async () => {
-      await window.desktop.careerRefreshTab(id, "Overview");
-      await refresh();
-    });
   };
   const syncTab = () => {
     if (!profile || !leaveSheetEditor()) return;
@@ -218,14 +244,33 @@ export function CareerWorkspace({
           : section === "links"
             ? "Links"
             : "Info";
-    setLoading("Refreshing " + profile.name + " / " + tab);
-    void perform(tab + " refreshed.", async () => {
-      if (tab === "Links" && linksDate)
-        await window.desktop.careerSyncDate(profile.id, linksDate);
-      else await window.desktop.careerRefreshTab(profile.id, tab);
-      await refresh();
-      setEditorEpoch((v) => v + 1);
-    });
+    if (tab === "Overview") {
+      freshOverview(profile.id);
+      return;
+    }
+    if (section === "fields") {
+      void refresh(false);
+      return;
+    }
+    const key = viewKey;
+    operationLabels.current.set(
+      key,
+      "Refreshing " + profile.name + " / " + tab,
+    );
+    void perform(
+      tab + " refreshed.",
+      async () => {
+        if (tab === "Links" && linksDate)
+          await window.desktop.careerSyncDate(profile.id, linksDate);
+        else await window.desktop.careerRefreshTab(profile.id, tab);
+        await refresh();
+        setEditorEpochs((previous) => ({
+          ...previous,
+          [key]: (previous[key] || 0) + 1,
+        }));
+      },
+      key,
+    );
   };
   return (
     <div className="native-career">
@@ -375,7 +420,9 @@ export function CareerWorkspace({
                           : "all Links"
                         : section === "blacklist"
                           ? "Blacklist"
-                          : "Info"}
+                          : section === "fields"
+                            ? "template fields"
+                            : "Info"}
                   </button>
                   <button
                     disabled={disabled}
@@ -407,14 +454,16 @@ export function CareerWorkspace({
                 {sections.map(([id, label]) => (
                   <button
                     key={id}
+                    aria-label={
+                      id === "fields"
+                        ? "Template fields for this profile"
+                        : undefined
+                    }
                     className={section === id ? "active" : ""}
                     onClick={() => {
                       if (leaveSheetEditor()) {
                         setSection(id);
-                        if (id === "overview") {
-                          if (busy) pendingOverview.current = profile.id;
-                          else freshOverview(profile.id);
-                        }
+                        if (id === "links") void refresh(true);
                       }
                     }}
                   >
@@ -442,11 +491,11 @@ export function CareerWorkspace({
               {section === "overview" && (
                 <section className="card">
                   <h3>Overview</h3>
-                  {snapshot.sheet?.overview.length ? (
+                  {overviewRows[profile.id]?.length ? (
                     <div className="native-table-scroll">
                       <table className="native-overview">
                         <tbody>
-                          {snapshot.sheet.overview.map((row, i) => (
+                          {overviewRows[profile.id].map((row, i) => (
                             <tr key={i}>
                               {row.map((cell, j) => (
                                 <td key={j}>{cell}</td>
@@ -471,10 +520,13 @@ export function CareerWorkspace({
                   refresh={refresh}
                 />
               )}
-              {section === "profile" && (
+              {(section === "profile" || section === "fields") && (
                 <ProfileEditor
-                  key={profile.id + ":" + editorEpoch}
+                  key={profile.id + ":" + section + ":" + editorEpoch}
                   profile={profile}
+                  initialSection={
+                    section === "fields" ? "Template fields" : "Contact"
+                  }
                   choices={choices}
                   busy={disabled}
                   perform={perform}
@@ -628,6 +680,7 @@ function SharedLists({
     [catalog, setCatalog] = useState(choices),
     [commonDirty, setCommonDirty] = useState(false),
     [catalogDirty, setCatalogDirty] = useState(false);
+  const [editingEnabled, setEditingEnabled] = useState(false);
   useUnsavedSheet(commonDirty || catalogDirty);
   const lines = (text: string) => [
     ...new Set(
@@ -639,106 +692,120 @@ function SharedLists({
   ];
   return (
     <>
-      <section className="card">
-        <h3>Common company restrictions</h3>
-        <p>
-          Columns A and B are common to all profiles. Column C is edited inside
-          each profile's Blacklist tab.
-        </p>
-        <div className="native-info-grid">
-          <label>
-            Common blacklist (column A)
-            <textarea
-              aria-label="Common blacklist companies"
-              rows={9}
-              value={common}
-              onChange={(e) => {
-                setCommon(e.target.value);
-                setCommonDirty(true);
-              }}
-            />
-          </label>
-          <label>
-            Common temporary blacklist (column B)
-            <textarea
-              aria-label="Common temporary blacklist companies"
-              rows={9}
-              value={temporary}
-              onChange={(e) => {
-                setTemporary(e.target.value);
-                setCommonDirty(true);
-              }}
-            />
-          </label>
-        </div>
-        <button
-          className="primary"
-          disabled={busy || !profiles.length}
-          onClick={() =>
-            void perform("Common blacklists updated.", async () => {
-              const results = await window.desktop.careerWriteCommonBlacklist(
-                profiles.map((p) => p.id),
-                lines(common),
-                lines(temporary),
-              );
-              onResults(
-                results.map(
-                  (r) =>
-                    (profiles.find((p) => p.id === r.profileId)?.name ||
-                      "Profile") +
-                    ": " +
-                    r.message,
-                ),
-              );
-              setCommonDirty(false);
-              await refresh();
-            })
-          }
-        >
-          Save common blacklists to all profiles
-        </button>
-      </section>
-      <section className="card">
-        <h3>Shared choice catalogs</h3>
-        <p>
-          Add choices here once. Each profile selects its eligible resume types
-          and available apply statuses.
-        </p>
-        <div className="native-info-grid">
-          {(["resumeTypes", "applyStatuses"] as const).map((key) => (
-            <label key={key}>
-              {key === "resumeTypes" ? "Resume types" : "Apply statuses"}
+      <label className="native-check career-edit-toggle">
+        <input
+          type="checkbox"
+          aria-label="Enable shared blacklist editing"
+          checked={editingEnabled}
+          onChange={(e) => setEditingEnabled(e.target.checked)}
+        />
+        Enable editing
+      </label>
+      <fieldset className="career-edit-lock" disabled={!editingEnabled}>
+        <section className="card">
+          <h3>Common company restrictions</h3>
+          <p>
+            Columns A and B are common to all profiles. Column C is edited
+            inside each profile's Blacklist tab.
+          </p>
+          <div className="native-info-grid">
+            <label>
+              Common blacklist (column A)
               <textarea
-                aria-label={
-                  "Shared " +
-                  (key === "resumeTypes" ? "resume types" : "apply statuses")
-                }
-                rows={12}
-                value={catalog[key].join("\n")}
+                aria-label="Common blacklist companies"
+                rows={9}
+                value={common}
                 onChange={(e) => {
-                  setCatalog({ ...catalog, [key]: e.target.value.split("\n") });
-                  setCatalogDirty(true);
+                  setCommon(e.target.value);
+                  setCommonDirty(true);
                 }}
               />
             </label>
-          ))}
-        </div>
-        <button
-          disabled={busy}
-          onClick={() =>
-            void perform("Shared choices saved.", async () => {
-              await window.desktop.careerSaveChoices({
-                resumeTypes: lines(catalog.resumeTypes.join("\n")),
-                applyStatuses: lines(catalog.applyStatuses.join("\n")),
-              });
-              setCatalogDirty(false);
-              await refresh();
-            })
-          }
-        >
-          Save shared choices
-        </button>
-      </section>
+            <label>
+              Common temporary blacklist (column B)
+              <textarea
+                aria-label="Common temporary blacklist companies"
+                rows={9}
+                value={temporary}
+                onChange={(e) => {
+                  setTemporary(e.target.value);
+                  setCommonDirty(true);
+                }}
+              />
+            </label>
+          </div>
+          <button
+            className="primary"
+            disabled={busy || !commonDirty || !profiles.length}
+            onClick={() =>
+              void perform("Common blacklists updated.", async () => {
+                const results = await window.desktop.careerWriteCommonBlacklist(
+                  profiles.map((p) => p.id),
+                  lines(common),
+                  lines(temporary),
+                );
+                onResults(
+                  results.map(
+                    (r) =>
+                      (profiles.find((p) => p.id === r.profileId)?.name ||
+                        "Profile") +
+                      ": " +
+                      r.message,
+                  ),
+                );
+                setCommonDirty(false);
+                await refresh();
+              })
+            }
+          >
+            Save common blacklists to all profiles
+          </button>
+        </section>
+        <section className="card">
+          <h3>Shared choice catalogs</h3>
+          <p>
+            Add choices here once. Each profile selects its eligible resume
+            types and available apply statuses.
+          </p>
+          <div className="native-info-grid">
+            {(["resumeTypes", "applyStatuses"] as const).map((key) => (
+              <label key={key}>
+                {key === "resumeTypes" ? "Resume types" : "Apply statuses"}
+                <textarea
+                  aria-label={
+                    "Shared " +
+                    (key === "resumeTypes" ? "resume types" : "apply statuses")
+                  }
+                  rows={12}
+                  value={catalog[key].join("\n")}
+                  onChange={(e) => {
+                    setCatalog({
+                      ...catalog,
+                      [key]: e.target.value.split("\n"),
+                    });
+                    setCatalogDirty(true);
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+          <button
+            disabled={busy || !catalogDirty}
+            onClick={() =>
+              void perform("Shared choices saved.", async () => {
+                await window.desktop.careerSaveChoices({
+                  resumeTypes: lines(catalog.resumeTypes.join("\n")),
+                  applyStatuses: lines(catalog.applyStatuses.join("\n")),
+                });
+                setCatalogDirty(false);
+                await refresh();
+              })
+            }
+          >
+            Save shared choices
+          </button>
+        </section>
+      </fieldset>
     </>
   );
 }

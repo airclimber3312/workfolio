@@ -1,5 +1,6 @@
+import { normalizeGenerationStatus } from "../../../shared/career";
 import { isHttpsJobLink } from "../../../shared/careerRules";
-import { bidSalaryLabel } from "../../../shared/careerSalary";
+import { salaryRangeLabel } from "../../../shared/careerSalary";
 import { randomUUID } from "node:crypto";
 import {
   applicationSchema,
@@ -48,7 +49,7 @@ export function applicationRow(
     a.stack,
     a.salaryText ||
       (profile
-        ? bidSalaryLabel(profile, a)
+        ? salaryRangeLabel(a)
         : (a.salarySource === "Job description"
             ? "JD: "
             : a.salarySource === "AI estimate"
@@ -388,12 +389,7 @@ export function importLogRows(
       stack: get(row, "Resume Type"),
       status,
       ...(options.excluded?.has(raw) ? { excluded: true } : {}),
-      processingStatus:
-        ["Pending", "Processing", "DONE", "Error"].find(
-          (value) => value.toLowerCase() === get(row, "Status").toLowerCase(),
-        ) ||
-        old?.processingStatus ||
-        "Pending",
+      processingStatus: normalizeGenerationStatus(get(row, "Status")),
       error: get(row, "Error"),
       comment: get(row, "Comment"),
       resumeUrl: get(row, "Resume Link"),

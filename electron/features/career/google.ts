@@ -1,3 +1,4 @@
+import { backgroundSheetRead } from "./backgroundSheetReader";
 import { generationControl } from "./generationControl";
 import { GoogleSheetsQuota } from "./sheetsQuota";
 import { setTimeout as delay } from "node:timers/promises";
@@ -147,6 +148,10 @@ export class CareerGoogle {
       ),
       { code: "ETIMEDOUT" },
     );
+  }
+  async readTab(id:string,tab:"Overview"|"Blacklist") {
+    const token=await this.token(id);
+    return backgroundSheetRead(this.repo.profile(id).sheetId,tab,token,()=>this.quota.take("read"));
   }
   async validateFolder(id: string) {
     const folder = this.repo.profile(id).driveFolderId;

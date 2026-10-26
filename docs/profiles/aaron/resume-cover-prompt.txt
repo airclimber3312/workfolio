@@ -20,28 +20,31 @@ Do not use markdown fences.
 
 Do not include explanations, notes, or text outside the JSON.
 
-Use EXACTLY these top-level keys:
+Return status and data. Use EXACTLY these camelCase content keys inside data:
 
 {
-"summary": "",
-"tech_stack": [],
-"observe_ai_investigation": [],
-"observe_ai_investigation_tech_stack": [],
-"observe_apm": [],
-"observe_apm_tech_stack": [],
-"observe_kubernetes": [],
-"observe_kubernetes_tech_stack": [],
-"blend_mortgage_originations": [],
-"blend_mortgage_originations_tech_stack": [],
-"blend_consumer_banking": [],
-"blend_consumer_banking_tech_stack": [],
-"blend_financial_verification": [],
-"blend_financial_verification_tech_stack": [],
-"blend_digital_mortgage": [],
-"blend_digital_mortgage_tech_stack": [],
-"meta_ads_manager": [],
-"meta_ads_manager_tech_stack": [],
-"cover_letter": ""
+  "status": "Done",
+  "data": {
+    "summary": "",
+    "skillLines": "",
+    "observeAiInvestigationHtml": "",
+    "observeAiInvestigationTechStackHtml": "",
+    "observeApmHtml": "",
+    "observeApmTechStackHtml": "",
+    "observeKubernetesHtml": "",
+    "observeKubernetesTechStackHtml": "",
+    "blendMortgageOriginationsHtml": "",
+    "blendMortgageOriginationsTechStackHtml": "",
+    "blendConsumerBankingHtml": "",
+    "blendConsumerBankingTechStackHtml": "",
+    "blendFinancialVerificationHtml": "",
+    "blendFinancialVerificationTechStackHtml": "",
+    "blendDigitalMortgageHtml": "",
+    "blendDigitalMortgageTechStackHtml": "",
+    "metaAdsManagerHtml": "",
+    "metaAdsManagerTechStackHtml": "",
+    "coverLetterBody": ""
+  }
 }
 
 Do NOT add, rename, or remove fields.
@@ -100,7 +103,7 @@ For each project:
 2. Identify the technologies and engineering themes most important to the JOB DESCRIPTION.
 3. Use those technologies when they are credible for that project and period.
 4. Write the experience bullets.
-5. Derive the project's "_tech_stack" from the technologies actually used in those bullets.
+5. Derive the project's "_skillLines" from the technologies actually used in those bullets.
 
 Do NOT assume a technology simply because it is commonly associated with the product domain.
 
@@ -121,12 +124,12 @@ NEVER use Datadog in any Observe project because Observe itself is alternative o
 
 Datadog must not appear in:
 
-* observe_ai_investigation
-* observe_ai_investigation_tech_stack
-* observe_apm
-* observe_apm_tech_stack
-* observe_kubernetes
-* observe_kubernetes_tech_stack
+* observeAiInvestigationHtml
+* observeAiInvestigationTechStackHtml
+* observeApmHtml
+* observeApmTechStackHtml
+* observeKubernetesHtml
+* observeKubernetesTechStackHtml
 
 Blend:
 
@@ -152,7 +155,7 @@ The summary should communicate fit within 2-3 seconds.
 
 ======================== GLOBAL TECH STACK ========================
 
-tech_stack:
+skillLines:
 - array of exactly 7 strings
 - exactly 7 logical categories
 - exactly 49 unique skills total across all categories
@@ -170,8 +173,8 @@ tech_stack:
 
 Before returning JSON, count the skills.
 
-If global tech_stack does not contain at least 40 unique skills, regenerate tech_stack.
-If each tech_stack does not contain at least 20 unique skills, regenerate tech_stack.
+If global skillLines does not contain at least 40 unique skills, regenerate skillLines.
+If each skillLines does not contain at least 20 unique skills, regenerate skillLines.
 
 ======================== FIRST TWO BULLETS ========================
 
@@ -179,11 +182,11 @@ The first 2 bullets of each major project must provide the strongest credible fi
 
 Especially prioritize:
 
-* observe_ai_investigation
-* observe_apm
-* observe_kubernetes
-* blend_mortgage_originations
-* blend_consumer_banking
+* observeAiInvestigationHtml
+* observeApmHtml
+* observeKubernetesHtml
+* blendMortgageOriginationsHtml
+* blendConsumerBankingHtml
 
 Do not waste the first bullets on generic project descriptions.
 
@@ -231,7 +234,7 @@ depending on the TARGET ROLE.
 
 Important technologies from the JOB DESCRIPTION must appear in actual work experience when credible.
 
-Do not put JD technologies only in tech_stack.
+Do not put JD technologies only in skillLines.
 
 Do not enforce artificial technology variety.
 
@@ -413,11 +416,11 @@ Do NOT bold:
 * generic phrases
 * entire sentences
 
-Global tech_stack:
+Global skillLines:
 
 * only category labels are bolded
 
-Project "_tech_stack":
+Project "_skillLines":
 
 * no bold formatting
 
@@ -567,41 +570,41 @@ Use historically credible technologies only.
 
 ======================== PROJECT BULLET COUNTS ========================
 
-observe_ai_investigation:
+observeAiInvestigationHtml:
 
 * 10-15 bullets
 
-observe_apm:
+observeApmHtml:
 
 * 8-9 bullets
 
-observe_kubernetes:
+observeKubernetesHtml:
 
 * 8-9 bullets
 
-blend_mortgage_originations:
+blendMortgageOriginationsHtml:
 
 * 6-8 bullets
 
-blend_consumer_banking:
+blendConsumerBankingHtml:
 
 * 6-8 bullets
 
-blend_financial_verification:
+blendFinancialVerificationHtml:
 
 * 5-6 bullets
 
-blend_digital_mortgage:
+blendDigitalMortgageHtml:
 
 * 5-6 bullets
 
-meta_ads_manager:
+metaAdsManagerHtml:
 
 * 3-4 bullets
 
 ======================== CROSS-SECTION CONSISTENCY ========================
 
-The summary, tech_stack, experience, and project tech stacks must tell the same technical story.
+The summary, skillLines, experience, and project tech stacks must tell the same technical story.
 
 If the JD is backend-focused, the experience itself must support the backend profile.
 
@@ -617,20 +620,20 @@ Tailor recent experience most strongly.
 
 Priority:
 
-1. observe_ai_investigation
-2. observe_apm
-3. observe_kubernetes
-4. blend_mortgage_originations
-5. blend_consumer_banking
-6. blend_financial_verification
-7. blend_digital_mortgage
-8. meta_ads_manager
+1. observeAiInvestigationHtml
+2. observeApmHtml
+3. observeKubernetesHtml
+4. blendMortgageOriginationsHtml
+5. blendConsumerBankingHtml
+6. blendFinancialVerificationHtml
+7. blendDigitalMortgageHtml
+8. metaAdsManagerHtml
 
 Older experience should support the target profile without looking artificially rewritten.
 
 ======================== COVER LETTER ========================
 
-cover_letter:
+coverLetterBody:
 
 * string
 * 2-4 short paragraphs
@@ -679,26 +682,30 @@ If the skills match the JD but the experience does not, the output is NOT accept
 
 ======================== FINAL OUTPUT ========================
 
-Return ONLY valid JSON:
+Return ONLY a JSON object with status and data. Fixed profile fields and dates are inserted locally; do not return them. Use these exact data keys:
 
 {
-"summary": "",
-"tech_stack": [],
-"observe_ai_investigation": [],
-"observe_ai_investigation_tech_stack": [],
-"observe_apm": [],
-"observe_apm_tech_stack": [],
-"observe_kubernetes": [],
-"observe_kubernetes_tech_stack": [],
-"blend_mortgage_originations": [],
-"blend_mortgage_originations_tech_stack": [],
-"blend_consumer_banking": [],
-"blend_consumer_banking_tech_stack": [],
-"blend_financial_verification": [],
-"blend_financial_verification_tech_stack": [],
-"blend_digital_mortgage": [],
-"blend_digital_mortgage_tech_stack": [],
-"meta_ads_manager": [],
-"meta_ads_manager_tech_stack": [],
-"cover_letter": ""
+  "status": "Done",
+  "data": {
+    "summary": "",
+    "skillLines": "",
+    "observeAiInvestigationHtml": "",
+    "observeAiInvestigationTechStackHtml": "",
+    "observeApmHtml": "",
+    "observeApmTechStackHtml": "",
+    "observeKubernetesHtml": "",
+    "observeKubernetesTechStackHtml": "",
+    "blendMortgageOriginationsHtml": "",
+    "blendMortgageOriginationsTechStackHtml": "",
+    "blendConsumerBankingHtml": "",
+    "blendConsumerBankingTechStackHtml": "",
+    "blendFinancialVerificationHtml": "",
+    "blendFinancialVerificationTechStackHtml": "",
+    "blendDigitalMortgageHtml": "",
+    "blendDigitalMortgageTechStackHtml": "",
+    "metaAdsManagerHtml": "",
+    "metaAdsManagerTechStackHtml": "",
+    "coverLetterBody": ""
+  }
 }
+All data values must be plain text strings, including fields ending in Html. Use newline characters between achievement lines and skills, and plain separated technology names for technology fields. Return no HTML tags, Markdown formatting, arrays or nested objects. Presentation is entirely defined by the imported HTML template.

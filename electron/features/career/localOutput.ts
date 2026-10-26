@@ -17,12 +17,20 @@ export async function saveGeneratedPdf(
   name: string,
   bytes: Buffer,
 ) {
+  return saveGeneratedFile(folder, name, bytes, "pdf");
+}
+async function saveGeneratedFile(
+  folder: string,
+  name: string,
+  bytes: Buffer,
+  extension: "pdf" | "html",
+) {
   await validateOutputFolder(folder);
   const safe = name
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
     .replace(/[. ]+$/g, "")
     .slice(0, 180);
-  const target = path.join(folder, safe + ".pdf"),
+  const target = path.join(folder, safe + "." + extension),
     temporary = path.join(folder, ".workfolio-" + randomUUID() + ".tmp");
   try {
     await fs.writeFile(temporary, bytes, { flag: "wx" });
@@ -77,4 +85,23 @@ export async function saveProfilePdf(
   const folder = path.join(root, ...location.folders);
   await fs.mkdir(folder, { recursive: true });
   return saveGeneratedPdf(folder, location.name, bytes);
+}
+
+export async function saveProfileHtml(
+  root: string,
+  profile: { name: string; preferredName: string },
+  job: { date: string; company: string },
+  kind: "resume" | "cover",
+  html: string,
+) {
+  await validateOutputFolder(root);
+  const location = profilePdfLocation(profile, job, kind);
+  const folder = path.join(root, ...location.folders);
+  await fs.mkdir(folder, { recursive: true });
+  return saveGeneratedFile(
+    folder,
+    location.name,
+    Buffer.from(html, "utf8"),
+    "html",
+  );
 }

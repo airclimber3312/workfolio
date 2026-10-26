@@ -590,7 +590,7 @@ it("imports Sheet status capitalization and whitespace variants without changing
   ).toBe("Site maintenance");
   expect(
     f.service.applications(f.p.id).find((a) => a.company === "Two"),
-  ).toMatchObject({ status: "Already Applied", processingStatus: "DONE" });
+  ).toMatchObject({ status: "Already Applied", processingStatus: "Done" });
   expect(f.tables[f.names[2]][2][8]).toBe("  site   maintenance ");
   expect(f.request.mock.calls.some((call) => call[2] === "POST")).toBe(false);
 });
@@ -1185,13 +1185,13 @@ it("deletes only the selected occurrence when identical source links are repeate
 });
 it("always fetches Overview fresh and never persists its cells as cached ranges or snapshot values", async () => {
   const f = fixture();
-  await f.service.refreshTab(f.p.id, "Overview");
+  await f.service.readOverview(f.p.id);
   f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
     tables.Overview[3][1] = "$9.99";
   });
   f.request.mockClear();
-  await f.service.refreshTab(f.p.id, "Overview");
-  expect(f.service.summary(f.p.id)?.overview[3][1]).toBe("$9.99");
+  const rows=await f.service.readOverview(f.p.id);
+  expect(rows[3][1]).toBe("$9.99");
   expect(
     f.request.mock.calls.some((call) => call[1].includes("/values/")),
   ).toBe(true);
@@ -1204,12 +1204,13 @@ it("always fetches Overview fresh and never persists its cells as cached ranges 
   ).toBe(0);
   const raw = f.db.connection
     .prepare("SELECT data FROM career_settings WHERE key=?")
-    .get("native-sheet:" + f.p.id)!;
-  expect(JSON.parse(String(raw.data)).overview).toEqual([]);
+    .get("native-sheet:" + f.p.id);
+  expect(raw).toBeUndefined();
   const restarted = new NativeCareerSheets(f.repo, {
     request: f.request,
   } as any);
-  expect(restarted.summary(f.p.id)?.overview).toEqual([]);
+  expect(restarted.summary(f.p.id)).toBeUndefined();
+  expect((await restarted.readOverview(f.p.id))[3][1]).toBe("$9.99");
 });
 
 it("deletes selected unmarked jobs while retaining other red and unmarked rows", async () => {
@@ -1666,6 +1667,19 @@ it("sorts tech stacks inside the selected date without moving separators, other 
   expect(sort.sortSpecs).toEqual([
     { dimensionIndex: 6, sortOrder: "ASCENDING" },
   ]);
+  await f.service.sortByStack(f.p.id, "2026-10-24", "desc");
+  const descending = f.request.mock.calls
+    .filter((call) => call[3]?.requests?.some((r: any) => r.sortRange))
+    .at(-1)![3].requests[0].sortRange;
+  expect(descending.sortSpecs).toEqual([
+    { dimensionIndex: 6, sortOrder: "DESCENDING" },
+  ]);
+  expect(f.tables[title].slice(2, 4).map((row) => row[6])).toEqual([
+    "React",
+    "Python",
+  ]);
+  expect(f.tables[title][1]).toEqual(separator);
+  expect(f.tables[title][4]).toEqual(otherDate);
 });
 
 it("keeps copied duplicate identities bound to their own rows through the workflow refresh", async () => {

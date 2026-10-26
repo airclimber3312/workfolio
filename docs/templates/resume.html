@@ -181,40 +181,40 @@
 
   <body>
     <div class="top">
-      <div class="name">{{name}}</div>
+      <div class="name">{{data.name}}</div>
 
-      <div class="title">{{jobTitle}}</div>
+      <div class="title">{{data.jobTitle}}</div>
 
       <div class="location-contact">
-        {{location}}<br />
+        {{data.location}}<br />
 
-        {{email}} | {{phone}} | <a href="{{linkedin}}">LinkedIn</a>
+        {{data.email}} | {{data.phone}} | <a href="{{data.linkedin}}">LinkedIn</a>
 
-        | <a href="{{github}}">GitHub</a>
+        | <a href="{{data.github}}">GitHub</a>
       </div>
     </div>
 
     <div class="section">
       <div class="section-title">Summary</div>
 
-      <p class="summary">{{summary}}</p>
+      <p class="summary">{{data.summary}}</p>
     </div>
 
     <!-- Original overall Skills section remains unchanged -->
     <div class="section">
       <div class="section-title">Skills</div>
 
-      {{skillLines}}
+      <div style="white-space: pre-line">{{data.skillLines}}</div>
     </div>
 
     <div class="section">
       <div class="section-title">Experience</div>
-      {{experience}}
+      <div style="white-space: pre-line">{{data.experience}}</div>
     </div>
 
     <div class="section">
       <div class="section-title">Education</div>
-      {{education}}
+      <div style="white-space: pre-line">{{data.education}}</div>
     </div>
   </body>
 </html>

@@ -75,7 +75,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  handle('recording:begin',async(value)=>{
   lifecycle.beforeRecording?.();
   if(active.size>=8)throw new Error('Up to eight recordings can run at once.');
-  const parsed=captureOptions.parse(value),config={...settings()},options={...parsed,format:parsed.format||(parsed.screen?config.recordingVideoFormat:config.recordingAudioFormat)},recordingId=randomUUID();
+  const parsed=captureOptions.parse(value),config={...settings()},options={...parsed,...(!config.recordingLiveCaptions?{transcribe:false,notes:false}:{}),format:parsed.format||(parsed.screen?config.recordingVideoFormat:config.recordingAudioFormat)},recordingId=randomUUID();
   if(options.sourceId?.startsWith('browser:')){const source=bridge.source(options.sourceId);if(!source)throw new Error('Share this source in the browser picker again.');if(options.sourceAudio&&source.audioScope!==source.kind)throw new Error('Share this source with audio enabled in the browser picker.');}
   else if(options.sourceId&&!options.sourceId.startsWith('screen:'))throw new Error('Choose a window through the Window picker.');
   if(options.sourceAudio&&!options.sourceId?.startsWith('browser:'))throw new Error('Choose a shared tab/window for source audio.');

@@ -238,6 +238,15 @@ export function Settings({ state }: { state: DesktopState }) {
           title="Recording & streaming"
           description="Free local caption models, with clear streaming and phrase-caption capabilities."
         >
+          <div className="toggle-row">
+            <Toggle
+              label="Enable live captions for recordings"
+              value={s.recordingLiveCaptions}
+              onChange={(value) =>
+                state.setSettings({ ...s, recordingLiveCaptions: value })
+              }
+            />
+          </div>
           <div className="form-grid two-columns">
             <Field label="Recording folder">
               <div className="input-button">
@@ -363,16 +372,19 @@ export function Settings({ state }: { state: DesktopState }) {
             />
           </div>
           <p className="settings-help">
-            System audio starts on for entire-screen and audio-only recording,
-            and off for windows and tabs. Change it in recording setup when
-            needed; system audio and source audio are mutually exclusive.
-            Download streaming models in Models before selecting them. NVIDIA
-            Nemotron Streaming 0.6B INT8 provides live captions. Auto prefers a
-            compatible NVIDIA runtime and falls back to CPU. Phi-4 Mini runs
-            meeting AI locally; Poe, OpenAI, OpenRouter and Claude use the API
-            keys configured above. File transcription requires voice detection
-            support and, when enabled, alignment support for the spoken
-            language. Prepare these in Models before transcribing.
+            The live captions switch applies to new recordings. Turning it off
+            also skips automatic meeting notes; saved-file transcription remains
+            available. System audio starts on for entire-screen and audio-only
+            recording, and off for windows and tabs. Change it in recording
+            setup when needed; system audio and source audio are mutually
+            exclusive. Download streaming models in Models before selecting
+            them. NVIDIA Nemotron Streaming 0.6B INT8 provides live captions.
+            Auto prefers a compatible NVIDIA runtime and falls back to CPU.
+            Phi-4 Mini runs meeting AI locally; Poe, OpenAI, OpenRouter and
+            Claude use the API keys configured above. File transcription
+            requires voice detection support and, when enabled, alignment
+            support for the spoken language. Prepare these in Models before
+            transcribing.
           </p>
         </Card>
       </div>
