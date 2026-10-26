@@ -175,6 +175,7 @@ async function isolatedDocument<T>(
 ) {
   const w = new BrowserWindow({
     show: false,
+    skipTaskbar: true,
     webPreferences: {
       sandbox: true,
       nodeIntegration: false,

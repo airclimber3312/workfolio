@@ -321,7 +321,9 @@ app.whenReady().then(async () => {
     window!.webContents.once('will-prevent-unload',event=>event.preventDefault());window!.webContents.reload();
   }});
   const createWindow = () => {
-    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, plugins: true, backgroundThrottling:false}});
+    const icon = app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico');
+    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon, backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, plugins: true, backgroundThrottling:false}});
+    if (process.platform === 'win32') window.setAppDetails({appId:'local.meetingtranscriber.desktop',appIconPath:icon,appIconIndex:0,relaunchDisplayName:'Workfolio',relaunchCommand:app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.once('ready-to-show',()=>{window?.show();window?.focus();});
     window.webContents.on('will-navigate', event => event.preventDefault());
