@@ -9,6 +9,23 @@ from backend.core.errors import friendly_error
 
 _check_lock = threading.Lock()
 
+
+def gpu_fixes(result):
+    if not result['nvidiaDetected']:
+        return ['No usable NVIDIA driver was detected. Install the NVIDIA display driver if this computer has an NVIDIA GPU.']
+    fixes = []
+    runtimes = result['cudaRuntimes']
+    if not runtimes['torch'] and result['packages']['torch']['working']:
+        if result.get('cudaVersion') is None:
+            fixes.append('PyTorch is a CPU-only build. Install the matching CUDA-enabled PyTorch wheel and rebuild the packaged backend to use the GPU for speaker detection, alignment and local AI. A newer NVIDIA driver alone cannot add CUDA to a CPU-only wheel.')
+        else:
+            fixes.append('PyTorch includes CUDA but cannot initialize this GPU. Check its reported error and the NVIDIA driver compatibility for the bundled CUDA runtime.')
+    if not runtimes['transcription']:
+        fixes.append('File transcription cannot initialize CTranslate2 CUDA. Check its package error and CUDA/cuDNN libraries; Auto will use CPU for file transcription.')
+    if not runtimes['live'] and result['packages']['sherpa-onnx']['working']:
+        fixes.append('Live captions use a CPU-only sherpa-onnx wheel. Install its CUDA-enabled wheel and rebuild the packaged backend to enable GPU live captions.')
+    return fixes
+
 def check(settings):
     # Concurrent imports of Torch/WhisperX native libraries can deadlock.
     with _check_lock:
@@ -46,8 +63,11 @@ def _check(settings):
                 result['cudaRuntimes']['torch']=result['cuda']
                 result['cudaVersion'] = imported.version.cuda
                 if result['cuda']:
-                    free, total = imported.cuda.mem_get_info()
-                    result['gpu'] = {'name': imported.cuda.get_device_name(0), 'total': total, 'free': free}
+                    try:
+                        free, total = imported.cuda.mem_get_info()
+                        result['gpu'] = {'name': imported.cuda.get_device_name(0), 'total': total, 'free': free}
+                    except (RuntimeError, OSError):
+                        pass
             if package == 'ctranslate2':
                 result['computeTypes']['cpu'] = sorted(imported.get_supported_compute_types('cpu'))
                 if imported.get_cuda_device_count():
@@ -62,8 +82,7 @@ def _check(settings):
             item['error'] = friendly_error(error)
             result['fixes'].append(f'{package}: {item["error"]}')
         result['packages'][package] = item
-    if not result['cuda']:
-        result['fixes'].append(('NVIDIA hardware is detected, but the bundled PyTorch runtime cannot use its driver. Update the NVIDIA display driver; installing a different CUDA toolkit alone does not change the bundled runtime. ' if result['nvidiaDetected'] else 'No usable NVIDIA driver was detected. Install the NVIDIA display driver if this computer has an NVIDIA GPU. ')+'Auto uses CPU when a runtime cannot initialize. Live captions, file transcription and speaker detection use separate GPU runtimes; see the checks above.')
+    result['fixes'].extend(gpu_fixes(result))
     try:
         from faster_whisper.utils import available_models
         from faster_whisper.tokenizer import _LANGUAGE_CODES

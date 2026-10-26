@@ -1,14 +1,34 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
-from backend.runtime.gpu import torch_device
+from backend.runtime.gpu import _nvidia_smi, torch_device
+from backend.runtime.system_check import gpu_fixes
 from backend.transcription.service import device_settings
 from backend.storage.support import alignment_ready
 
 class PortabilityTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows driver path')
+    def test_nvidia_smi_uses_standard_windows_location_when_path_omits_it(self):
+        with tempfile.TemporaryDirectory() as root:
+            binary=Path(root)/'System32'/'nvidia-smi.exe'
+            binary.parent.mkdir()
+            binary.touch()
+            with patch('backend.runtime.gpu.shutil.which',return_value=None),patch.dict('os.environ',{'SystemRoot':root}):
+                self.assertEqual(_nvidia_smi(),str(binary))
+
+    def test_gpu_diagnostics_distinguish_cpu_wheels_from_driver(self):
+        result={'nvidiaDetected':True,'cudaVersion':None,'cudaRuntimes':{'torch':False,'transcription':True,'live':False},'packages':{'torch':{'working':True},'sherpa-onnx':{'working':True}}}
+        fixes=gpu_fixes(result)
+        self.assertTrue(any('CPU-only build' in fix for fix in fixes))
+        self.assertTrue(any('CPU-only sherpa-onnx' in fix for fix in fixes))
+        self.assertFalse(any('CTranslate2' in fix for fix in fixes))
+        result['cudaRuntimes']={'torch':True,'transcription':True,'live':True}
+        self.assertEqual(gpu_fixes(result),[])
+
     def test_transcription_cuda_does_not_depend_on_torch_cuda(self):
         ct=SimpleNamespace(get_cuda_device_count=lambda:1,get_supported_compute_types=lambda device:{'float16','int8','float32'})
         with patch.dict('sys.modules',{'ctranslate2':ct,'torch':SimpleNamespace(cuda=SimpleNamespace(is_available=lambda:False))}):
