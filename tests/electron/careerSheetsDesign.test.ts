@@ -69,7 +69,7 @@ it("counts only Applied jobs in a selectable one/two-week payment period, includ
   expect(biweekly.days.at(-1)?.date).toBe("2026-10-23");
   expect(displayDate("2026-10-09")).toBe("10/9/2026");
 });
-it("excludes only red or struck-through application links in rich clipboard data and accepts headerless fifteen-column rows", () => {
+it("marks red or struck-through application links without dropping copied rows in rich clipboard data and accepts headerless fifteen-column rows", () => {
   const p = profile(),
     a = job(p.id, "2026-10-12"),
     b = job(p.id, "2026-10-12"),
@@ -96,8 +96,11 @@ it("excludes only red or struck-through application links in rich clipboard data
     [],
     { excluded },
   );
-  expect(imported).toHaveLength(1);
-  expect(imported[0].url).toBe(c.url);
+  expect(imported).toHaveLength(3);
+  expect(imported.filter((row) => row.excluded).map((row) => row.url)).toEqual([
+    a.url,
+    b.url,
+  ]);
 });
 it("converts supplied Apps Script placeholders without executing script and repeats all profile employment entries", () => {
   const original =
@@ -135,5 +138,5 @@ it("converts supplied Apps Script placeholders without executing script and repe
     expect(html).toContain("Correct School");
     expect(html).not.toContain("Wrong school");
   }
-  expect(privateSchema.parse({ ssn: "000-00-0059" }).ssn).toBe("0059");
+  expect(privateSchema.parse({ ssn: "000-00-0059" }).ssn).toBe("000000059");
 });

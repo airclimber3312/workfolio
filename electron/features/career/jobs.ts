@@ -1,4 +1,6 @@
+import { isHttpsJobLink } from "../../../shared/careerRules";
 import https from "node:https";
+import http from "node:http";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { CareerApplication, CareerProfile } from "../../../shared/career";
@@ -27,7 +29,7 @@ export function blockedReason(
     return "Blacklisted company" + (block.reason ? ": " + block.reason : "");
   if (
     a.stack &&
-    p.allowedStacks.length &&
+    (p.stacksConfigured || p.allowedStacks.length) &&
     !p.allowedStacks.some((s) =>
       a.stack.toLowerCase().startsWith(s.toLowerCase()),
     )
@@ -85,12 +87,14 @@ export async function fetchJobPage(
 ): Promise<{ status: number; text: string; url: string }> {
   const u = new URL(raw);
   if (
-    u.protocol !== "https:" ||
+    !["http:", "https:"].includes(u.protocol) ||
     u.username ||
     u.password ||
-    (u.port && u.port !== "443")
+    (u.port && u.port !== (u.protocol === "http:" ? "80" : "443"))
   )
-    throw new Error("Job links must use public HTTPS addresses on port 443.");
+    throw new Error(
+      "Job links must use public HTTP or HTTPS addresses on their standard ports.",
+    );
   const addresses = await lookup(u.hostname.replace(/^\[|\]$/g, ""), {
     all: true,
   });
@@ -104,7 +108,7 @@ export async function fetchJobPage(
     text: string;
     location?: string;
   }>((resolve, reject) => {
-    const request = https.get(
+    const request = (u.protocol === "http:" ? http : https).get(
       u,
       {
         headers: {
@@ -210,6 +214,13 @@ export async function validateApplication(
       validityReason: "No job link.",
       checkedAt,
     };
+  if (!isHttpsJobLink(a.url))
+    return {
+      ...a,
+      validity: "Invalid",
+      validityReason: "Application Link is not a valid HTTPS URL.",
+      checkedAt,
+    };
   try {
     const page = await fetchJobPage(a.url),
       text = pageText(page.text);
@@ -252,6 +263,7 @@ export async function validateApplication(
       stack,
       ...(salary && a.salarySource !== "Manual"
         ? {
+            salaryText: "",
             salaryMin: salary.min,
             salaryMax: salary.max,
             salaryPeriod: salary.period,

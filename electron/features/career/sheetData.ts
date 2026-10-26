@@ -1,3 +1,4 @@
+import { importedBirthday } from "../../../shared/careerIdentity";
 import type { CareerProfile } from "../../../shared/career";
 import type { CareerRepository } from "./repository";
 import { importLogRows, parseBlacklistRows } from "./tabular";
@@ -46,7 +47,7 @@ export function importSheetTables(
       noticeperiod: "noticePeriod",
       ssnlast4: "ssnLast4",
       ssn: "ssnLast4",
-      bidprompt: "tailoringPrompt",
+      bidprompt: "bidPrompt",
       ethnicity: "ethnicity",
       citystate: "city",
     },
@@ -98,22 +99,33 @@ export function importSheetTables(
     const privateRows = Object.fromEntries(
       info.map((row) => [key(row[0]), String(row[1] ?? "")]),
     );
+    const previousPrivate = repo.privateProfile(p.id);
     const privatePatch = {
-      ...("dob" in privateRows ? { dob: privateRows.dob } : {}),
+      ...("dob" in privateRows
+        ? { dob: importedBirthday(previousPrivate.dob, privateRows.dob) }
+        : {}),
       ...("password" in privateRows
         ? { applicationPassword: privateRows.password }
         : {}),
-      ...(patch.ssnLast4 !== undefined ? { ssn: String(patch.ssnLast4) } : {}),
+      ...(patch.ssnLast4 !== undefined &&
+      (String(patch.ssnLast4).replace(/\D/g, "").length > 4 ||
+        !previousPrivate.ssn)
+        ? { ssn: String(patch.ssnLast4) }
+        : {}),
     };
     const privateData = Object.keys(privatePatch).length
       ? { ...repo.privateProfile(p.id), ...privatePatch }
       : undefined;
+    if (typeof patch.ssnLast4 === "string")
+      patch.ssnLast4 = patch.ssnLast4.replace(/\D/g, "").slice(-4);
     repo.saveProfile(
       {
         ...p,
         ...patch,
         blacklist: blocks,
         allowedStacks: stacks,
+        stacksConfigured: true,
+        resumeTypes: stacks,
         lastSynced: Date.now(),
         syncError: "",
       },

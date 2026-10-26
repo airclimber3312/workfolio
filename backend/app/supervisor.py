@@ -18,7 +18,8 @@ from backend.media.ffmpeg import CREATE_NO_WINDOW
 
 reserve_stdout()
 _children = {}
-_guard = threading.Lock()
+_guard = threading.RLock()
+_shutdown = threading.Event()
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 _live_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 _model_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
@@ -61,6 +62,7 @@ def start(message):
     token = message.get('token')
     add_secret(token)
     with _guard:
+        if _shutdown.is_set():raise ValueError('Backend is shutting down.')
         if job_id in _children:
             raise ValueError('Job is already running.')
         child = subprocess.Popen(command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', creationflags=CREATE_NO_WINDOW, start_new_session=os.name != 'nt')
@@ -68,6 +70,23 @@ def start(message):
     import json
     child.stdin.write(json.dumps(message) + '\n')
     child.stdin.close()
+
+    from backend.runtime.inference_watchdog import InferenceWatchdog
+    watchdog=InferenceWatchdog(message.get('settings',{}))
+    stopped=threading.Event()
+    stalled={}
+
+    def monitor():
+        while not stopped.wait(1):
+            if child.poll() is not None:return
+            update=watchdog.poll()
+            if not update:continue
+            if update['action']=='heartbeat':emit(update['event']);continue
+            with _guard:
+                if _children.get(job_id) is not child:return
+                stalled.update(update)
+            terminate(child)
+            return
 
     def forward_errors():
         for line in child.stderr:
@@ -78,17 +97,30 @@ def start(message):
         try:
             for line in child.stdout:
                 event = decode(line)
+                watchdog.update(event)
                 if event.get('type') in ('complete', 'error'):
                     terminal = True
                 emit(event)
+            stopped.set()
             code = child.wait()
             with _guard:
-                owned = _children.pop(job_id, None)
+                owned = _children.pop(job_id, None) if _children.get(job_id) is child else None
+                if owned and not terminal and stalled and not _shutdown.is_set():
+                    if stalled['action']=='cpu':
+                        event=stalled['event']
+                        emit({'type':'progress','jobId':job_id,'stage':'transcription','progress':event.get('progress',.2),'message':'GPU made no inference progress for 5 minutes; restarting isolated worker on CPU using cached models.','cacheKey':event.get('cacheKey')})
+                        replacement={**message,'settings':{**message.get('settings',{}),'device':'cpu','computeType':'auto'},'cacheKey':event.get('cacheKey') or message.get('cacheKey')}
+                        start(replacement)
+                    else:
+                        emit({'type':'error','jobId':job_id,'message':'CUDA made no inference progress for 5 minutes. The worker was stopped. Choose Auto or CPU and retry; no model downloads occurred.'})
+                    return
             if owned and not terminal:
                 emit({'type': 'error', 'jobId': job_id, 'message': f'Backend worker stopped unexpectedly (exit {code}). Cached stages can be retried.'})
         except Exception as error:
+            stopped.set()
             emit({'type': 'error', 'jobId': job_id, 'message': friendly_error(error)})
 
+    threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=forward_errors, daemon=True).start()
     threading.Thread(target=forward, daemon=True).start()
 
@@ -201,7 +233,10 @@ def main():
             except Exception as error:
                 emit({'type': 'error', 'message': friendly_error(error), 'details': redact(traceback.format_exc())})
     finally:
-        for child in list(_children.values()):
+        _shutdown.set()
+        with _guard:
+            remaining=list(_children.values());_children.clear()
+        for child in remaining:
             terminate(child)
         _executor.shutdown(wait=True, cancel_futures=True)
         _live_executor.shutdown(wait=True, cancel_futures=True)

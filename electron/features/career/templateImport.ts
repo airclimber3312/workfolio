@@ -50,6 +50,8 @@ export function normalizeTemplate(input: string, kind: "resume" | "cover") {
   }
   const aliases: Record<string, string> = {
     candidateName: "name",
+    title: "jobTitle",
+    todayText: "today",
     location: "location",
     summaryHtml: "summary",
     techStackHtml: "skillLines",
@@ -58,6 +60,10 @@ export function normalizeTemplate(input: string, kind: "resume" | "cover") {
     email: "email",
     phone: "phone",
   };
+  html = html.replace(
+    /<\?\s*if\s*\(data\.(linkedin|github)\)\s*\{\s*\?>([\s\S]*?)<\?\s*\}\s*\?>/g,
+    "$2",
+  );
   html = html.replace(
     /<\?[!=]+\s*data\.([\w]+)\s*\?>/g,
     (_, key: string) => "{{" + (aliases[key] || key) + "}}",
@@ -72,7 +78,7 @@ export function normalizeTemplate(input: string, kind: "resume" | "cover") {
       "$1{{name}}$2",
     );
   if (
-    !/\{\{(content|resume|coverLetter|coverLetterBody|experience)\}\}/.test(
+    !/\{\{(content|resume|coverLetter|coverLetterBody|experience|observeAiInvestigationHtml)\}\}/.test(
       html,
     )
   )

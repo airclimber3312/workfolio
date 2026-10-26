@@ -1,72 +1,92 @@
-import { leaveSheetEditor } from "./useUnsavedSheet";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshCw, Plus, ExternalLink, Square } from "lucide-react";
 import type {
   CareerBatchSnapshot,
   CareerSnapshot,
   CareerProfile,
-  SheetActionResult,
+  CareerChoices,
 } from "../../../../shared/career";
+import { defaultResumeTypes, applyStatuses } from "../../../../shared/career";
 import type { DesktopState } from "../../hooks/useDesktop";
-import { GoogleAccount, SheetSetup, type Perform } from "./SheetSetup";
+import { SheetSetup, type Perform } from "./SheetSetup";
+import { ProfileEditor } from "./ProfileEditor";
+import { BatchWorkspace } from "./BatchWorkspace";
+import { profileToday } from "../../../../shared/careerWorkbook";
 import { SheetJobs } from "./SheetJobs";
-import { SheetInfo, SheetBlacklists, SheetAI } from "./SheetEditors";
+import { SheetBlacklists, SheetAI } from "./SheetEditors";
+import { leaveSheetEditor, useUnsavedSheet } from "./useUnsavedSheet";
 import "../../styles/career.css";
-const tabs = [
-  ["jobs", "Jobs & generation"],
+const sections = [
+  ["links", "Links"],
   ["overview", "Overview"],
-  ["blacklists", "Blacklists"],
-  ["info", "Profile info"],
+  ["blacklist", "Blacklist & eligibility"],
+  ["profile", "Profile"],
   ["ai", "AI & templates"],
-] as const;
-export function CareerWorkspace({ state }: { state: DesktopState }) {
+];
+export function CareerWorkspace({
+  state,
+  visible = true,
+}: {
+  state: DesktopState;
+  visible?: boolean;
+}) {
   const [snapshot, setSnapshot] = useState<CareerSnapshot>(),
     [batch, setBatch] = useState<CareerBatchSnapshot>(),
     [current, setCurrent] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
-    [tab, setTab] = useState("jobs"),
+    [mode, setMode] = useState("batch"),
+    [section, setSection] = useState("links"),
     [busy, setBusy] = useState(false),
+    [busyView, setBusyView] = useState(""),
+    [loading, setLoading] = useState(""),
     [editing, setEditing] = useState<CareerProfile | null | undefined>(),
-    [results, setResults] = useState<SheetActionResult[]>([]),
-    [common, setCommon] = useState(""),
-    [commonDirty, setCommonDirty] = useState(false);
+    [results, setResults] = useState<string[]>([]),
+    [editorEpoch, setEditorEpoch] = useState(0),
+    [linksDate, setLinksDate] = useState(() =>
+      profileToday({
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
+    );
+  const viewKey = mode + ":" + current + ":" + section;
+  const viewRef = useRef(viewKey);
+  viewRef.current = viewKey;
   const currentRef = useRef(""),
-    initialized = useRef(false),
     alive = useRef(true),
     working = useRef(false),
-    autoRead = useRef(false);
+    pendingOverview = useRef(""),
+    initialized = useRef(false);
   const refresh = useCallback(async () => {
     const requested = currentRef.current;
-    const [all, summary] = await Promise.all([
-      window.desktop.careerSnapshot(currentRef.current || undefined),
+    const [snap, queue] = await Promise.all([
+      window.desktop.careerSnapshot(requested || undefined),
       window.desktop.careerBatchSnapshot(),
     ]);
     if (!alive.current || requested !== currentRef.current) return;
     if (!initialized.current) {
       initialized.current = true;
-      setSelected(all.profiles.filter((p) => p.sheetId).map((p) => p.id));
+      setSelected(snap.profiles.filter((p) => p.sheetId).map((p) => p.id));
     }
-    const id = all.profiles.some((p) => p.id === currentRef.current)
-      ? currentRef.current
-      : all.profiles[0]?.id || "";
-    if (id !== currentRef.current) {
-      currentRef.current = id;
-      setCurrent(id);
-      const next = await window.desktop.careerSnapshot(id || undefined);
-      if (!alive.current || currentRef.current !== id) return;
-      setSnapshot(next);
-    } else setSnapshot(all);
-    setBatch(summary);
+    const id = snap.profiles.some((p) => p.id === requested)
+      ? requested
+      : snap.profiles[0]?.id || "";
+    currentRef.current = id;
+    setCurrent(id);
+    setSnapshot(
+      id !== requested
+        ? await window.desktop.careerSnapshot(id || undefined)
+        : snap,
+    );
+    setBatch(queue);
   }, []);
   const perform: Perform = useCallback(
     async (message, action) => {
       if (working.current) return;
       working.current = true;
+      setBusyView(viewRef.current);
       setBusy(true);
       try {
         state.setError("");
-        const value = await action();
-        if (typeof value === "string" && value) state.setNotice(value);
+        const result = await action();
+        if (typeof result === "string" && result) state.setNotice(result);
         else if (message) state.setNotice(message);
       } catch (error) {
         state.setError(
@@ -79,6 +99,7 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
       } finally {
         working.current = false;
         setBusy(false);
+        setLoading("");
       }
     },
     [refresh],
@@ -91,359 +112,542 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
     };
   }, [refresh]);
   useEffect(() => {
-    const timer = setInterval(() => {
-      void window.desktop
-        .careerBatchSnapshot()
-        .then((value) => {
-          if (!alive.current) return;
-          setBatch((previous) => {
-            if (previous?.running && !value.running) void refresh();
-            return value;
-          });
-        })
-        .catch(() => {});
-    }, 1500);
+    const timer = setInterval(
+      () =>
+        void window.desktop
+          .careerBatchSnapshot(false)
+          .then((queue) => {
+            if (!alive.current) return;
+            setBatch((previous) => {
+              const membershipsChanged =
+                previous &&
+                JSON.stringify(
+                  Object.entries(previous.sheets || {}).map(([id, sheet]) => [
+                    id,
+                    sheet.applicationIds,
+                  ]),
+                ) !==
+                  JSON.stringify(
+                    Object.entries(queue.sheets || {}).map(([id, sheet]) => [
+                      id,
+                      sheet.applicationIds,
+                    ]),
+                  );
+              if ((previous?.running && !queue.running) || membershipsChanged)
+                void refresh();
+              const updates = new Map(
+                (queue.updatedApplications || []).map((a) => [a.id, a]),
+              );
+              return {
+                ...queue,
+                applications: (previous?.applications || []).map(
+                  (a) => updates.get(a.id) || a,
+                ),
+              };
+            });
+          })
+          .catch(() => {}),
+      1500,
+    );
     return () => clearInterval(timer);
   }, [refresh]);
   useEffect(() => {
-    if (!commonDirty)
-      setCommon((snapshot?.profiles[0]?.globalBlacklist || []).join("\n"));
-  }, [snapshot?.profiles[0]?.globalBlacklist.join("\n"), commonDirty]);
-  const linked = snapshot?.profiles.filter((p) => p.sheetId) || [],
-    targets = (snapshot?.profiles || []).filter(
-      (p) => selected.includes(p.id) && p.sheetId,
-    ),
-    profile = snapshot?.profiles.find((p) => p.id === current),
-    disabled = busy || !!batch?.running;
-  const read = async (ids: string[]) => {
-    const result = await window.desktop.careerRefreshSheets(ids);
-    setResults(result);
-    await refresh();
-    return result.some((r) => r.error)
-      ? "Some Google Sheets could not be read. See the per-profile results."
-      : "Selected Google Sheets refreshed.";
-  };
+    if (visible && snapshot && mode === "profile" && section === "overview")
+      freshOverview(currentRef.current);
+  }, [visible]);
   useEffect(() => {
-    if (
-      snapshot?.config.serviceAccountEmail &&
-      linked.length &&
-      !autoRead.current
-    ) {
-      autoRead.current = true;
-      void perform("", () => read(linked.map((p) => p.id)));
+    if (!busy && pendingOverview.current) {
+      const id = pendingOverview.current;
+      pendingOverview.current = "";
+      if (
+        snapshot &&
+        mode === "profile" &&
+        section === "overview" &&
+        current === id
+      )
+        freshOverview(id);
     }
-  }, [snapshot?.config.serviceAccountEmail, linked.length]);
-  if (!snapshot)
-    return <section className="card">Loading Google Sheet profiles...</section>;
+  }, [busy]);
+  if (!snapshot) return <section className="card">Loading profiles...</section>;
+  const profile = snapshot.profiles.find((p) => p.id === current),
+    targets = snapshot.profiles.filter((p) => selected.includes(p.id)),
+    disabled = busy || !!batch?.running;
+  const choices = snapshot.config.choices || {
+    resumeTypes: defaultResumeTypes,
+    applyStatuses: [...applyStatuses],
+  };
+  const go = (nextMode: string, id?: string) => {
+    if (!leaveSheetEditor()) return;
+    setMode(nextMode);
+    if (id) {
+      currentRef.current = id;
+      setCurrent(id);
+      const p = snapshot.profiles.find((p) => p.id === id);
+      if (p) setLinksDate(profileToday(p));
+      if (section === "overview" && !busy) freshOverview(id);
+      else {
+        if (section === "overview") pendingOverview.current = id;
+        void refresh();
+      }
+    }
+  };
+  const freshOverview = (id: string) => {
+    setSnapshot((previous) =>
+      previous
+        ? {
+            ...previous,
+            sheet: previous.sheet
+              ? { ...previous.sheet, overview: [] }
+              : undefined,
+          }
+        : previous,
+    );
+    setLoading("Refreshing Overview");
+    void perform("", async () => {
+      await window.desktop.careerRefreshTab(id, "Overview");
+      await refresh();
+    });
+  };
+  const syncTab = () => {
+    if (!profile || !leaveSheetEditor()) return;
+    const tab =
+      section === "overview"
+        ? "Overview"
+        : section === "blacklist"
+          ? "Blacklist"
+          : section === "links"
+            ? "Links"
+            : "Info";
+    setLoading("Refreshing " + profile.name + " / " + tab);
+    void perform(tab + " refreshed.", async () => {
+      if (tab === "Links" && linksDate)
+        await window.desktop.careerSyncDate(profile.id, linksDate);
+      else await window.desktop.careerRefreshTab(profile.id, tab);
+      await refresh();
+      setEditorEpoch((v) => v + 1);
+    });
+  };
   return (
     <div className="native-career">
       <header className="native-workspace-heading">
-        <div>
-          <span className="eyebrow">GOOGLE SHEETS WORKSPACE</span>
-          <h2>One workflow. Every profile.</h2>
-          <p>
-            Your four-tab Google Sheets are the source of truth. Resume and
-            cover-letter files go to Google Drive.
-          </p>
-        </div>
+        <h2>Profiles & jobs</h2>
         <button
-          className="primary"
           disabled={disabled}
           onClick={() => {
             if (leaveSheetEditor()) setEditing(null);
           }}
         >
-          <Plus size={16} />
           Link profile
         </button>
       </header>
-      <GoogleAccount
-        config={snapshot.config}
-        busy={disabled}
-        perform={perform}
-        refresh={refresh}
-      />
-      <section className="card native-profile-list">
-        <div className="native-section-heading">
-          <div>
-            <h2>Profiles</h2>
-            <p>
-              Select every sheet that should receive links or batch actions.
-            </p>
-          </div>
-          <div className="button-row">
-            <button
-              disabled={disabled || !linked.length}
-              onClick={() => setSelected(linked.map((p) => p.id))}
-            >
-              Select all profiles
-            </button>
-            <button
-              disabled={disabled || !selected.length}
-              onClick={() => void perform("", () => read(selected))}
-            >
-              <RefreshCw size={15} />
-              Read selected Google Sheets
-            </button>
-          </div>
-        </div>
-        {!snapshot.profiles.length && (
-          <div className="native-empty">
-            <h3>Link your first Google Sheet</h3>
-            <p>
-              Import the service-account key, then provide this profile's sheet
-              and Drive folder.
-            </p>
-            <button
-              disabled={disabled}
-              onClick={() => {
-                if (leaveSheetEditor()) setEditing(null);
-              }}
-            >
-              Link first profile
-            </button>
-          </div>
-        )}
-        {snapshot.profiles.map((p) => (
-          <div
-            className={
-              "native-profile-row " + (p.id === current ? "current" : "")
-            }
-            key={p.id}
-          >
-            <label className="native-check">
-              <input
-                aria-label={"Select profile " + (p.preferredName || p.name)}
-                type="checkbox"
-                disabled={disabled || !p.sheetId}
-                checked={selected.includes(p.id)}
-                onChange={(e) =>
-                  setSelected((previous) =>
-                    e.target.checked
-                      ? [...previous, p.id]
-                      : previous.filter((id) => id !== p.id),
-                  )
-                }
-              />
-              <b>{p.preferredName || p.name}</b>
-            </label>
-            <span className="native-profile-source">
-              {p.sheetId
-                ? "Google Sheet linked"
-                : "Link a Google Sheet to continue"}
-              {p.syncError && (
-                <small className="warning-text">{p.syncError}</small>
-              )}
-            </span>
-            <button
-              disabled={disabled}
-              onClick={() => {
-                if (!leaveSheetEditor()) return;
-                currentRef.current = p.id;
-                setCurrent(p.id);
-                void refresh();
-              }}
-            >
-              View profile
-            </button>
-            <button
-              disabled={disabled}
-              onClick={() => {
-                if (leaveSheetEditor()) setEditing(p);
-              }}
-            >
-              Edit links
-            </button>
-            {p.sheetId && snapshot.config.googleClientId && (
-              <button
-                disabled={disabled}
-                onClick={() =>
-                  void perform("Google user connected.", async () => {
-                    await window.desktop.careerSheet(p.id, "connect");
-                    await refresh();
-                  })
-                }
-              >
-                Connect Google user
-              </button>
-            )}
-            {p.sheetId && (
-              <button
-                onClick={() =>
-                  void perform("", () =>
-                    window.desktop.careerOpenUrl(
-                      "https://docs.google.com/spreadsheets/d/" +
-                        p.sheetId +
-                        "/edit",
-                    ),
-                  )
-                }
-              >
-                <ExternalLink size={14} />
-                Open Sheet
-              </button>
-            )}
-          </div>
-        ))}
-      </section>
-      {!!results.length && (
-        <section
-          className="card native-operation-results"
-          aria-label="Google Sheets results"
-        >
-          {results.map((result) => (
-            <p
-              key={result.profileId}
-              className={result.error ? "warning-text" : ""}
-            >
-              <b>
-                {snapshot.profiles.find((p) => p.id === result.profileId)
-                  ?.preferredName ||
-                  snapshot.profiles.find((p) => p.id === result.profileId)
-                    ?.name}
-                :
-              </b>{" "}
-              {result.message}
-            </p>
-          ))}
-        </section>
-      )}
       <nav
-        className="native-profile-tabs"
-        aria-label="Google Sheet profile sections"
+        className="native-profile-tabs career-main-tabs"
+        aria-label="Workspace views"
       >
-        {tabs.map(([id, label]) => (
+        <button
+          className={mode === "batch" ? "active" : ""}
+          onClick={() => go("batch")}
+        >
+          Batch workspace
+        </button>
+        <button
+          className={mode === "shared" ? "active" : ""}
+          onClick={() => go("shared")}
+        >
+          Shared lists
+        </button>
+        {snapshot.profiles.map((p) => (
           <button
-            key={id}
-            className={tab === id ? "active" : ""}
-            onClick={() => {
-              if (leaveSheetEditor()) setTab(id);
-            }}
+            key={p.id}
+            aria-label={"Open profile " + (p.preferredName || p.name)}
+            className={mode === "profile" && current === p.id ? "active" : ""}
+            onClick={() => go("profile", p.id)}
           >
-            {label}
+            {p.preferredName || p.name}
           </button>
         ))}
       </nav>
-      {tab === "jobs" && (
-        <SheetJobs
-          profiles={targets}
-          applications={(batch?.applications || []).filter((a) =>
-            selected.includes(a.profileId),
+      <div
+        className="career-sheet-surface"
+        aria-busy={busy && busyView === viewKey}
+      >
+        {busy && busyView === viewKey && (
+          <div
+            className="career-sheet-loading"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="career-loading-message">
+              <span className="career-spinner" />
+              <strong>{loading || "Saving changes..."}</strong>
+              <p>This sheet is busy. You can view another tab or profile.</p>
+            </div>
+          </div>
+        )}
+        <fieldset className="career-content-lock">
+          {mode === "batch" && (
+            <>
+              <section className="card">
+                <h3>Profiles included in batch actions</h3>
+                <div className="button-row">
+                  <label className="native-check">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all profiles"
+                      disabled={busy}
+                      checked={
+                        !!snapshot.profiles.length &&
+                        snapshot.profiles.every((p) => selected.includes(p.id))
+                      }
+                      onChange={(e) =>
+                        setSelected(
+                          e.target.checked
+                            ? snapshot.profiles.map((p) => p.id)
+                            : [],
+                        )
+                      }
+                    />
+                    All profiles
+                  </label>
+                  {snapshot.profiles.map((p) => (
+                    <label className="native-check" key={p.id}>
+                      <input
+                        type="checkbox"
+                        aria-label={
+                          "Select profile " + (p.preferredName || p.name)
+                        }
+                        disabled={busy}
+                        checked={selected.includes(p.id)}
+                        onChange={(e) =>
+                          setSelected((prev) =>
+                            e.target.checked
+                              ? [...prev, p.id]
+                              : prev.filter((id) => id !== p.id),
+                          )
+                        }
+                      />
+                      {p.preferredName || p.name}
+                    </label>
+                  ))}
+                </div>
+                <p>
+                  Generate documents and salaries, retry failures, run the
+                  workflow, or paste job rows into these profiles.
+                </p>
+              </section>
+              <BatchWorkspace
+                profiles={targets}
+                applications={(batch?.applications || []).filter((a) =>
+                  selected.includes(a.profileId),
+                )}
+                tasks={batch?.tasks || []}
+                busy={busy}
+                perform={perform}
+                refresh={refresh}
+                autoWorkflowAfterCopy={
+                  snapshot.config.batchAutoWorkflowAfterCopy
+                }
+              />
+            </>
           )}
-          tasks={batch?.tasks || []}
+          {mode === "shared" && (
+            <SharedLists
+              profiles={snapshot.profiles}
+              choices={choices}
+              busy={disabled}
+              perform={perform}
+              refresh={refresh}
+              onResults={setResults}
+            />
+          )}
+          {mode === "profile" && profile && (
+            <>
+              <div className="native-section-heading">
+                <h3>{profile.preferredName || profile.name}</h3>
+                <div className="button-row">
+                  <button disabled={disabled} onClick={syncTab}>
+                    Refresh{" "}
+                    {section === "overview"
+                      ? "Overview"
+                      : section === "links"
+                        ? linksDate
+                          ? "Links for " + linksDate
+                          : "all Links"
+                        : section === "blacklist"
+                          ? "Blacklist"
+                          : "Info"}
+                  </button>
+                  <button
+                    disabled={disabled}
+                    onClick={() => {
+                      if (leaveSheetEditor()) setEditing(profile);
+                    }}
+                  >
+                    Edit connection
+                  </button>
+                  <button
+                    onClick={() =>
+                      void perform("", () =>
+                        window.desktop.careerOpenUrl(
+                          "https://docs.google.com/spreadsheets/d/" +
+                            profile.sheetId +
+                            "/edit",
+                        ),
+                      )
+                    }
+                  >
+                    Open Google Sheet
+                  </button>
+                </div>
+              </div>
+              <nav
+                className="native-profile-tabs"
+                aria-label="Google Sheet profile sections"
+              >
+                {sections.map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={section === id ? "active" : ""}
+                    onClick={() => {
+                      if (leaveSheetEditor()) {
+                        setSection(id);
+                        if (id === "overview") {
+                          if (busy) pendingOverview.current = profile.id;
+                          else freshOverview(profile.id);
+                        }
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              {profile.syncError && <p role="alert">{profile.syncError}</p>}
+              {section === "links" && (
+                <SheetJobs
+                  key={profile.id}
+                  batchMode={false}
+                  selectedDate={linksDate}
+                  onDateChange={setLinksDate}
+                  profiles={[profile]}
+                  applications={(batch?.applications || []).filter(
+                    (a) => a.profileId === profile.id,
+                  )}
+                  tasks={batch?.tasks || []}
+                  busy={busy}
+                  perform={perform}
+                  refresh={refresh}
+                />
+              )}
+              {section === "overview" && (
+                <section className="card">
+                  <h3>Overview</h3>
+                  {snapshot.sheet?.overview.length ? (
+                    <div className="native-table-scroll">
+                      <table className="native-overview">
+                        <tbody>
+                          {snapshot.sheet.overview.map((row, i) => (
+                            <tr key={i}>
+                              {row.map((cell, j) => (
+                                <td key={j}>{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p>Refresh Overview to load this tab.</p>
+                  )}
+                </section>
+              )}
+              {section === "blacklist" && (
+                <SheetBlacklists
+                  key={profile.id + ":" + editorEpoch}
+                  profile={profile}
+                  resumeTypes={choices.resumeTypes}
+                  busy={disabled}
+                  perform={perform}
+                  refresh={refresh}
+                />
+              )}
+              {section === "profile" && (
+                <ProfileEditor
+                  key={profile.id + ":" + editorEpoch}
+                  profile={profile}
+                  choices={choices}
+                  busy={disabled}
+                  perform={perform}
+                  refresh={refresh}
+                />
+              )}
+              {section === "ai" && (
+                <SheetAI
+                  key={profile.id + ":" + editorEpoch}
+                  profile={profile}
+                  templates={snapshot.templates}
+                  busy={disabled}
+                  perform={perform}
+                  refresh={refresh}
+                />
+              )}
+              {section === "profile" && (
+                <button
+                  className="native-unlink"
+                  disabled={disabled}
+                  onClick={() =>
+                    void perform("", async () => {
+                      if (
+                        await window.desktop.careerDeleteProfile(profile.id)
+                      ) {
+                        setSelected((ids) =>
+                          ids.filter((id) => id !== profile.id),
+                        );
+                        currentRef.current = "";
+                        setCurrent("");
+                        setMode("batch");
+                        await refresh();
+                        return "Profile unlinked. Google Sheet and Drive files were preserved.";
+                      }
+                    })
+                  }
+                >
+                  Unlink profile
+                </button>
+              )}
+            </>
+          )}
+          {!!results.length && (
+            <details className="card">
+              <summary>Operation results</summary>
+              {results.map((r, i) => (
+                <p key={i}>{r}</p>
+              ))}
+            </details>
+          )}
+          {batch?.stopReason && (
+            <p className="warning-text" role="alert">
+              {batch.stopReason}
+            </p>
+          )}
+          {!!batch?.tasks.length && (
+            <section className="card">
+              <div className="native-section-heading">
+                <h3>Batch activity</h3>
+                {batch.running && (
+                  <button
+                    onClick={() =>
+                      void perform("", () => window.desktop.careerBatchCancel())
+                    }
+                  >
+                    Cancel running batch
+                  </button>
+                )}
+              </div>
+              {batch.tasks
+                .filter((t) =>
+                  mode === "batch"
+                    ? selected.includes(t.profileId)
+                    : t.profileId === current,
+                )
+                .slice(-50)
+                .reverse()
+                .map((t) => (
+                  <div className="native-task" key={t.id}>
+                    <b>
+                      {
+                        snapshot.profiles.find((p) => p.id === t.profileId)
+                          ?.preferredName
+                      }
+                    </b>
+                    <span>
+                      {(batch.applications || []).find(
+                        (a) => a.id === t.applicationId,
+                      )?.title || "Job"}
+                      {" / "}
+                      {t.action === "tailor"
+                        ? "Resume & cover letter"
+                        : t.action === "salary"
+                          ? "Salary"
+                          : t.action}
+                      {" / "}
+                      {t.stage || t.state} ({t.state})
+                      {t.attempt ? ` - attempt ${t.attempt}/4` : ""}
+                    </span>
+                    {t.error && <small>{t.error}</small>}
+                  </div>
+                ))}
+            </section>
+          )}
+        </fieldset>
+      </div>
+      {editing !== undefined && (
+        <SheetSetup
+          profile={editing || undefined}
           busy={disabled}
-          perform={perform}
-          refresh={refresh}
+          onClose={() => setEditing(undefined)}
+          onSave={(p) =>
+            void perform("Profile linked.", async () => {
+              await window.desktop.careerSaveProfile(p);
+              setEditing(undefined);
+              currentRef.current = p.id;
+              setCurrent(p.id);
+              setSelected((prev) => [...new Set([...prev, p.id])]);
+              await refresh();
+            })
+          }
         />
       )}
-      <div className="native-profile-context">
-        {tab !== "jobs" && (
+    </div>
+  );
+}
+function SharedLists({
+  profiles,
+  choices,
+  busy,
+  perform,
+  refresh,
+  onResults,
+}: {
+  profiles: CareerProfile[];
+  choices: CareerChoices;
+  busy: boolean;
+  perform: Perform;
+  refresh: () => Promise<void>;
+  onResults: (values: string[]) => void;
+}) {
+  const [common, setCommon] = useState(
+      (profiles[0]?.globalBlacklist || []).join("\n"),
+    ),
+    [temporary, setTemporary] = useState(
+      (profiles[0]?.blacklist || [])
+        .filter((b) => b.scope === "temporary")
+        .map((b) => b.company)
+        .join("\n"),
+    ),
+    [catalog, setCatalog] = useState(choices),
+    [commonDirty, setCommonDirty] = useState(false),
+    [catalogDirty, setCatalogDirty] = useState(false);
+  useUnsavedSheet(commonDirty || catalogDirty);
+  const lines = (text: string) => [
+    ...new Set(
+      text
+        .split("\n")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  ];
+  return (
+    <>
+      <section className="card">
+        <h3>Common company restrictions</h3>
+        <p>
+          Columns A and B are common to all profiles. Column C is edited inside
+          each profile's Blacklist tab.
+        </p>
+        <div className="native-info-grid">
           <label>
-            Editing profile
-            <select
-              aria-label="Current Google Sheet profile"
-              value={current}
-              disabled={disabled}
-              onChange={(e) => {
-                if (!leaveSheetEditor()) return;
-                currentRef.current = e.target.value;
-                setCurrent(e.target.value);
-                void refresh();
-              }}
-            >
-              {snapshot.profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.preferredName || p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {tab !== "jobs" && profile?.driveFolderId && (
-          <button
-            onClick={() =>
-              void perform("", () =>
-                window.desktop.careerOpenUrl(
-                  "https://drive.google.com/drive/folders/" +
-                    profile.driveFolderId,
-                ),
-              )
-            }
-          >
-            Open output folder
-          </button>
-        )}
-      </div>
-      {tab === "overview" && profile && (
-        <section className="card">
-          <div className="native-section-heading">
-            <div>
-              <h2>{profile.preferredName || profile.name} / Overview</h2>
-              <p>
-                Values from the first tab. Bidder-fee formulas remain in your
-                Google Sheet.
-              </p>
-            </div>
-            <button
-              disabled={disabled}
-              onClick={() => void perform("", () => read([profile.id]))}
-            >
-              Refresh Overview
-            </button>
-          </div>
-          {snapshot.sheet ? (
-            <div className="native-table-scroll">
-              <table className="native-overview">
-                <tbody>
-                  {snapshot.sheet.overview.map((row, index) => (
-                    <tr key={index}>
-                      {row.map((cell, column) => (
-                        <td key={column}>{cell}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p>Read this Google Sheet to load its Overview.</p>
-          )}
-        </section>
-      )}
-      {tab === "blacklists" && (
-        <>
-          <section className="card">
-            <div className="native-section-heading">
-              <div>
-                <h2>Common blacklist</h2>
-                <p>
-                  Column A, updated together in every selected profile sheet.
-                  Columns B, C and E remain profile-specific.
-                </p>
-              </div>
-              <button
-                className="primary"
-                disabled={disabled || !targets.length}
-                onClick={() =>
-                  void perform("", async () => {
-                    const result =
-                      await window.desktop.careerWriteCommonBlacklist(
-                        targets.map((p) => p.id),
-                        common
-                          .split("\n")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      );
-                    setResults(result);
-                    setCommonDirty(false);
-                    await refresh();
-                    return "Common blacklist update finished. See per-profile results.";
-                  })
-                }
-              >
-                Write common blacklist to {targets.length} Sheets
-              </button>
-            </div>
+            Common blacklist (column A)
             <textarea
               aria-label="Common blacklist companies"
               rows={9}
@@ -453,124 +657,88 @@ export function CareerWorkspace({ state }: { state: DesktopState }) {
                 setCommonDirty(true);
               }}
             />
-          </section>
-          {profile?.sheetId && (
-            <SheetBlacklists
-              key={profile.id}
-              profile={profile}
-              busy={disabled}
-              perform={perform}
-              refresh={refresh}
+          </label>
+          <label>
+            Common temporary blacklist (column B)
+            <textarea
+              aria-label="Common temporary blacklist companies"
+              rows={9}
+              value={temporary}
+              onChange={(e) => {
+                setTemporary(e.target.value);
+                setCommonDirty(true);
+              }}
             />
-          )}
-        </>
-      )}
-      {tab === "info" && profile?.sheetId && (
-        <SheetInfo
-          key={profile.id}
-          profile={profile}
-          busy={disabled}
-          perform={perform}
-          refresh={refresh}
-        />
-      )}{" "}
-      {tab === "ai" && profile?.sheetId && (
-        <SheetAI
-          key={profile.id}
-          profile={profile}
-          templates={snapshot.templates}
-          busy={disabled}
-          perform={perform}
-          refresh={refresh}
-        />
-      )}{" "}
-      {profile && tab !== "jobs" && !profile.sheetId && (
-        <section className="card">
-          <p>This saved profile needs a Google Sheet connection.</p>
-          <button onClick={() => setEditing(profile)}>Link Google Sheet</button>
-        </section>
-      )}
-      {!!batch?.tasks.length && (
-        <section className="card native-batch-activity">
-          <div className="native-section-heading">
-            <div>
-              <h2>Batch activity</h2>
-              <p>
-                Each profile writes to its own Google Sheet and Drive folder. A
-                failed job does not stop other profiles.
-              </p>
-            </div>
-            {batch.running && (
-              <button
-                onClick={() =>
-                  void perform("Stopping after current requests finish.", () =>
-                    window.desktop.careerBatchCancel(),
-                  )
-                }
-              >
-                <Square size={14} />
-                Stop pending jobs
-              </button>
-            )}
-          </div>
-          {batch.tasks
-            .slice(-80)
-            .reverse()
-            .map((task) => (
-              <div className="native-task" key={task.id}>
-                <b>
-                  {snapshot.profiles.find((p) => p.id === task.profileId)
-                    ?.preferredName ||
-                    snapshot.profiles.find((p) => p.id === task.profileId)
-                      ?.name}
-                </b>
-                <span>
-                  {task.action} / {task.state}
-                </span>
-                {task.error && (
-                  <small className="warning-text">{task.error}</small>
-                )}
-              </div>
-            ))}
-        </section>
-      )}
-      {profile && tab !== "jobs" && (
+          </label>
+        </div>
         <button
-          className="native-unlink"
-          disabled={disabled}
+          className="primary"
+          disabled={busy || !profiles.length}
           onClick={() =>
-            void perform("", async () => {
-              if (await window.desktop.careerDeleteProfile(profile.id)) {
-                setSelected((previous) =>
-                  previous.filter((id) => id !== profile.id),
-                );
-                currentRef.current = "";
-                await refresh();
-                return "Profile unlinked. Google Sheet and Drive files were preserved.";
-              }
-            })
-          }
-        >
-          Unlink this profile
-        </button>
-      )}
-      {editing !== undefined && (
-        <SheetSetup
-          profile={editing || undefined}
-          busy={disabled}
-          onClose={() => setEditing(undefined)}
-          onSave={(p) =>
-            void perform("Google Sheet linked and loaded.", async () => {
-              await window.desktop.careerSaveProfile(p);
-              setEditing(undefined);
-              setSelected((previous) => [...new Set([...previous, p.id])]);
-              currentRef.current = p.id;
-              setCurrent(p.id);
+            void perform("Common blacklists updated.", async () => {
+              const results = await window.desktop.careerWriteCommonBlacklist(
+                profiles.map((p) => p.id),
+                lines(common),
+                lines(temporary),
+              );
+              onResults(
+                results.map(
+                  (r) =>
+                    (profiles.find((p) => p.id === r.profileId)?.name ||
+                      "Profile") +
+                    ": " +
+                    r.message,
+                ),
+              );
+              setCommonDirty(false);
               await refresh();
             })
           }
-        />
-      )}
-    </div>
+        >
+          Save common blacklists to all profiles
+        </button>
+      </section>
+      <section className="card">
+        <h3>Shared choice catalogs</h3>
+        <p>
+          Add choices here once. Each profile selects its eligible resume types
+          and available apply statuses.
+        </p>
+        <div className="native-info-grid">
+          {(["resumeTypes", "applyStatuses"] as const).map((key) => (
+            <label key={key}>
+              {key === "resumeTypes" ? "Resume types" : "Apply statuses"}
+              <textarea
+                aria-label={
+                  "Shared " +
+                  (key === "resumeTypes" ? "resume types" : "apply statuses")
+                }
+                rows={12}
+                value={catalog[key].join("\n")}
+                onChange={(e) => {
+                  setCatalog({ ...catalog, [key]: e.target.value.split("\n") });
+                  setCatalogDirty(true);
+                }}
+              />
+            </label>
+          ))}
+        </div>
+        <button
+          disabled={busy}
+          onClick={() =>
+            void perform("Shared choices saved.", async () => {
+              await window.desktop.careerSaveChoices({
+                resumeTypes: lines(catalog.resumeTypes.join("\n")),
+                applyStatuses: lines(catalog.applyStatuses.join("\n")),
+              });
+              setCatalogDirty(false);
+              await refresh();
+            })
+          }
+        >
+          Save shared choices
+        </button>
+      </section>
+    </>
   );
 }

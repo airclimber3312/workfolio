@@ -1,0 +1,81 @@
+import { it, expect } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  saveGeneratedPdf,
+  saveProfilePdf,
+  profilePdfLocation,
+  validateOutputFolder,
+} from "../../electron/features/career/localOutput";
+it("writes PDFs atomically to the selected local folder with safe names", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "career-pdf-"));
+  try {
+    const file = await saveGeneratedPdf(
+      root,
+      "Company/Job:Resume",
+      Buffer.from("%PDF-fixture"),
+    );
+    expect(path.dirname(file)).toBe(root);
+    expect(await fs.readFile(file, "utf8")).toBe("%PDF-fixture");
+    await saveGeneratedPdf(
+      root,
+      "Company/Job:Resume",
+      Buffer.from("%PDF-replacement"),
+    );
+    expect(await fs.readFile(file, "utf8")).toBe("%PDF-replacement");
+    expect(
+      (await fs.readdir(root)).filter((name) => name.endsWith(".tmp")),
+    ).toEqual([]);
+    await expect(validateOutputFolder("")).rejects.toThrow(
+      "Select a local output folder",
+    );
+    await expect(validateOutputFolder(file)).rejects.toThrow("local folder");
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it("uses profile/date/company folders and the requested document names", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "career-layout-"));
+  try {
+    const profile = { name: "Aaron Lew", preferredName: "Aaron" };
+    const job = { date: "2026-10-23", company: "Acentra Health" };
+    const cover = await saveProfilePdf(
+      root,
+      profile,
+      job,
+      "cover",
+      Buffer.from("%PDF-cover"),
+    );
+    expect(path.relative(root, cover)).toBe(
+      path.join(
+        "Aaron Lew",
+        "2026_10_23",
+        "Acentra Health",
+        "AaroncCoverLetter.pdf",
+      ),
+    );
+    const resume = await saveProfilePdf(
+      root,
+      profile,
+      job,
+      "resume",
+      Buffer.from("%PDF-resume"),
+    );
+    expect(path.basename(resume)).toBe("AaroncResume.pdf");
+    expect(await fs.readFile(cover, "utf8")).toBe("%PDF-cover");
+    const unsafe = profilePdfLocation(
+      { name: "../Aaron", preferredName: "Aaron" },
+      { ...job, company: "../Company" },
+      "resume",
+    );
+    expect(
+      unsafe.folders.every(
+        (part) => !part.includes("/") && !part.includes("\\") && part !== "..",
+      ),
+    ).toBe(true);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

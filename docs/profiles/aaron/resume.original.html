@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+
+  <style>
+    @page {
+      size: letter;
+      margin: 0.55in 0.65in;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      color: #334155;
+    }
+
+    a {
+      color: #0f766e;
+      text-decoration: none;
+    }
+
+    .top {
+      border-top: 5px solid #0f766e;
+      border-bottom: 1px solid #cbd5e1;
+      padding: 20px 0 16px;
+      margin-bottom: 22px;
+    }
+
+    .name {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 34pt;
+      font-weight: 400;
+      line-height: 1.1;
+      letter-spacing: -1px;
+      color: #142d39;
+    }
+
+    .title {
+      margin-top: 9px;
+      font-size: 10pt;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: #0f766e;
+    }
+
+    .location-contact {
+      margin-top: 12px;
+      font-size: 9pt;
+      line-height: 1.8;
+      color: #526575;
+    }
+
+    .section {
+      margin-top: 20px;
+    }
+
+    .section-title {
+      margin: 0 0 10px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #cbd5e1;
+      color: #0f766e;
+      font-size: 8.5pt;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      page-break-after: avoid;
+    }
+
+    .summary {
+      margin: 0;
+      font-size: 10.5pt;
+      line-height: 1.6;
+    }
+
+    /* Original overall Skills section */
+    .skill-line {
+      padding: 4px 0;
+      border-bottom: 1px solid #edf1f4;
+      font-size: 9.5pt;
+    }
+
+    .skill-line strong {
+      color: #142d39;
+    }
+
+    .job {
+      margin-bottom: 19px;
+    }
+
+    .job-header {
+      border-left: 3px solid #0f766e;
+      padding-left: 10px;
+      margin-bottom: 7px;
+      color: #142d39;
+      font-size: 11pt;
+      font-weight: 700;
+      page-break-after: avoid;
+    }
+
+    .business-unit {
+      margin-top: 2px;
+      font-size: 9pt;
+      font-weight: 400;
+      color: #0f766e;
+    }
+
+    .job-right {
+      margin-top: 3px;
+      font-size: 8.5pt;
+      color: #526575;
+      font-weight: 400;
+    }
+
+    .company-note {
+      margin: 5px 0 9px;
+      font-size: 8pt;
+      color: #526575;
+    }
+
+    .project {
+      margin: 12px 0;
+    }
+
+    .project-label {
+      margin: 6px 0;
+      color: #243e4b;
+      font-size: 9.5pt;
+      font-weight: 700;
+      page-break-after: avoid;
+    }
+
+    /* Additional project-specific stack section */
+    .project-tech-stack {
+      margin: 5px 0 8px;
+      padding: 6px 9px;
+      background: #f1f6f5;
+      border-left: 2px solid #b5d6d0;
+      color: #405766;
+      font-size: 8.5pt;
+      line-height: 1.6;
+      page-break-after: avoid;
+      overflow-wrap: anywhere;
+    }
+
+    .project-tech-label {
+      font-weight: 700;
+      color: #0f766e;
+    }
+
+    ul {
+      margin: 7px 0 0 17px;
+      padding: 0;
+    }
+
+    li {
+      padding-left: 2px;
+      margin-bottom: 5px;
+      page-break-inside: avoid;
+    }
+
+    strong {
+      color: #243e4b;
+    }
+
+    p {
+      orphans: 3;
+      widows: 3;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="top">
+    <div class="name">
+      <?= data.candidateName ?>
+    </div>
+
+    <div class="title">
+      <?= data.title ?>
+    </div>
+
+    <div class="location-contact">
+      <?= data.location ?><br />
+
+      <?= data.email ?> | <?= data.phone ?>
+
+      <? if (data.linkedin) { ?>
+        | <a href="<?= data.linkedin ?>">LinkedIn</a>
+      <? } ?>
+
+      <? if (data.github) { ?>
+        | <a href="<?= data.github ?>">GitHub</a>
+      <? } ?>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Summary</div>
+
+    <p class="summary">
+      <?!= data.summaryHtml ?>
+    </p>
+  </div>
+
+  <!-- Original overall Skills section remains unchanged -->
+  <div class="section">
+    <div class="section-title">Skills</div>
+
+    <?!= data.techStackHtml ?>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Experience</div>
+
+    <!-- Observe: Staff Software Engineer -->
+    <div class="job">
+      <div class="job-header">
+        <div>
+          Observe by Snowflake - Staff Software Engineer
+        </div>
+
+        <div class="business-unit">
+          Observability Business Unit
+        </div>
+
+        <div class="job-right">
+          July 2025 - Present | San Mateo, California
+        </div>
+      </div>
+
+      <div class="company-note">
+        Joined the Staff role at Observe, Inc.; continued after
+        Snowflake acquired Observe in February 2026.
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          AI-Powered Trace Investigation / Ask o11y
+        </div>
+
+        <?!= data.observeAiInvestigationTechStackHtml ?>
+
+        <?!= data.observeAiInvestigationHtml ?>
+      </div>
+    </div>
+
+    <!-- Observe: Senior Software Engineer -->
+    <div class="job">
+      <div class="job-header">
+        <div>
+          Observe, Inc. - Senior Software Engineer
+        </div>
+
+        <div class="job-right">
+          February 2024 - June 2025 | San Mateo, California
+        </div>
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          Observe APM &amp; Trace Explorer
+        </div>
+
+        <?!= data.observeApmTechStackHtml ?>
+
+        <?!= data.observeApmHtml ?>
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          Kubernetes Explorer
+        </div>
+
+        <?!= data.observeKubernetesTechStackHtml ?>
+
+        <?!= data.observeKubernetesHtml ?>
+      </div>
+    </div>
+
+    <!-- Blend: Senior Software Engineer -->
+    <div class="job">
+      <div class="job-header">
+        <div>
+          Blend - Senior Software Engineer
+        </div>
+
+        <div class="job-right">
+          October 2018 - January 2024
+          |
+          San Francisco, California
+        </div>
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          Blend Mortgage Originations Platform
+        </div>
+
+        <?!= data.blendMortgageOriginationsTechStackHtml ?>
+
+        <?!= data.blendMortgageOriginationsHtml ?>
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          Blend Consumer Banking Platform
+        </div>
+
+        <?!= data.blendConsumerBankingTechStackHtml ?>
+
+        <?!= data.blendConsumerBankingHtml ?>
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          Borrower Financial Verification Platform
+        </div>
+
+        <?!= data.blendFinancialVerificationTechStackHtml ?>
+
+        <?!= data.blendFinancialVerificationHtml ?>
+      </div>
+    </div>
+
+    <!-- Blend: Software Engineer -->
+    <div class="job">
+      <div class="job-header">
+        <div>
+          Blend - Software Engineer
+        </div>
+
+        <div class="job-right">
+          August 2016 - September 2018
+          |
+          San Francisco, California
+        </div>
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          Digital Mortgage Borrower Application
+        </div>
+
+        <?!= data.blendDigitalMortgageTechStackHtml ?>
+
+        <?!= data.blendDigitalMortgageHtml ?>
+      </div>
+    </div>
+
+    <!-- Meta: Internship -->
+    <div class="job">
+      <div class="job-header">
+        <div>
+          Meta - Software Engineer Intern
+        </div>
+
+        <div class="job-right">
+          January 2015 - April 2016 | California
+        </div>
+      </div>
+
+      <div class="project">
+        <div class="project-label">
+          Facebook Ads Manager
+        </div>
+
+        <?!= data.metaAdsManagerTechStackHtml ?>
+
+        <?!= data.metaAdsManagerHtml ?>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Education</div>
+
+    <p>
+      <strong>Caltech</strong><br />
+
+      Bachelor of Science, Mathematics and Computer Science
+      |
+      2012 - 2016
+    </p>
+  </div>
+</body>
+</html>

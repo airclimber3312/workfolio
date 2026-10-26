@@ -1,221 +1,41 @@
-import http from "node:http";
-import { randomBytes, createHash } from "node:crypto";
-import { shell } from "electron";
+import { generationControl } from "./generationControl";
+import { GoogleSheetsQuota } from "./sheetsQuota";
+import { setTimeout as delay } from "node:timers/promises";
+import { createHash, randomBytes } from "node:crypto";
 import type { CareerRepository } from "./repository";
 import { apiJson } from "./poe";
 import { serviceAccessToken } from "./serviceAccount";
 
-type Token = {
-  access_token: string;
-  refresh_token?: string;
-  expiresAt: number;
-  scope?: string;
-};
-const scopes = [
-  "https://www.googleapis.com/auth/spreadsheets",
-  "https://www.googleapis.com/auth/drive",
-];
 export class CareerGoogle {
-  private refreshing = new Map<string, Promise<string>>();
-  private connecting = new Set<string>();
+  private quota = new GoogleSheetsQuota();
   private serviceToken?: { source: string; token: string; expiresAt: number };
+  private pending?: { source: string; promise: Promise<string> };
   constructor(private repo: CareerRepository) {}
-  connected(id: string) {
-    return (
-      this.repo.hasSecret("google-service-account") ||
-      this.repo.hasSecret("google:" + id)
-    );
-  }
-  async connect(id: string) {
-    this.repo.profile(id);
-    if (this.connecting.has(id))
-      throw new Error(
-        "Google connection is already in progress for this profile.",
-      );
-    const config = this.repo.config();
-    if (!config.googleClientId)
-      throw new Error(
-        "Save a Google Desktop OAuth client ID in Connections first.",
-      );
-    this.connecting.add(id);
-    const state = randomBytes(32).toString("base64url"),
-      verifier = randomBytes(48).toString("base64url"),
-      challenge = createHash("sha256").update(verifier).digest("base64url");
-    const callbackPath = "/oauth/" + randomBytes(16).toString("hex");
-    let server: http.Server | undefined,
-      timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      let resolveCode: (code: string) => void = () => {},
-        rejectCode: (error: Error) => void = () => {};
-      const codePromise = new Promise<string>((resolve, reject) => {
-        resolveCode = resolve;
-        rejectCode = reject;
-      });
-      void codePromise.catch(() => {});
-      server = http.createServer((request, response) => {
-        const u = new URL(request.url || "/", "http://127.0.0.1");
-        if (
-          request.method !== "GET" ||
-          u.pathname !== callbackPath ||
-          u.searchParams.get("state") !== state
-        ) {
-          response.writeHead(400);
-          response.end("Invalid OAuth callback.");
-          return;
-        }
-        response.setHeader("Content-Security-Policy", "default-src 'none'");
-        response.setHeader("Cache-Control", "no-store");
-        if (u.searchParams.has("error")) {
-          response.end("Connection declined. Return to Workfolio.");
-          rejectCode(new Error("Google authorization was declined."));
-          return;
-        }
-        const code = u.searchParams.get("code");
-        if (!code) {
-          response.writeHead(400);
-          response.end("Missing authorization code.");
-          return;
-        }
-        response.end(
-          "Google connected. You can close this page and return to Workfolio.",
-        );
-        resolveCode(code);
-      });
-      const listener = server;
-      await new Promise<void>((resolve, reject) => {
-        listener.once("error", reject);
-        listener.listen(0, "127.0.0.1", resolve);
-      });
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("Could not open secure local OAuth callback.");
-      const redirect = "http://127.0.0.1:" + address.port + callbackPath;
-      timer = setTimeout(
-        () =>
-          rejectCode(
-            new Error("Google connection timed out. Try Connect again."),
-          ),
-        180000,
-      );
-      const query = new URLSearchParams({
-        client_id: config.googleClientId,
-        redirect_uri: redirect,
-        response_type: "code",
-        scope: scopes.join(" "),
-        access_type: "offline",
-        prompt: "consent select_account",
-        state,
-        code_challenge: challenge,
-        code_challenge_method: "S256",
-      });
-      await shell.openExternal(
-        "https://accounts.google.com/o/oauth2/v2/auth?" + query,
-      );
-      const code = await codePromise;
-      const tokens = await this.exchange({
-        code,
-        client_id: config.googleClientId,
-        redirect_uri: redirect,
-        grant_type: "authorization_code",
-        code_verifier: verifier,
-      });
-      if (!tokens.refresh_token)
-        throw new Error(
-          "Google did not provide an offline session. Reconnect and grant consent.",
-        );
-      this.repo.profile(id);
-      this.repo.setSecret(
-        "google:" + id,
-        JSON.stringify({
-          ...tokens,
-          expiresAt: Date.now() + Number(tokens.expires_in || 3600) * 1000,
-        }),
-      );
-    } finally {
-      if (timer) clearTimeout(timer);
-      server?.close();
-      server?.closeAllConnections();
-      this.connecting.delete(id);
-    }
-  }
-  private exchange(values: Record<string, string>) {
-    const secret = this.repo.secret("google-client-secret");
-    return apiJson("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        ...values,
-        ...(secret ? { client_secret: secret } : {}),
-      }),
-    });
+  connected(_id: string) {
+    return this.repo.hasSecret("google-service-account");
   }
   async token(id: string): Promise<string> {
     this.repo.profile(id);
+    const source = this.repo.secret("google-service-account");
+    if (!source)
+      throw new Error("Import your Google service-account JSON key first.");
     if (
-      this.repo.hasSecret?.("google-service-account") &&
-      !this.repo.hasSecret?.("google:" + id)
-    ) {
-      const source = this.repo.secret("google-service-account");
-      if (
-        this.serviceToken?.source === source &&
-        this.serviceToken.expiresAt > Date.now()
-      )
-        return this.serviceToken.token;
-      const token = await serviceAccessToken(source);
+      this.serviceToken?.source === source &&
+      this.serviceToken.expiresAt > Date.now()
+    )
+      return this.serviceToken.token;
+    if (this.pending?.source === source) return this.pending.promise;
+    const promise = serviceAccessToken(source).then((token) => {
       this.serviceToken = { source, token, expiresAt: Date.now() + 50 * 60000 };
       return token;
-    }
-    const saved = this.repo.secret("google:" + id);
-    if (!saved) throw new Error("Connect Google for this profile first.");
-    const token = JSON.parse(saved) as Token;
-    if (token.expiresAt > Date.now() + 60000) return token.access_token;
-    if (this.refreshing.has(id)) return this.refreshing.get(id)!;
-    const task = (async () => {
-      if (!token.refresh_token)
-        throw new Error("Google session expired. Reconnect this profile.");
-      const next = await this.exchange({
-        client_id: this.repo.config().googleClientId,
-        refresh_token: token.refresh_token,
-        grant_type: "refresh_token",
-      });
-      this.repo.setSecret(
-        "google:" + id,
-        JSON.stringify({
-          ...token,
-          ...next,
-          expiresAt: Date.now() + Number(next.expires_in || 3600) * 1000,
-        }),
-      );
-      return String(next.access_token);
-    })();
-    this.refreshing.set(id, task);
+    });
+    const pending = { source, promise };
+    this.pending = pending;
     try {
-      return await task;
+      return await promise;
     } finally {
-      this.refreshing.delete(id);
+      if (this.pending === pending) this.pending = undefined;
     }
-  }
-  async disconnect(id: string) {
-    const saved = this.repo.secret("google:" + id);
-    let revoked = true;
-    if (saved) {
-      const token = JSON.parse(saved) as Token;
-      try {
-        const r = await fetch("https://oauth2.googleapis.com/revoke", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            token: token.refresh_token || token.access_token,
-          }),
-          signal: AbortSignal.timeout(10000),
-        });
-        revoked = r.ok;
-      } catch {
-        revoked = false;
-      }
-    }
-    this.repo.removeSecret("google:" + id);
-    return revoked;
   }
   async request(
     id: string,
@@ -236,6 +56,96 @@ export class CareerGoogle {
         ...(body ? { body: JSON.stringify(body) } : {}),
       },
       retry ? 0 : 2,
+      new URL(url).hostname === "sheets.googleapis.com"
+        ? {
+            beforeAttempt: () =>
+              this.quota.take(
+                method === "GET" ? "read" : "write",
+                generationControl.getStore()?.signal,
+              ),
+            maxRetries: retry ? 5 : 2,
+            maxResponseBytes: 2000000,
+            timeoutMs: 185000,
+          }
+        : {},
+    );
+  }
+  async findSyncedPdf(
+    id: string,
+    folders: string[],
+    name: string,
+    bytes: Buffer,
+    signal?: AbortSignal,
+    timeoutMs = 120000,
+  ) {
+    const root = this.repo.profile(id).driveFolderId;
+    if (!root)
+      throw new Error(
+        "Set the Google Drive folder matching your local synced output folder in Edit connection.",
+      );
+    const checksum = createHash("md5").update(bytes).digest("hex");
+    const quote = (value: string) =>
+      "'" + value.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+    const deadline = Date.now() + timeoutMs;
+    let resolvedParent = root,
+      resolvedFolders = 0;
+    do {
+      signal?.throwIfAborted();
+      let parent = resolvedParent;
+      let found = false;
+      for (const [index, part] of [...folders, name + ".pdf"].entries()) {
+        if (index < resolvedFolders) continue;
+        signal?.throwIfAborted();
+        const last = index === folders.length;
+        const query = new URLSearchParams({
+          q:
+            quote(parent) +
+            " in parents and trashed = false and name = " +
+            quote(part) +
+            " and mimeType = " +
+            quote(
+              last ? "application/pdf" : "application/vnd.google-apps.folder",
+            ),
+          fields: "files(id,md5Checksum),nextPageToken",
+          pageSize: "100",
+          supportsAllDrives: "true",
+          includeItemsFromAllDrives: "true",
+        });
+        const result = await this.request(
+          id,
+          "https://www.googleapis.com/drive/v3/files?" + query,
+        );
+        const files = (result.files || []) as {
+          id: string;
+          md5Checksum?: string;
+        }[];
+        if (files.length > 1 || result.nextPageToken)
+          throw new Error(
+            "Multiple Google Drive items match " +
+              part +
+              ". Remove duplicate names in the output folder before retrying.",
+          );
+        if (!files.length) break;
+        parent = files[0].id;
+        if (!last) {
+          resolvedParent = parent;
+          resolvedFolders = index + 1;
+        }
+        if (last && files[0].md5Checksum === checksum) found = true;
+      }
+      if (found)
+        return {
+          id: parent,
+          url: "https://drive.google.com/file/d/" + parent + "/view",
+        };
+      if (Date.now() >= deadline) break;
+      await delay(Math.min(3000, deadline - Date.now()), undefined, { signal });
+    } while (Date.now() <= deadline);
+    throw Object.assign(
+      new Error(
+        "PDF saved locally, but Google Drive for desktop has not synced it yet. Check Drive sync and folder sharing, then retry.",
+      ),
+      { code: "ETIMEDOUT" },
     );
   }
   async validateFolder(id: string) {
@@ -256,14 +166,6 @@ export class CareerGoogle {
     )
       throw new Error(
         "The Drive output folder is not editable by the connected Google account.",
-      );
-    if (
-      !data.driveId &&
-      this.repo.hasSecret("google-service-account") &&
-      !this.repo.hasSecret("google:" + id)
-    )
-      throw new Error(
-        "Google permits service-account uploads in shared drives. Connect a Google user for this profile to create documents in a My Drive folder; Sheets still use native Google APIs.",
       );
     return data;
   }

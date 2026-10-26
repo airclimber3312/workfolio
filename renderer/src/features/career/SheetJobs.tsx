@@ -1,12 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
   applyStatuses,
   type CareerApplication,
   type CareerBatchTask,
   type CareerProfile,
 } from "../../../../shared/career";
-import { jobRuleReasons } from "../../../../shared/careerRules";
-import { displayDate } from "../../../../shared/careerWorkbook";
+import { isHttpsJobLink, jobRuleReasons } from "../../../../shared/careerRules";
+import { displayDate, profileToday } from "../../../../shared/careerWorkbook";
+import { bidSalaryLabel } from "../../../../shared/careerSalary";
+import { importResultMessage } from "../../../../shared/careerImport";
 import type { Perform } from "./SheetSetup";
 export function SheetJobs({
   profiles,
@@ -15,6 +18,10 @@ export function SheetJobs({
   busy,
   perform,
   refresh,
+  batchMode = true,
+  selectedDate,
+  onDateChange,
+  batchAutoWorkflowAfterCopy = false,
 }: {
   profiles: CareerProfile[];
   applications: CareerApplication[];
@@ -22,16 +29,41 @@ export function SheetJobs({
   busy: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
+  batchMode?: boolean;
+  selectedDate?: string;
+  onDateChange?: (date: string) => void;
+  batchAutoWorkflowAfterCopy?: boolean;
 }) {
-  const [date, setDate] = useState(""),
+  const [localDate, setLocalDate] = useState(() =>
+      profileToday(
+        profiles[0] || {
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
+      ),
+    ),
     [query, setQuery] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
-    [paste, setPaste] = useState(false),
-    [text, setText] = useState(""),
     [editing, setEditing] = useState<CareerApplication>(),
+    [editingOriginal, setEditingOriginal] = useState<CareerApplication>(),
     [onlyFailed, setOnlyFailed] = useState(false),
     [page, setPage] = useState(0),
-    [importErrors, setImportErrors] = useState<string[]>([]);
+    [importErrors, setImportErrors] = useState<string[]>([]),
+    [runAfterCopy, setRunAfterCopy] = useState(
+      batchMode
+        ? batchAutoWorkflowAfterCopy
+        : !!profiles[0]?.autoWorkflowAfterCopy,
+    );
+  const savedCopyPreference = batchMode
+    ? batchAutoWorkflowAfterCopy
+    : !!profiles[0]?.autoWorkflowAfterCopy;
+  useEffect(() => {
+    setRunAfterCopy(savedCopyPreference);
+  }, [savedCopyPreference, batchMode, profiles[0]?.id]);
+  const date = selectedDate ?? localDate;
+  const setDate = (value: string) => {
+    setLocalDate(value);
+    onDateChange?.(value);
+  };
   const ids = profiles.map((p) => p.id),
     rules = useMemo(
       () =>
@@ -48,7 +80,13 @@ export function SheetJobs({
   const rows = applications.filter(
     (a) =>
       (!date || a.date === date) &&
-      (!onlyFailed || a.processingStatus === "Error") &&
+      (!onlyFailed ||
+        a.processingStatus === "Error" ||
+        tasks.some(
+          (t) =>
+            t.applicationId === a.id &&
+            ["Error", "Cancelled"].includes(t.state),
+        )) &&
       [a.title, a.company, a.stack, a.url]
         .join(" ")
         .toLowerCase()
@@ -56,32 +94,71 @@ export function SheetJobs({
   );
   const visible = rows.slice(page * 75, (page + 1) * 75),
     days = [...new Set(visible.map((a) => a.date))].sort().reverse(),
+    selectedRows = rows.filter((a) => selected.includes(a.id)),
     selection = selected.length
-      ? rows.filter((a) => selected.includes(a.id)).map((a) => a.id)
-      : rows.map((a) => a.id);
+      ? selectedRows.map((a) => a.id)
+      : date
+        ? rows.map((a) => a.id)
+        : [];
+  const activeTasks = tasks.filter(
+    (t) => ids.includes(t.profileId) && ["Running", "Queued"].includes(t.state),
+  );
+  const hasActive = activeTasks.length > 0;
+  const batchLocked = batchMode && hasActive;
+  const alreadyRunning = (action: "salary" | "tailor") =>
+    activeTasks.some((t) => t.action === action || t.action === "workflow");
+  const clearGenerated = (kind: "salary" | "documents" | "all") => {
+    if (
+      !window.confirm(
+        "Clear selected/date results from the app and Google Sheets? Clearing documents also resets saved generation records so the next run generates fresh content. Existing PDFs stay on disk.",
+      )
+    )
+      return;
+    void perform("Generation results cleared.", async () => {
+      await window.desktop.careerClearGenerated(ids, selection, kind);
+      await refresh();
+    });
+  };
   const start = (
     action: "prepare" | "salary" | "tailor" | "workflow",
     failed = false,
   ) =>
     void perform("Google Sheets batch queued.", async () => {
       const targets = failed
-        ? tasks
-            .filter(
-              (t) =>
-                t.state === "Error" &&
-                ids.includes(t.profileId) &&
-                t.applicationId,
-            )
-            .map((t) => t.applicationId)
+        ? selection.filter(
+            (id) =>
+              tasks.some(
+                (t) =>
+                  ["Error", "Cancelled"].includes(t.state) &&
+                  t.applicationId === id,
+              ) ||
+              applications.some(
+                (a) => a.id === id && a.processingStatus === "Error",
+              ),
+          )
         : selection;
-      if (!targets.length) throw new Error("No matching job rows.");
-      await window.desktop.careerBatchStart(failed ? "retry" : action, ids, [
-        ...new Set(targets),
-      ]);
+      if (
+        !targets.length &&
+        !(action === "workflow" && date && !selected.length)
+      )
+        throw new Error("No matching job rows.");
+      await window.desktop.careerBatchStart(
+        failed ? "retry" : action,
+        ids,
+        [...new Set(targets)],
+        action === "workflow" && !failed
+          ? { date: date || undefined, allForDate: !selected.length && !!date }
+          : undefined,
+      );
       await refresh();
     });
   const importRows = async (value: string, html = "") => {
-    const result = await window.desktop.careerBatchImport(ids, value, html);
+    const result = await window.desktop.careerBatchImport(
+      ids,
+      value,
+      html,
+      date || undefined,
+    );
     setImportErrors(
       (result.errors || []).map(
         (error) =>
@@ -91,18 +168,36 @@ export function SheetJobs({
           error.message,
       ),
     );
-    if (!result.errors?.length) {
-      setPaste(false);
-      setText("");
+    if (runAfterCopy && result.applications.length) {
+      const failedProfiles = new Set(
+        (result.errors || []).map((e) => e.profileId),
+      );
+      const targets = ids.filter((id) => !failedProfiles.has(id));
+      if (targets.length)
+        await window.desktop.careerBatchStart(
+          "workflow",
+          targets,
+          result.applications,
+          { date: date || undefined },
+        );
     }
     await refresh();
-    return (
-      result.imported +
-      " jobs added directly to the selected Google Sheets; " +
-      result.skipped +
-      " existing links skipped."
-    );
+    return result.errors?.length
+      ? "Some Google Sheets could not receive the copied links. See the per-profile errors."
+      : importResultMessage(result, profiles) +
+          (runAfterCopy && result.applications.length
+            ? " Complete workflow queued for copied jobs."
+            : "");
   };
+  const copyClipboard = () =>
+    void perform("", async () => {
+      const clipboard = await window.desktop.careerReadClipboard();
+      if (!clipboard.text.trim())
+        throw new Error(
+          "Copy job links or sheet rows to your clipboard first.",
+        );
+      return importRows(clipboard.text, clipboard.html);
+    });
   return (
     <>
       {!!importErrors.length && (
@@ -111,91 +206,191 @@ export function SheetJobs({
           {importErrors.map((error) => (
             <p key={error}>{error}</p>
           ))}
-          <p>
-            Retry the paste after resolving access. Existing links are skipped.
-          </p>
+          <p>Retry copying after resolving access.</p>
         </section>
       )}
-      <section className="card native-jobs-actions">
-        <div className="native-section-heading">
-          <div>
-            <h2>Jobs across selected profiles</h2>
-            <p>
-              Paste once, write to the selected Google Sheets, then run the
-              workflow across profiles. Generated links return to each sheet.
-            </p>
+      {
+        <section className="card native-jobs-actions">
+          <div className="native-section-heading">
+            <div>
+              <h2>
+                {batchMode ? "Jobs across selected profiles" : "Job actions"}
+              </h2>
+              <p>
+                {batchMode
+                  ? "Copy clipboard rows into the selected profiles using this date. Every row is kept, including duplicates."
+                  : "Run actions on checked jobs, or all jobs on the selected date. Flagged jobs are included."}
+              </p>
+            </div>
+            {batchMode && (
+              <button
+                className="primary"
+                disabled={busy || hasActive || !ids.length || !date}
+                onClick={copyClipboard}
+              >
+                Copy clipboard to selected profiles
+              </button>
+            )}
           </div>
-          <button
-            className="primary"
-            disabled={busy || !ids.length}
-            onClick={() => setPaste(true)}
-          >
-            Paste links to selected profiles
-          </button>
-        </div>
-        <div className="button-row">
-          <button
-            disabled={busy || !selection.length}
-            onClick={() => start("prepare")}
-          >
-            1. Check postings
-          </button>
-          <button
-            disabled={busy || !selection.length}
-            onClick={() => start("salary")}
-          >
-            2. Generate salaries
-          </button>
-          <button
-            disabled={busy || !selection.length}
-            onClick={() => start("tailor")}
-          >
-            3. Generate resumes & covers
-          </button>
-          <button
-            className="primary"
-            disabled={busy || !selection.length}
-            onClick={() => start("workflow")}
-          >
-            Run complete workflow
-          </button>
-          <button
-            disabled={
-              busy ||
-              !tasks.some(
-                (t) => t.state === "Error" && ids.includes(t.profileId),
-              )
-            }
-            onClick={() => start("workflow", true)}
-          >
-            Retry failed jobs
-          </button>
-        </div>
-      </section>
+          <label className="native-check">
+            <input
+              type="checkbox"
+              checked={runAfterCopy}
+              disabled={busy || hasActive}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                setRunAfterCopy(enabled);
+                void perform(
+                  "Clipboard workflow preference saved.",
+                  async () => {
+                    try {
+                      await window.desktop.careerSaveCopyWorkflowPreference(
+                        batchMode ? undefined : profiles[0]?.id,
+                        enabled,
+                      );
+                      await refresh();
+                    } catch (error) {
+                      setRunAfterCopy(savedCopyPreference);
+                      throw error;
+                    }
+                  },
+                );
+              }}
+            />
+            Run complete workflow for copied jobs after clipboard copying
+          </label>
+          {!!activeTasks.length && (
+            <div
+              className="native-section-heading"
+              role="status"
+              aria-live="polite"
+            >
+              <span>
+                {activeTasks.filter((t) => t.state === "Running").length}{" "}
+                running,{" "}
+                {activeTasks.filter((t) => t.state === "Queued").length} queued.
+                Salary and documents can run together.
+              </span>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void perform(
+                    "Cancellation requested. Completed results are kept.",
+                    () => window.desktop.careerBatchCancel(),
+                  )
+                }
+              >
+                Cancel generation
+              </button>
+            </div>
+          )}
+          <div className="button-row">
+            <button
+              disabled={
+                busy ||
+                batchLocked ||
+                !selection.length ||
+                alreadyRunning("salary")
+              }
+              onClick={() => start("salary")}
+            >
+              Generate salaries
+            </button>
+            <button
+              disabled={
+                busy ||
+                batchLocked ||
+                !selection.length ||
+                alreadyRunning("tailor")
+              }
+              onClick={() => start("tailor")}
+            >
+              Generate resumes & covers
+            </button>
+            <button
+              className="primary career-workflow-primary"
+              disabled={busy || !selection.length || !ids.length || hasActive}
+              onClick={() => start("workflow")}
+            >
+              Run complete workflow
+            </button>
+            <button
+              disabled={
+                busy ||
+                hasActive ||
+                !selection.some(
+                  (id) =>
+                    tasks.some(
+                      (t) =>
+                        ["Error", "Cancelled"].includes(t.state) &&
+                        t.applicationId === id,
+                    ) ||
+                    applications.some(
+                      (a) => a.id === id && a.processingStatus === "Error",
+                    ),
+                )
+              }
+              onClick={() => start("workflow", true)}
+            >
+              Retry failed / cancelled jobs
+            </button>
+            <button
+              disabled={busy || hasActive || !selection.length}
+              onClick={() => clearGenerated("salary")}
+            >
+              Clear salaries
+            </button>
+            <button
+              disabled={busy || hasActive || !selection.length}
+              onClick={() => clearGenerated("documents")}
+            >
+              Clear resumes & covers
+            </button>
+            <button
+              disabled={busy || hasActive || !selection.length}
+              onClick={() => clearGenerated("all")}
+            >
+              Clear all generation results
+            </button>
+          </div>
+        </section>
+      }
       <section className="card">
+        {!batchMode && (
+          <div className="native-section-heading">
+            <h3>Links</h3>
+            <button
+              className="primary"
+              disabled={busy || hasActive || !date}
+              onClick={copyClipboard}
+            >
+              Copy clipboard for selected date
+            </button>
+          </div>
+        )}
         <div className="native-job-filters">
           <label>
             Date
-            <select
-              aria-label="Job date"
+            <input
+              type="date"
+              aria-label={batchMode ? "Batch date" : "Job date"}
               value={date}
               onChange={(e) => {
                 setDate(e.target.value);
                 setPage(0);
                 setSelected([]);
               }}
-            >
-              <option value="">All dates</option>
-              {[...new Set(applications.map((a) => a.date))]
-                .sort()
-                .reverse()
-                .map((day) => (
-                  <option key={day} value={day}>
-                    {displayDate(day)}
-                  </option>
-                ))}
-            </select>
+            />
           </label>
+          <button
+            onClick={() => {
+              setDate("");
+              setPage(0);
+              setSelected([]);
+            }}
+          >
+            All dates
+          </button>
           <label>
             Search jobs
             <input
@@ -220,17 +415,38 @@ export function SheetJobs({
             Failed jobs only
           </label>
         </div>
+        <p className="muted">
+          {selected.length
+            ? `${selection.length} selected jobs`
+            : date
+              ? `${selection.length} jobs on the selected date`
+              : "Select jobs or choose a date to run an action."}
+        </p>
         <div className="native-section-heading">
           <span>
             {rows.length} jobs / {profiles.length} selected profiles
           </span>
           <div className="button-row">
             <button onClick={() => setSelected(rows.map((a) => a.id))}>
-              Select filtered rows
+              Select all filtered jobs
             </button>
             <button onClick={() => setSelected([])}>Clear selection</button>
             <button
-              disabled={busy || !selection.length}
+              disabled={busy || hasActive || !date || !ids.length}
+              onClick={() =>
+                void perform(
+                  "Selected date sorted by tech stack.",
+                  async () => {
+                    await window.desktop.careerSortByStack(ids, date);
+                    await refresh();
+                  },
+                )
+              }
+            >
+              Sort by tech stack
+            </button>
+            <button
+              disabled={busy || hasActive || !selection.length}
               onClick={() => {
                 if (
                   window.confirm(
@@ -259,17 +475,17 @@ export function SheetJobs({
               Remove red rows from Sheets
             </button>
             <button
-              disabled={busy || !selected.length}
+              disabled={busy || hasActive || !selectedRows.length}
               onClick={() => {
                 if (
                   window.confirm(
-                    "Delete the selected job rows from the Google Sheets?",
+                    `Delete ${selectedRows.length} selected jobs from Google Sheets? Their sheet rows will be removed. Generated files will be kept.`,
                   )
                 )
                   void perform("", async () => {
                     const count = await window.desktop.careerBatchRemove(
                       ids,
-                      selected,
+                      selectedRows.map((a) => a.id),
                     );
                     setSelected([]);
                     await refresh();
@@ -277,7 +493,7 @@ export function SheetJobs({
                   });
               }}
             >
-              Delete selected rows
+              Delete selected jobs ({selectedRows.length})
             </button>
           </div>
         </div>
@@ -285,8 +501,8 @@ export function SheetJobs({
           <div className="native-empty">
             <h3>No jobs in this view</h3>
             <p>
-              Read your Google Sheets or paste job links into the selected
-              profiles.
+              Sync this date to read Google Sheets, or use Add links to insert
+              jobs for the selected day.
             </p>
           </div>
         )}
@@ -303,12 +519,37 @@ export function SheetJobs({
                       "Job / company",
                       "Stack",
                       "Apply status",
+                      "Salary expectation",
+                      "Comment",
                       "Generation",
                       "Resume",
                       "Cover",
-                      "",
                     ].map((name, index) => (
-                      <th key={index}>{name}</th>
+                      <th key={index}>
+                        {index === 0 ? (
+                          <input
+                            type="checkbox"
+                            aria-label="Select all filtered jobs"
+                            checked={
+                              rows.length > 0 &&
+                              rows.every((a) => selected.includes(a.id))
+                            }
+                            ref={(node) => {
+                              if (node)
+                                node.indeterminate =
+                                  rows.some((a) => selected.includes(a.id)) &&
+                                  !rows.every((a) => selected.includes(a.id));
+                            }}
+                            onChange={(e) =>
+                              setSelected(
+                                e.target.checked ? rows.map((a) => a.id) : [],
+                              )
+                            }
+                          />
+                        ) : (
+                          name
+                        )}
+                      </th>
                     ))}
                   </tr>
                 </thead>
@@ -342,26 +583,111 @@ export function SheetJobs({
                             profiles.find((p) => p.id === a.profileId)?.name}
                         </td>
                         <td>
-                          <a
-                            href={a.url}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              void perform("", () =>
-                                window.desktop.careerOpenUrl(a.url),
-                              );
-                            }}
-                          >
-                            {a.title}
-                          </a>
+                          {isHttpsJobLink(a.url) ? (
+                            <a
+                              href={a.url}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                void perform("", () =>
+                                  window.desktop.careerOpenUrl(a.url),
+                                );
+                              }}
+                            >
+                              {a.title}
+                            </a>
+                          ) : (
+                            <span>{a.title}</span>
+                          )}
                           <small>{a.company}</small>
+                          {a.excluded && (
+                            <span className="career-tag native-red-tag">
+                              Red / struck through in Sheets
+                            </span>
+                          )}
+                          {isHttpsJobLink(a.url) && (
+                            <small className="career-job-url">{a.url}</small>
+                          )}
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              void perform("", async () => {
+                                const app =
+                                  await window.desktop.careerReadApplication(
+                                    a.profileId,
+                                    a.id,
+                                  );
+                                setEditing(app);
+                                setEditingOriginal(app);
+                                await refresh();
+                              })
+                            }
+                          >
+                            View description / edit
+                          </button>
                           {!!rules.get(a.id)?.length && (
                             <small className="warning-text">
                               {rules.get(a.id)!.join("; ")}
                             </small>
                           )}
                         </td>
-                        <td>{a.stack || "-"}</td>
-                        <td>{a.status}</td>
+                        {(["stack", "status"] as const).map((field) => {
+                          const profile = profiles.find(
+                            (p) => p.id === a.profileId,
+                          );
+                          const choices =
+                            field === "stack"
+                              ? profile?.allowedStacks || []
+                              : profile?.applyStatusOptions || applyStatuses;
+                          return (
+                            <td key={field}>
+                              <CareerChoiceSelect
+                                kind={field}
+                                choices={choices}
+                                placeholder={
+                                  field === "stack"
+                                    ? "Choose resume type"
+                                    : "Choose apply status"
+                                }
+                                disabled={busy}
+                                aria-label={
+                                  (field === "stack"
+                                    ? "Resume type"
+                                    : "Apply status") +
+                                  " for " +
+                                  a.company +
+                                  " " +
+                                  a.title
+                                }
+                                value={a[field]}
+                                onChange={(e) => {
+                                  const value = e.target.value;
+                                  void perform(
+                                    "Job choice saved to Google Sheets.",
+                                    async () => {
+                                      await window.desktop.careerSaveApplication(
+                                        { ...a, [field]: value },
+                                        field,
+                                      );
+                                      await refresh();
+                                    },
+                                  );
+                                }}
+                              ></CareerChoiceSelect>
+                            </td>
+                          );
+                        })}
+                        <td className="career-job-salary">
+                          {a.salaryText ||
+                            (a.salaryMin || a.salaryMax
+                              ? bidSalaryLabel(
+                                  profiles.find((p) => p.id === a.profileId)!,
+                                  a,
+                                )
+                              : "\u2014")}
+                        </td>
+                        <td className="career-job-comment">
+                          {a.comment || "\u2014"}
+                        </td>
                         <td>
                           <span
                             className={
@@ -371,6 +697,28 @@ export function SheetJobs({
                           >
                             {a.processingStatus}
                           </span>
+                          {tasks
+                            .filter(
+                              (t) =>
+                                t.applicationId === a.id &&
+                                [
+                                  "Queued",
+                                  "Running",
+                                  "Error",
+                                  "Cancelled",
+                                ].includes(t.state),
+                            )
+                            .map((t) => (
+                              <small key={t.id} role="status">
+                                {t.action === "salary"
+                                  ? "Salary"
+                                  : t.action === "tailor"
+                                    ? "Resume & cover"
+                                    : t.action}
+                                : {t.stage || t.state}
+                                {t.error ? " - " + t.error : ""}
+                              </small>
+                            ))}
                           {a.error && (
                             <small role="status" className="warning-text">
                               {a.error}
@@ -378,20 +726,21 @@ export function SheetJobs({
                           )}
                         </td>
                         <td>
-                          {a.resumeUrl && /^https:\/\//.test(a.resumeUrl) && (
-                            <button
-                              onClick={() =>
-                                void perform("", () =>
-                                  window.desktop.careerOpenUrl(a.resumeUrl),
-                                )
-                              }
-                            >
-                              Open resume
-                            </button>
-                          )}
+                          {a.resumeUrl &&
+                            /^(https:|file:)/.test(a.resumeUrl) && (
+                              <button
+                                onClick={() =>
+                                  void perform("", () =>
+                                    window.desktop.careerOpenUrl(a.resumeUrl),
+                                  )
+                                }
+                              >
+                                Open resume
+                              </button>
+                            )}
                         </td>
                         <td>
-                          {a.coverUrl && /^https:\/\//.test(a.coverUrl) && (
+                          {a.coverUrl && /^(https:|file:)/.test(a.coverUrl) && (
                             <button
                               onClick={() =>
                                 void perform("", () =>
@@ -402,11 +751,6 @@ export function SheetJobs({
                               Open cover
                             </button>
                           )}
-                        </td>
-                        <td>
-                          <button disabled={busy} onClick={() => setEditing(a)}>
-                            Edit row
-                          </button>
                         </td>
                       </tr>
                     ))}
@@ -432,58 +776,21 @@ export function SheetJobs({
           </div>
         )}
       </section>
-      {paste && (
-        <div className="modal-backdrop">
-          <div className="modal native-profile-dialog">
-            <h2>Paste into {profiles.length} Google Sheets</h2>
-            {!!importErrors.length && (
-              <div role="alert">
-                {importErrors.map((error) => (
-                  <p key={error}>{error}</p>
-                ))}
-              </div>
-            )}
-            <p>
-              Paste links or copied Logs rows. Duplicate links are skipped per
-              profile.
-            </p>
-            <textarea
-              aria-label="Job links to Google Sheets"
-              rows={12}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onPaste={(e) => {
-                const html = e.clipboardData.getData("text/html");
-                if (html) {
-                  e.preventDefault();
-                  const plain = e.clipboardData.getData("text/plain");
-                  void perform("", () => importRows(plain, html));
-                }
-              }}
-            />
-            <div className="button-row">
-              <button disabled={busy} onClick={() => setPaste(false)}>
-                Cancel
-              </button>
-              <button
-                className="primary"
-                disabled={busy || !text.trim()}
-                onClick={() => void perform("", () => importRows(text))}
-              >
-                Add to selected Google Sheets
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {editing && (
         <div className="modal-backdrop">
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit Google Sheet job row"
             className="modal native-profile-dialog"
             onSubmit={(e) => {
               e.preventDefault();
               void perform("Job row saved to Google Sheets.", async () => {
-                await window.desktop.careerSaveApplication(editing);
+                await window.desktop.careerSaveApplication(
+                  editing,
+                  undefined,
+                  editingOriginal,
+                );
                 setEditing(undefined);
                 await refresh();
               });
@@ -491,18 +798,30 @@ export function SheetJobs({
           >
             <h2>Edit Google Sheet job row</h2>
             <div className="native-form-grid">
-              {(["title", "company", "url", "stack", "comment"] as const).map(
-                (field) => (
-                  <label key={field}>
+              {(["title", "company", "url", "stack"] as const).map((field) => (
+                <label key={field}>
+                  {
                     {
-                      {
-                        title: "Job title",
-                        company: "Company",
-                        url: "Application link",
-                        stack: "Resume type",
-                        comment: "Comment",
-                      }[field]
-                    }
+                      title: "Job title",
+                      company: "Company",
+                      url: "Application link",
+                      stack: "Resume type",
+                    }[field]
+                  }
+                  {field === "stack" ? (
+                    <CareerChoiceSelect
+                      kind="stack"
+                      choices={
+                        profiles.find((p) => p.id === editing.profileId)
+                          ?.allowedStacks || []
+                      }
+                      placeholder="Choose resume type"
+                      value={editing.stack}
+                      onChange={(e) =>
+                        setEditing({ ...editing, stack: e.target.value })
+                      }
+                    ></CareerChoiceSelect>
+                  ) : (
                     <input
                       required={
                         field === "url" ||
@@ -514,31 +833,19 @@ export function SheetJobs({
                         setEditing({ ...editing, [field]: e.target.value })
                       }
                     />
-                  </label>
-                ),
-              )}
-              <label>
-                Posting check
-                <select
-                  value={editing.validity}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      validity: e.target.value as CareerApplication["validity"],
-                      validityReason: "Manually reviewed",
-                    })
-                  }
-                >
-                  {["Unchecked", "Valid", "Invalid", "Uncertain"].map(
-                    (value) => (
-                      <option key={value}>{value}</option>
-                    ),
                   )}
-                </select>
-              </label>
+                </label>
+              ))}
               <label>
                 Apply status
-                <select
+                <CareerChoiceSelect
+                  kind="status"
+                  choices={
+                    profiles.find((p) => p.id === editing.profileId)
+                      ?.applyStatusOptions || applyStatuses
+                  }
+                  placeholder="Choose apply status"
+                  aria-label="Job apply status"
                   value={editing.status}
                   onChange={(e) =>
                     setEditing({
@@ -546,15 +853,42 @@ export function SheetJobs({
                       status: e.target.value as CareerApplication["status"],
                     })
                   }
-                >
-                  {[...new Set([editing.status, ...applyStatuses])].map(
-                    (status) => (
-                      <option key={status}>{status}</option>
-                    ),
-                  )}
-                </select>
+                ></CareerChoiceSelect>
               </label>
             </div>
+            <label>
+              Salary expectation (Salary column)
+              <input
+                aria-label="Job salary expectation"
+                value={
+                  editing.salaryText ||
+                  (editing.salaryMin || editing.salaryMax
+                    ? bidSalaryLabel(
+                        profiles.find((p) => p.id === editing.profileId)!,
+                        editing,
+                      )
+                    : "")
+                }
+                onChange={(e) =>
+                  setEditing({
+                    ...editing,
+                    salaryText: e.target.value,
+                    ...(e.target.value ? {} : { salaryMin: 0, salaryMax: 0 }),
+                  })
+                }
+              />
+            </label>
+            <label>
+              Comment
+              <textarea
+                aria-label="Job comment"
+                rows={3}
+                value={editing.comment}
+                onChange={(e) =>
+                  setEditing({ ...editing, comment: e.target.value })
+                }
+              />
+            </label>
             <label>
               Job description
               <textarea

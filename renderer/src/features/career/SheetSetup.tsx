@@ -21,7 +21,8 @@ export function SheetSetup({
 }) {
   const [draft, setDraft] = useState(() => profile || blankProfile()),
     [sheet, setSheet] = useState(profile?.sheetId || ""),
-    [folder, setFolder] = useState(profile?.driveFolderId || "");
+    [folder, setFolder] = useState(profile?.outputFolder || ""),
+    [driveFolder, setDriveFolder] = useState(profile?.driveFolderId || "");
   return (
     <div className="modal-backdrop">
       <form
@@ -33,15 +34,19 @@ export function SheetSetup({
             sheetId:
               sheet.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/)?.[1] ||
               sheet.trim(),
+            outputFolder: folder,
             driveFolderId:
-              folder.match(/\/folders\/([A-Za-z0-9_-]+)/)?.[1] || folder.trim(),
+              driveFolder.match(/\/folders\/([A-Za-z0-9_-]+)/)?.[1] ||
+              driveFolder.trim(),
           });
         }}
       >
         <h2>{profile ? "Edit Google Sheet connection" : "Link a profile"}</h2>
         <p>
-          Each profile uses its own Google Sheet and Google Drive output folder.
-          The sheet must have Overview, Blacklist, Logs and Info tabs.
+          Each profile uses its own Google Sheet and a local PDF folder synced
+          by Google Drive for desktop. The sheet must have Overview, Blacklist,
+          Links and Info tabs. Links - old is created automatically for older
+          jobs.
         </p>
         <label>
           Profile label
@@ -63,18 +68,41 @@ export function SheetSetup({
           />
         </label>
         <label>
-          Google Drive output folder URL or ID
+          Local resume and cover letter folder
           <input
-            aria-label="Google Drive output folder URL or ID"
+            aria-label="Local resume and cover letter folder"
             required
             value={folder}
-            onChange={(e) => setFolder(e.target.value)}
+            readOnly
+            placeholder="Select a folder on this computer"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void window.desktop.careerChooseOutputFolder().then((value) => {
+                if (value) setFolder(value);
+              })
+            }
+          >
+            Select local folder
+          </button>
+        </label>
+        <label>
+          Matching Google Drive folder URL or ID
+          <input
+            aria-label="Matching Google Drive folder URL or ID"
+            required
+            value={driveFolder}
+            onChange={(e) => setDriveFolder(e.target.value)}
             placeholder="https://drive.google.com/drive/folders/..."
           />
         </label>
         <p className="muted">
-          Share the sheet and folder with the service-account address. Existing
-          tabs, formatting, formulas and files are preserved.
+          Share the sheet and matching Drive folder with the service-account
+          address. Select the same root folder locally and on Drive. PDFs are
+          saved locally; Drive for desktop uploads them. Only verified Google
+          Drive URLs are written to Sheets.
         </p>
         <div className="button-row">
           <button type="button" disabled={busy} onClick={onClose}>
@@ -99,8 +127,6 @@ export function GoogleAccount({
   perform: Perform;
   refresh: () => Promise<void>;
 }) {
-  const [client, setClient] = useState(config.googleClientId),
-    [secret, setSecret] = useState("");
   return (
     <section className="card native-account">
       <div>
@@ -110,7 +136,7 @@ export function GoogleAccount({
         </h3>
         <p>
           {config.serviceAccountEmail
-            ? "One account for all selected profiles. Share each Google Sheet and output folder with this address."
+            ? "One account for all selected profiles. Share each Google Sheet with this address."
             : "Import the JSON key for the account that can access your sheets. The email address alone does not provide access."}
         </p>
       </div>
@@ -143,51 +169,6 @@ export function GoogleAccount({
           </button>
         )}
       </div>
-      <details className="native-user-auth">
-        <summary>Google user authorization for a personal Drive folder</summary>
-        <p>
-          A service account can edit shared Google Sheets. Google requires
-          shared-drive storage for service-account document uploads. For a My
-          Drive output folder, configure a Desktop OAuth client here and connect
-          the Google user from the profile connection below.
-        </p>
-        <div className="native-form-grid">
-          <label>
-            Desktop OAuth client ID
-            <input
-              aria-label="Google OAuth client ID"
-              value={client}
-              onChange={(e) => setClient(e.target.value)}
-            />
-          </label>
-          <label>
-            Client secret
-            <input
-              type="password"
-              aria-label="Google OAuth client secret"
-              autoComplete="off"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-            />
-          </label>
-        </div>
-        <button
-          disabled={busy}
-          onClick={() =>
-            void perform("Google user configuration saved.", async () => {
-              await window.desktop.careerConfig({
-                model: config.model,
-                googleClientId: client,
-                ...(secret ? { googleClientSecret: secret } : {}),
-              });
-              setSecret("");
-              await refresh();
-            })
-          }
-        >
-          Save Google user configuration
-        </button>
-      </details>
     </section>
   );
 }

@@ -1,0 +1,174 @@
+import fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { CareerRepository } from "./repository";
+import { importProfileHtml, normalizeLinkedinHtml } from "./linkedinImport";
+import type { ProfileDocument } from "../../../shared/career";
+
+export class ProfileDocuments {
+  constructor(private repo: CareerRepository) {}
+  private file(profile: string, document: ProfileDocument) {
+    z.string().uuid().parse(profile);
+    z.string().uuid().parse(document.id);
+    return path.join(
+      this.repo.db.root,
+      "career",
+      "profile-documents",
+      profile,
+      document.id + "." + document.kind,
+    );
+  }
+  async list(id: string) {
+    const p = this.repo.profile(id);
+    if (!p.linkedinHtml) return p.profileDocuments;
+    const legacy: ProfileDocument = {
+      id: randomUUID(),
+      name: "LinkedIn profile",
+      kind: "html",
+      importedAt: Date.now(),
+      warnings: [],
+    };
+    const target = this.file(id, legacy);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, normalizeLinkedinHtml(p.linkedinHtml));
+    return this.repo.saveProfile({
+      ...p,
+      linkedinHtml: "",
+      profileDocuments: [...p.profileDocuments, legacy],
+    }).profileDocuments;
+  }
+  async add(id: string, source: string) {
+    const docs = await this.list(id);
+    if (docs.length >= 100)
+      throw new Error("Keep at most 100 documents per profile.");
+    const extension = path.extname(source).toLowerCase();
+    if (![".pdf", ".html", ".htm"].includes(extension))
+      throw new Error("Choose an HTML or PDF file.");
+    const stat = await fs.stat(source);
+    if (!stat.isFile() || stat.size > 100_000_000)
+      throw new Error("Choose a document under 100 MB.");
+    const doc: ProfileDocument = {
+      id: randomUUID(),
+      name: path.basename(source, extension),
+      kind: extension === ".pdf" ? "pdf" : "html",
+      importedAt: Date.now(),
+      warnings: [],
+    };
+    let content: Buffer | string;
+    if (doc.kind === "pdf") {
+      content = await fs.readFile(source);
+      if (!content.subarray(0, 1024).includes(Buffer.from("%PDF-")))
+        throw new Error("This file is not a PDF document.");
+    } else {
+      const imported = await importProfileHtml(source);
+      content = imported.html;
+      doc.warnings = imported.warnings;
+    }
+    const target = this.file(id, doc);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, content);
+    this.repo.saveProfile({
+      ...this.repo.profile(id),
+      profileDocuments: [...docs, doc],
+    });
+    return doc;
+  }
+  async read(id: string, document: string) {
+    const doc = (await this.list(id)).find((d) => d.id === document);
+    if (!doc) throw new Error("Document not found in this profile.");
+    return {
+      kind: doc.kind,
+      content:
+        doc.kind === "pdf"
+          ? `profiledoc://${id}/${doc.id}`
+          : await fs.readFile(this.file(id, doc), "utf8"),
+    };
+  }
+  async response(request: Request) {
+    try {
+      if (!["GET", "HEAD"].includes(request.method))
+        return new Response(null, { status: 405 });
+      const url = new URL(request.url),
+        id = z.string().uuid().parse(url.hostname),
+        key = z.string().uuid().parse(url.pathname.slice(1));
+      const doc = (await this.list(id)).find(
+        (d) => d.id === key && d.kind === "pdf",
+      );
+      if (!doc) return new Response(null, { status: 404 });
+      const file = this.file(id, doc),
+        size = (await fs.stat(file)).size;
+      let start = 0,
+        end = size - 1,
+        status = 200;
+      const headers: Record<string, string> = {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": "inline; filename=profile.pdf",
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      };
+      const range = request.headers.get("range");
+      if (range) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+        if (!match || (!match[1] && !match[2]))
+          return new Response(null, { status: 416 });
+        start = match[1]
+          ? Number(match[1])
+          : Math.max(0, size - Number(match[2]));
+        end =
+          match[1] && match[2]
+            ? Math.min(size - 1, Number(match[2]))
+            : size - 1;
+        if (
+          !Number.isSafeInteger(start) ||
+          !Number.isSafeInteger(end) ||
+          start >= size ||
+          end < start
+        )
+          return new Response(null, {
+            status: 416,
+            headers: { "Content-Range": `bytes */${size}` },
+          });
+        status = 206;
+        headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
+      }
+      headers["Content-Length"] = String(end - start + 1);
+      const body =
+        request.method === "HEAD"
+          ? null
+          : (Readable.toWeb(
+              createReadStream(file, { start, end }),
+            ) as ReadableStream<Uint8Array>);
+      return new Response(body, { status, headers });
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+  }
+  async rename(id: string, document: string, name: string) {
+    name = z.string().trim().min(1).max(500).parse(name);
+    const docs = await this.list(id);
+    if (!docs.some((d) => d.id === document))
+      throw new Error("Document not found in this profile.");
+    return this.repo.saveProfile({
+      ...this.repo.profile(id),
+      profileDocuments: docs.map((d) =>
+        d.id === document ? { ...d, name } : d,
+      ),
+    }).profileDocuments;
+  }
+  async remove(id: string, document: string) {
+    const docs = await this.list(id),
+      doc = docs.find((d) => d.id === document);
+    if (!doc) throw new Error("Document not found in this profile.");
+    await fs.unlink(this.file(id, doc)).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+    return this.repo.saveProfile({
+      ...this.repo.profile(id),
+      profileDocuments: docs.filter((d) => d.id !== document),
+    }).profileDocuments;
+  }
+}

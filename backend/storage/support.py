@@ -44,12 +44,12 @@ def prepare_alignment(root, language):
 def prepare_silero(root):
     import torch
     torch.hub.set_dir(str(Path(root)/'torch'/'hub'))
-    model,_=torch.hub.load(repo_or_dir='snakers4/silero-vad:master',model='silero_vad',onnx=False,trust_repo=True)
+    model,_=torch.hub.load(repo_or_dir='snakers4/silero-vad:master',model='silero_vad',onnx=False,trust_repo=True,force_reload=True)
     del model
     if not silero_ready(root):raise ValueError('Voice detection download is incomplete. Retry from Models.')
 
 
-def local_silero(root, settings):
+def local_silero(root, settings, progress=None):
     if not silero_ready(root):raise ValueError('Download Voice detection support in Models before transcribing. No files were downloaded during transcription.')
     import torch
     from whisperx.vads import Silero
@@ -59,4 +59,9 @@ def local_silero(root, settings):
             self.chunk_size=settings.get('chunkSize',30)
             self.vad_pipeline,utils=torch.hub.load(repo_or_dir=str(silero_directory(root)),source='local',model='silero_vad',onnx=False)
             self.get_speech_timestamps,_,self.read_audio,_,_=utils
+        def __call__(self, *args, **kwargs):
+            if progress:progress('voice detection',.2,'Detecting speech with cached Silero')
+            result=super().__call__(*args, **kwargs)
+            if progress:progress('transcription',.2,'Voice detection complete; detecting language and decoding speech')
+            return result
     return LocalSilero()

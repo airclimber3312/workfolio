@@ -18,7 +18,7 @@ export const escapeHtml = (value: string) =>
 export const documentCsp =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'";
 /** Templates are presentation only. All generated values are escaped. No template JS is executed. */
-export function sanitizeDocument(html: string) {
+export function sanitizeDocument(html: string, extraAttributes: string[] = []) {
   return sanitize(html, {
     allowedTags: [
       ...sanitize.defaults.allowedTags,
@@ -29,14 +29,18 @@ export function sanitizeDocument(html: string) {
       "img",
     ],
     allowedAttributes: {
-      "*": ["class", "id", "style"],
+      "*": ["class", "id", "style", ...extraAttributes],
       a: ["href", "title"],
       img: ["src", "alt", "width", "height"],
+      style: ["media", "type"],
       td: ["colspan", "rowspan"],
       th: ["colspan", "rowspan"],
     },
     allowedSchemes: ["https", "mailto"],
     allowedSchemesByTag: { img: ["data"] },
+    nonBooleanAttributes: sanitize.defaults.nonBooleanAttributes.filter(
+      (name) => name !== "hidden" && name !== "inert",
+    ),
     allowVulnerableTags: true,
     nonTextTags: ["script", "textarea", "option", "noscript"],
     parser: { decodeEntities: true },
@@ -170,11 +174,44 @@ export function renderDocument(
     content: kind === "resume" ? resume : cover,
     date: e(a.date),
   };
+  for (const [key, items] of Object.entries(r.legacySections || {})) {
+    const camel = key.replace(/_([a-z])/g, (_, letter: string) =>
+      letter.toUpperCase(),
+    );
+    if (key.endsWith("_tech_stack"))
+      values[camel.replace(/TechStack$/, "") + "TechStackHtml"] = items.length
+        ? '<div class="project-tech-stack"><span class="project-tech-label">Tech Stack:</span> ' +
+          items.map(e).join(" &middot; ") +
+          "</div>"
+        : "";
+    else
+      values[camel + "Html"] =
+        "<ul>" +
+        items
+          .map(
+            (item) =>
+              "<li>" + inline(item.replace(/^\s*[-*\u2022]\s*/, "")) + "</li>",
+          )
+          .join("") +
+        "</ul>";
+  }
+  if (Object.keys(r.legacySections || {}).length)
+    values.skillLines = r.skills
+      .map((item) => '<div class="skill-line">' + inline(item) + "</div>")
+      .join("");
+  values.today = e(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: p.timezone,
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date()),
+  );
   const base =
     template || (kind === "resume" ? sampleResumeHtml : sampleCoverHtml);
   if (
     template &&
-    !/\{\{(content|resume|coverLetter|coverLetterBody|experience)\}\}/.test(
+    !/\{\{(content|resume|coverLetter|coverLetterBody|experience|observeAiInvestigationHtml)\}\}/.test(
       template,
     )
   )

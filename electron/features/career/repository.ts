@@ -47,12 +47,18 @@ export class CareerRepository {
     readonly db: WorkspaceDatabase,
     readonly cipher: Cipher = osCipher,
   ) {}
-  deletedApplicationUrls(profileId:string):string[]{
-    const row=this.db.connection.prepare('SELECT data FROM career_settings WHERE key=?').get('deleted-jobs:'+profileId);
-    return row?JSON.parse(String(row.data)):[];
+  deletedApplicationUrls(profileId: string): string[] {
+    const row = this.db.connection
+      .prepare("SELECT data FROM career_settings WHERE key=?")
+      .get("deleted-jobs:" + profileId);
+    return row ? JSON.parse(String(row.data)) : [];
   }
-  private setDeletedApplicationUrls(profileId:string,urls:string[]){
-    this.db.connection.prepare('INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run('deleted-jobs:'+profileId,JSON.stringify([...new Set(urls)]));
+  private setDeletedApplicationUrls(profileId: string, urls: string[]) {
+    this.db.connection
+      .prepare(
+        "INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+      )
+      .run("deleted-jobs:" + profileId, JSON.stringify([...new Set(urls)]));
   }
   globalBlacklist(): string[] {
     const row = this.db.connection
@@ -78,7 +84,12 @@ export class CareerRepository {
       )
       .all()
       .map((r) => ({
-        ...profileSchema.parse(JSON.parse(String(r.data))),
+        ...profileSchema.parse(
+          ((raw) => ({
+            ...raw,
+            bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
+          }))(JSON.parse(String(r.data))),
+        ),
         globalBlacklist: this.globalBlacklist(),
       }));
   }
@@ -88,14 +99,20 @@ export class CareerRepository {
       .get(id);
     if (!row) throw new Error("Profile not found.");
     return {
-      ...profileSchema.parse(JSON.parse(String(row.data))),
+      ...profileSchema.parse(
+        ((raw) => ({
+          ...raw,
+          bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
+        }))(JSON.parse(String(row.data))),
+      ),
       globalBlacklist: this.globalBlacklist(),
     };
   }
   saveProfile(input: CareerProfile, privateData?: PrivateProfile) {
     const p = profileSchema.parse({ ...input, updatedAt: Date.now() });
     p.globalBlacklist = [];
-    if (privateData) p.ssnLast4 = privateSchema.parse(privateData).ssn;
+    if (privateData)
+      p.ssnLast4 = privateSchema.parse(privateData).ssn.slice(-4);
     const old = this.db.connection
       .prepare("SELECT private_data FROM career_profiles WHERE id=?")
       .get(p.id);
@@ -128,14 +145,19 @@ export class CareerRepository {
         .prepare("DELETE FROM career_profiles WHERE id=?")
         .run(id);
       this.removeSecret("google:" + id);
-        this.db.connection.prepare('DELETE FROM career_settings WHERE key=?').run('deleted-jobs:'+id);
+      this.db.connection
+        .prepare("DELETE FROM career_settings WHERE key=?")
+        .run("deleted-jobs:" + id);
     });
   }
-  applications(profileId: string): CareerApplication[] {
+  applications(
+    profileId: string,
+    omitDescription = false,
+  ): CareerApplication[] {
     this.profile(profileId);
     return this.db.connection
       .prepare(
-        "SELECT data FROM career_applications WHERE profile_id=? ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.createdAt') DESC",
+        `SELECT ${omitDescription ? "json_set(data,'$.description','')" : "data"} AS data FROM career_applications WHERE profile_id=? ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.createdAt') DESC`,
       )
       .all(profileId)
       .map((r) => {
@@ -158,10 +180,10 @@ export class CareerRepository {
         });
       });
   }
-  application(profileId: string, id: string) {
+  application(profileId: string, id: string, omitDescription = false) {
     const row = this.db.connection
       .prepare(
-        "SELECT data FROM career_applications WHERE id=? AND profile_id=?",
+        `SELECT ${omitDescription ? "json_set(data,'$.description','')" : "data"} AS data FROM career_applications WHERE id=? AND profile_id=?`,
       )
       .get(id, profileId);
     if (!row) throw new Error("Application not found in this profile.");
@@ -180,9 +202,34 @@ export class CareerRepository {
         "INSERT INTO career_applications(id,profile_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
       )
       .run(a.id, a.profileId, JSON.stringify(a));
-    const deleted=this.deletedApplicationUrls(a.profileId);
-    if(deleted.includes(a.url))this.setDeletedApplicationUrls(a.profileId,deleted.filter(url=>url!==a.url));
+    const deleted = this.deletedApplicationUrls(a.profileId);
+    if (deleted.includes(a.url))
+      this.setDeletedApplicationUrls(
+        a.profileId,
+        deleted.filter((url) => url !== a.url),
+      );
     return a;
+  }
+  /** Update source metadata without reparsing large descriptions or profile HTML. */
+  updateApplicationLocation(
+    a: Pick<
+      CareerApplication,
+      "id" | "profileId" | "sheetTab" | "sheetRow" | "archived" | "excluded"
+    >,
+  ) {
+    this.db.connection
+      .prepare(
+        "UPDATE career_applications SET data=json_set(data,'$.sheetTab',?,'$.sheetRow',?,'$.archived',json(?),'$.excluded',json(?),'$.updatedAt',?) WHERE id=? AND profile_id=?",
+      )
+      .run(
+        a.sheetTab,
+        a.sheetRow,
+        JSON.stringify(a.archived),
+        JSON.stringify(a.excluded),
+        Date.now(),
+        a.id,
+        a.profileId,
+      );
   }
   deleteApplications(profileId: string, ids: string[]) {
     const owns = this.db.connection.prepare(
@@ -192,14 +239,14 @@ export class CareerRepository {
         "DELETE FROM career_applications WHERE id=? AND profile_id=?",
       );
     this.db.transaction(() => {
-        const urls=this.deletedApplicationUrls(profileId);
+      const urls = this.deletedApplicationUrls(profileId);
       for (const id of ids) {
         if (!owns.get(id, profileId))
           throw new Error("Application not found in this profile.");
-          urls.push(this.application(profileId,id).url);
+        urls.push(this.application(profileId, id).url);
         remove.run(id, profileId);
       }
-        this.setDeletedApplicationUrls(profileId,urls);
+      this.setDeletedApplicationUrls(profileId, urls);
     });
   }
   documents(profileId: string): CareerDocument[] {
@@ -302,14 +349,9 @@ export class CareerRepository {
     const r = this.db.connection
       .prepare("SELECT data FROM career_settings WHERE key='config'")
       .get();
-    return r
-      ? (JSON.parse(String(r.data)) as {
-          model: string;
-          googleClientId: string;
-        })
-      : { model: "", googleClientId: "" };
+    return { model: r ? String(JSON.parse(String(r.data)).model || "") : "" };
   }
-  saveConfig(value: { model: string; googleClientId: string }) {
+  saveConfig(value: { model: string }) {
     this.db.connection
       .prepare(
         "INSERT INTO career_settings(key,data) VALUES('config',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",

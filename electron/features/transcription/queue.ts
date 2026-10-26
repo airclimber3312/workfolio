@@ -111,7 +111,7 @@ export class Queue {
     if (event.cacheKey) job.cacheKey = event.cacheKey;
     if (event.type === 'progress') {
       job.stage = event.stage || job.stage; job.progress = event.progress ?? job.progress; job.message = event.message || job.message;
-      job.state = ({transcription: 'Transcribing', alignment: 'Aligning', diarization: 'Diarizing', 'assigning speakers': 'Diarizing', exporting: 'Exporting'} as Record<string, Job['state']>)[job.stage] || 'Preparing';
+      job.state = ({transcription: 'Transcribing', 'voice detection': 'Transcribing', 'language detection': 'Transcribing', alignment: 'Aligning', diarization: 'Diarizing', 'assigning speakers': 'Diarizing', exporting: 'Exporting'} as Record<string, Job['state']>)[job.stage] || 'Preparing';
     } else if (['complete', 'error', 'cancelled'].includes(event.type)) {
       job.state = event.type === 'complete' ? 'Completed' : event.type === 'error' ? 'Failed' : 'Cancelled';
       job.endedAt = Date.now(); job.message = event.message || job.state;

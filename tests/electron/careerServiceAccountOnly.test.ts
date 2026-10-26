@@ -1,0 +1,162 @@
+import { it, expect, vi } from "vitest";
+vi.mock("electron", () => ({
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: (s: string) => Buffer.from(s),
+    decryptString: (b: Buffer) => b.toString(),
+  },
+  dialog: {},
+  clipboard: {},
+  shell: {},
+  BrowserWindow: class {},
+}));
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { WorkspaceDatabase } from "../../electron/infrastructure/database";
+import { CareerRepository } from "../../electron/features/career/repository";
+import { NativeCareerSheets } from "../../electron/features/career/nativeSheets";
+import { profileSchema } from "../../shared/career";
+import { randomUUID } from "node:crypto";
+import { registerCareer } from "../../electron/features/career/register";
+it("removes legacy Google-user configuration and credentials on startup while preserving service-account and AI keys", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "service-account-only-")),
+    db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db),
+    handlers = new Map<string, Function>();
+  try {
+    db.connection
+      .prepare("INSERT INTO career_settings(key,data) VALUES('config',?)")
+      .run(
+        JSON.stringify({
+          model: "fixture-model",
+          googleClientId: "legacy.apps.googleusercontent.com",
+        }),
+      );
+    repo.setSecret("google-client-secret", "legacy-client-secret");
+    repo.setSecret("google:legacy-profile", "legacy-session");
+    repo.setSecret(
+      "google-service-account",
+      JSON.stringify({
+        client_email: "fixture@project.iam.gserviceaccount.com",
+      }),
+    );
+    repo.setSecret("poe", "retained-poe-key");
+    const legacyProfile = repo.saveProfile(
+      profileSchema.parse({
+        id: randomUUID(),
+        name: "Example",
+        createdAt: 1,
+        updatedAt: 1,
+        applyStatusOptions: ["Applied", "Saved", "Interview", "Custom status"],
+      }),
+    );
+    registerCareer(
+      (key, handler) => handlers.set(key, handler),
+      db,
+      () => null as any,
+    );
+    expect(repo.hasSecret("google-client-secret")).toBe(false);
+    expect(repo.profile(legacyProfile.id).applyStatusOptions).toEqual([
+      "Applied",
+      "Custom status",
+    ]);
+    expect(
+      handlers.get("career:snapshot")!().config.choices.applyStatuses,
+    ).not.toContain("Interview");
+
+    expect(repo.hasSecret("google:legacy-profile")).toBe(false);
+    expect(repo.secret("poe")).toBe("retained-poe-key");
+    expect(repo.hasSecret("google-service-account")).toBe(true);
+    const custom = {
+      resumeTypes: ["Python", "Rust"],
+      applyStatuses: ["Applied", "Callback"],
+    };
+    handlers.get("career:choices:save")!(custom);
+    expect(handlers.get("career:snapshot")!().config.choices).toEqual(custom);
+
+    expect(
+      JSON.parse(
+        String(
+          db.connection
+            .prepare("SELECT data FROM career_settings WHERE key='config'")
+            .get()!.data,
+        ),
+      ),
+    ).toEqual({ model: "fixture-model" });
+    expect(handlers.get("career:snapshot")!().config).toMatchObject({
+      model: "fixture-model",
+      poeConfigured: true,
+      serviceAccountEmail: "fixture@project.iam.gserviceaccount.com",
+    });
+    expect(handlers.get("career:config")!({ model: "new-model" }).model).toBe(
+      "new-model",
+    );
+    expect(repo.secret("poe")).toBe("retained-poe-key");
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("queues overlapping editor reads and coalesces duplicate requests for the same tab", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-editor-queue-")),
+    db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db),
+    handlers = new Map<string, Function>(),
+    events: string[] = [];
+  let release: () => void = () => {};
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const info = vi
+    .spyOn(NativeCareerSheets.prototype, "readInfo")
+    .mockImplementation(async () => {
+      events.push("info start");
+      await barrier;
+      events.push("info end");
+      return [["Name:", "Example"]];
+    });
+  const blacklist = vi
+    .spyOn(NativeCareerSheets.prototype, "readBlacklist")
+    .mockImplementation(async () => {
+      events.push("blacklist");
+      return [["Company"]];
+    });
+  try {
+    const p = repo.saveProfile(
+      profileSchema.parse({
+        id: randomUUID(),
+        name: "Example",
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    registerCareer(
+      (key, handler) => handlers.set(key, handler),
+      db,
+      () => null as any,
+    );
+    const one = handlers.get("career:info:read")!(p.id),
+      duplicate = handlers.get("career:info:read")!(p.id),
+      two = handlers.get("career:blacklist:read")!(p.id);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(["info start"]);
+    release();
+    await expect(Promise.all([one, duplicate, two])).resolves.toEqual([
+      [["Name:", "Example"]],
+      [["Name:", "Example"]],
+      [["Company"]],
+    ]);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(blacklist).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(["info start", "info end", "blacklist"]);
+  } finally {
+    release();
+    info.mockRestore();
+    blacklist.mockRestore();
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

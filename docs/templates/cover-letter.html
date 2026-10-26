@@ -1,65 +1,109 @@
-<!DOCTYPE html>
+<!doctype html>
 <html>
   <head>
     <meta charset="UTF-8" />
     <style>
       @page {
         size: letter;
-        margin: 0.65in 0.72in;
+        margin: 0.7in 0.8in;
       }
-
+      * {
+        box-sizing: border-box;
+      }
       body {
-        font-family: Arial, Helvetica, sans-serif;
-        font-size: 11pt;
-        line-height: 1.5;
-        color: #1a1a1a;
         margin: 0;
         padding: 0;
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 11pt;
+        line-height: 1.75;
+        color: #334155;
       }
-
+      a {
+        color: #0f766e;
+        text-decoration: none;
+      }
       .top {
-        border-top: 4px solid #2f5fa7;
-        padding-top: 12px;
-        margin-bottom: 20px;
+        border-top: 5px solid #0f766e;
+        border-bottom: 1px solid #cbd5e1;
+        padding: 20px 0 16px;
+        margin-bottom: 30px;
       }
-
       .name {
-        font-size: 23pt;
-        font-weight: 700;
-        margin: 0 0 8px 0;
-        color: #0f172a;
+        margin: 0;
+        font-family: Georgia, serif;
+        font-size: 34pt;
+        font-weight: 400;
+        line-height: 1.1;
+        letter-spacing: -1px;
+        color: #142d39;
       }
-
-      .contact {
+      .title {
+        margin-top: 9px;
         font-size: 10pt;
-        color: #333;
-        margin-bottom: 2px;
+        font-weight: 700;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+        color: #0f766e;
       }
-
+      .location-contact {
+        margin-top: 12px;
+        font-size: 9pt;
+        line-height: 1.8;
+        color: #526575;
+      }
+      .letter-date {
+        margin-bottom: 24px;
+        font-size: 9pt;
+        color: #526575;
+      }
+      .letter-label {
+        margin-bottom: 18px;
+        color: #0f766e;
+        font-size: 8.5pt;
+        font-weight: 700;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+      }
       .content p {
-        margin: 0 0 12px 0;
+        margin: 0 0 17px;
+        orphans: 3;
+        widows: 3;
       }
-
       .closing {
-        margin-top: 22px;
+        margin-top: 30px;
+        page-break-inside: avoid;
+      }
+      .signature-name {
+        margin-top: 10px;
+        font-family: Georgia, serif;
+        font-size: 19pt;
+        color: #142d39;
+      }
+      .signature-title {
+        margin-top: 3px;
+        font-size: 9pt;
+        color: #526575;
+      }
+      strong {
+        color: #243e4b;
       }
     </style>
   </head>
   <body>
     <div class="top">
       <div class="name">{{name}}</div>
-      <div class="contact">{{linkedin}}</div>
-      <div class="contact">{{location}}</div>
-      <div class="contact">{{email}} | {{phone}}</div>
+      <div class="title">{{jobTitle}}</div>
+      <div class="location-contact">
+        {{location}}<br />{{email}} | {{phone}}<br />{{linkedin}} {{github}}
+      </div>
     </div>
-
-    <div class="content">
-      {{coverLetterBody}}
-    </div>
-
+    <div class="letter-date">{{date}}</div>
+    <div class="letter-label">Cover Letter</div>
+    <div class="content">{{coverLetterBody}}</div>
     <div class="closing">
       <div>Best Regards,</div>
-      <div style="margin-top: 10px;">{{name}}</div>
+      <div class="signature-name">{{name}}</div>
+      <div class="signature-title">{{jobTitle}}</div>
     </div>
   </body>
 </html>

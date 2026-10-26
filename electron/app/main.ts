@@ -23,7 +23,7 @@ import { Storage } from '../infrastructure/storage';
 import { registerWorkspace } from '../features/recordings/register';
 import { formats, settingsSchema, transcriptSchema, type Job, type BackendEvent, type LogEntry, type MediaFile } from '../../shared/schema';
 
-protocol.registerSchemesAsPrivileged(['media','noteasset'].map(scheme=>({scheme,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}})));
+protocol.registerSchemesAsPrivileged(['media','noteasset','profiledoc'].map(scheme=>({scheme,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}})));
 app.commandLine.appendSwitch('lang','en-US');
 app.setName('Workfolio');
 app.setAppUserModelId('local.meetingtranscriber.desktop');
@@ -116,7 +116,7 @@ app.whenReady().then(() => {
       if(backupBusy)throw new Error('Wait for workspace backup/restore to finish.');
       pendingIPC++;
       try { const result=await callback(...args);const notice=completedActionNotice(channel,args,result);if(notice)update({notice:notice.message,noticeKind:notice.kind});return result; } catch (error) {
-        const message = error instanceof z.ZodError ? error.issues.map(issue => issue.message).join('; ') : (error as Error).message;
+        const message = error instanceof z.ZodError ? error.issues.map(issue => (issue.path.length?issue.path.join('.')+': ':'')+issue.message).join('; ') : (error as Error).message;
         log(`${channel}: ${message}`);
         throw new Error(backend.redact(message));
       }finally{pendingIPC--;}
@@ -300,6 +300,7 @@ app.whenReady().then(() => {
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const career=registerCareer(handle,store.database,()=>window!);
+  protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
   const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
   registerTranscriptRelink(handle,queue,store.database,backend,()=>settings,()=>window!,selected);
@@ -318,7 +319,7 @@ app.whenReady().then(() => {
     window!.webContents.once('will-prevent-unload',event=>event.preventDefault());window!.webContents.reload();
   }});
   const createWindow = () => {
-    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling:false}});
+    window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon: app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico'), backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, plugins: true, backgroundThrottling:false}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.once('ready-to-show',()=>{window?.show();window?.focus();});
     window.webContents.on('will-navigate', event => event.preventDefault());

@@ -224,7 +224,7 @@ describe("career workspace boundaries", () => {
         resumeHtml: "<p>Resume</p>",
         coverHtml: "<p>Cover</p>",
       });
-      expect(f.repo.privateProfile(one.id).ssn).toBe("1234");
+      expect(f.repo.privateProfile(one.id).ssn).toBe("000001234");
       expect(JSON.stringify(f.repo.profiles())).not.toContain("private-");
       expect(
         String(
@@ -363,7 +363,7 @@ describe("career workspace boundaries", () => {
     );
     await expect(
       generateCareer("test-key", "test-model", profile, a(profile.id)),
-    ).rejects.toThrow("Nothing was saved");
+    ).rejects.toThrow("invalid resume JSON");
   });
   it("escapes generated fields and removes active HTML while retaining print styling", () => {
     const profile = { ...p(), preferredName: "<script>alert(1)</script>" },

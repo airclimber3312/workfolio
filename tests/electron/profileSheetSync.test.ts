@@ -17,7 +17,7 @@ it('imports mapped private Info fields into encrypted storage and splits city/st
  try{
    const p=repo.saveProfile(profileSchema.parse({id:randomUUID(),name:'Example',createdAt:1,updatedAt:1}));
    importSheetTables(repo,p,[],[],[['City, state:','Portland, OR'],['DOB:','01/02'],['SSN:','0059'],['Password:','test-only-password'],['Salary range:','140k-180k'],['Bid Prompt:','Tailor using verified facts.']]);
-   expect(repo.profile(p.id)).toMatchObject({city:'Portland',state:'OR',ssnLast4:'0059',salaryMin:140000,salaryMax:180000,tailoringPrompt:'Tailor using verified facts.'});
+   expect(repo.profile(p.id)).toMatchObject({city:'Portland',state:'OR',ssnLast4:'0059',salaryMin:140000,salaryMax:180000,bidPrompt:'Tailor using verified facts.'});
    expect(repo.privateProfile(p.id)).toMatchObject({dob:'01/02',ssn:'0059',applicationPassword:'test-only-password'});
    const stored=db.connection.prepare('SELECT data,private_data FROM career_profiles WHERE id=?').get(p.id)!;
    expect(String(stored.data)).not.toContain('test-only-password');expect(String(stored.private_data)).toMatch(/^encrypted:/);

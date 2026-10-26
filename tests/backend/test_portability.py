@@ -21,6 +21,12 @@ class PortabilityTests(unittest.TestCase):
             self.assertEqual(device_settings({'device':'auto'}),('cpu','int8'))
             with self.assertRaisesRegex(ValueError,'CUDA is not available'):device_settings({'device':'cuda'})
 
+    def test_explicit_cpu_never_probes_a_broken_cuda_driver(self):
+        ct=SimpleNamespace(get_cuda_device_count=Mock(side_effect=AssertionError('CPU must not probe CUDA')),get_supported_compute_types=lambda device:{'int8','float32'})
+        with patch.dict('sys.modules',{'ctranslate2':ct}):
+            self.assertEqual(device_settings({'device':'cpu'}),('cpu','int8'))
+            ct.get_cuda_device_count.assert_not_called()
+
     def test_alignment_readiness_checks_actual_files_without_network(self):
         with tempfile.TemporaryDirectory() as root:
             folder=Path(root)/'alignment-models'/'en';folder.mkdir(parents=True)

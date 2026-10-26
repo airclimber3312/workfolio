@@ -1,0 +1,112 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      @page {
+        size: letter;
+        margin: 0.7in 0.8in;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 11pt;
+        line-height: 1.75;
+        color: #334155;
+      }
+      a {
+        color: #0f766e;
+        text-decoration: none;
+      }
+      .top {
+        border-top: 5px solid #0f766e;
+        border-bottom: 1px solid #cbd5e1;
+        padding: 20px 0 16px;
+        margin-bottom: 30px;
+      }
+      .name {
+        margin: 0;
+        font-family: Georgia, serif;
+        font-size: 34pt;
+        font-weight: 400;
+        line-height: 1.1;
+        letter-spacing: -1px;
+        color: #142d39;
+      }
+      .title {
+        margin-top: 9px;
+        font-size: 10pt;
+        font-weight: 700;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+        color: #0f766e;
+      }
+      .location-contact {
+        margin-top: 12px;
+        font-size: 9pt;
+        line-height: 1.8;
+        color: #526575;
+      }
+      .letter-date {
+        margin-bottom: 24px;
+        font-size: 9pt;
+        color: #526575;
+      }
+      .letter-label {
+        margin-bottom: 18px;
+        color: #0f766e;
+        font-size: 8.5pt;
+        font-weight: 700;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+      }
+      .content p {
+        margin: 0 0 17px;
+        orphans: 3;
+        widows: 3;
+      }
+      .closing {
+        margin-top: 30px;
+        page-break-inside: avoid;
+      }
+      .signature-name {
+        margin-top: 10px;
+        font-family: Georgia, serif;
+        font-size: 19pt;
+        color: #142d39;
+      }
+      .signature-title {
+        margin-top: 3px;
+        font-size: 9pt;
+        color: #526575;
+      }
+      strong {
+        color: #243e4b;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="top">
+      <div class="name"><?= data.candidateName ?></div>
+      <div class="title"><?= data.title ?></div>
+      <div class="location-contact">
+        <?= data.location ?><br />
+      <?= data.email ?> | <?= data.phone ?>
+      <? if (data.linkedin) { ?> | <a href="<?= data.linkedin ?>">LinkedIn</a> <? } ?>
+      <? if (data.github) { ?> | <a href="<?= data.github ?>">GitHub</a> <? } ?>
+      </div>
+    </div>
+    <div class="letter-date"><?= data.todayText ?></div>
+    <div class="letter-label">Cover Letter</div>
+    <div class="content"><?!= data.coverLetterHtml ?></div>
+    <div class="closing">
+      <div>Best Regards,</div>
+      <div class="signature-name"><?= data.candidateName ?></div>
+      <div class="signature-title"><?= data.title ?></div>
+    </div>
+  </body>
+</html>

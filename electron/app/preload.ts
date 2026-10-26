@@ -1,102 +1,171 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { DesktopAPI } from '../../shared/api';
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
-  careerSnapshot:id=>ipcRenderer.invoke('career:snapshot',id),
-  careerSaveProfile:profile=>ipcRenderer.invoke('career:profile:save',profile),
-  careerDeleteProfile:id=>ipcRenderer.invoke('career:profile:delete',id),
-  careerConfig:value=>ipcRenderer.invoke('career:config',value),
-  careerTestPoe:()=>ipcRenderer.invoke('career:poe:test'),
-  careerServiceAccount:action=>ipcRenderer.invoke('career:serviceAccount',action),
-  careerSheet:(id,action)=>ipcRenderer.invoke('career:sheet',id,action),
-  careerRefreshSheets:ids=>ipcRenderer.invoke('career:sheets:refresh',ids),
-  careerWriteCommonBlacklist:(ids,companies)=>ipcRenderer.invoke('career:blacklist:common',ids,companies),
-  careerReadInfo:id=>ipcRenderer.invoke('career:info:read',id),
-  careerWriteInfo:(id,rows,expected)=>ipcRenderer.invoke('career:info:write',id,rows,expected),
-  careerReadBlacklist:id=>ipcRenderer.invoke('career:blacklist:read',id),
-  careerWriteBlacklist:(id,rows,expected)=>ipcRenderer.invoke('career:blacklist:write',id,rows,expected),
-  careerRemoveRed:(ids,apps)=>ipcRenderer.invoke('career:sheet:removeRed',ids,apps),
-  careerBatchSnapshot:()=>ipcRenderer.invoke('career:batch:snapshot'),
-  careerBatchImport:(ids,text,html)=>ipcRenderer.invoke('career:batch:import',ids,text,html),
-  careerBatchStart:(action,ids,apps)=>ipcRenderer.invoke('career:batch:start',action,ids,apps),
-  careerBatchCancel:()=>ipcRenderer.invoke('career:batch:cancel'),
-  careerBatchRemove:(ids,apps,flagged)=>ipcRenderer.invoke('career:batch:remove',ids,apps,flagged),
-  careerSaveApplication:value=>ipcRenderer.invoke('career:application:save',value),
-  careerCopyRows:(id,options)=>ipcRenderer.invoke('career:rows:copy',id,options),
-  careerImportHtml:(id,kind)=>ipcRenderer.invoke('career:html',id,kind),
-  careerDeleteTemplate:(id,template)=>ipcRenderer.invoke('career:template:delete',id,template),
-  careerOpenUrl:url=>ipcRenderer.invoke('career:url',url),
-  renameJob:(id,name)=>ipcRenderer.invoke('job:rename',id,name),
-  recordingToolbar:rows=>ipcRenderer.invoke('recording:toolbar',rows),
-  relinkTranscript:id=>ipcRenderer.invoke('transcript:relink',id),
-  transcriptPlayback:value=>ipcRenderer.invoke('transcript:playback',value),
-  mediaAvailability:(kind,id)=>ipcRenderer.invoke('media:availability',kind,id),
-  backupWorkspace:()=>ipcRenderer.invoke('workspace:backup'),
-  restoreWorkspace:()=>ipcRenderer.invoke('workspace:restore'),
-  captureSources: () => ipcRenderer.invoke('capture:sources'),
-  openBrowserCapture: (kind,audio) => ipcRenderer.invoke('capture:browser:open',kind,audio),
-  requestBrowserCapture: (source,id) => ipcRenderer.invoke('capture:browser:request',source,id),
-  answerBrowserCapture: (id,sdp) => ipcRenderer.invoke('capture:browser:answer',id,sdp),
-  releaseBrowserCapture: id => ipcRenderer.invoke('capture:browser:release',id),
-  prepareCapture: (id,audio) => ipcRenderer.invoke('capture:prepare',id,audio),
-  prepareSystemAudio: () => ipcRenderer.invoke('capture:systemAudio'),
-  openSoundSettings: () => ipcRenderer.invoke('capture:soundSettings'),
-  beginRecording: options => ipcRenderer.invoke('recording:begin',options),
-  appendRecording: (id,bytes) => ipcRenderer.invoke('recording:append',id,bytes),
-  liveTranscribe: (id,samples) => ipcRenderer.invoke('recording:live',id,samples),
-  haltLive: (id,reason) => ipcRenderer.invoke('recording:halt',id,reason),
-  setRecordingPaused: (id,paused) => ipcRenderer.invoke('recording:paused',id,paused),
-  finishRecording: id => ipcRenderer.invoke('recording:finish',id),
-  recordings: () => ipcRenderer.invoke('recordings'),
-  openRecording: id => ipcRenderer.invoke('recording:open',id),
-  openRecordingFolder: id => ipcRenderer.invoke('recording:folder',id),
-  transcribeRecording: id => ipcRenderer.invoke('recording:transcribe',id),
-  setRecordingTags: (id,tags) => ipcRenderer.invoke('recording:tags',id,tags),
-  renameRecording: (id,name) => ipcRenderer.invoke('recording:rename',id,name),
-  deleteRecording: id => ipcRenderer.invoke('recording:delete',id),
-  deleteRecordings: (ids,options) => ipcRenderer.invoke('recordings:delete',ids,options),
-  exportLiveTranscript: (id,format) => ipcRenderer.invoke('recording:export',id,format),
-  createTranscriptNote: id => ipcRenderer.invoke('note:transcript',id),
-  notes: () => ipcRenderer.invoke('notes'),
-  saveNote: note => ipcRenderer.invoke('note:save',note),
-  deleteNote: id => ipcRenderer.invoke('note:delete',id),
-  deleteNotes: ids => ipcRenderer.invoke('notes:delete',ids),
-  deleteAllNotes: () => ipcRenderer.invoke('notes:deleteAll'),
-  attachNoteAssets: id => ipcRenderer.invoke('note:attach',id),
-  openNoteAsset: id => ipcRenderer.invoke('note:asset:open',id),
-  noteSources: () => ipcRenderer.invoke('notes:sources'),
-  noteModelStatus: model => ipcRenderer.invoke('notes:modelStatus',model),
-  prepareNoteModel: model => ipcRenderer.invoke('notes:modelPrepare',model),
-  noteProviders:()=>ipcRenderer.invoke('notes:providers'),
-  saveNoteProvider:value=>ipcRenderer.invoke('notes:providerSave',value),
-  noteProviderModels:provider=>ipcRenderer.invoke('notes:providerModels',provider),
-  assistNote: input => ipcRenderer.invoke('note:assist',input),
-  bootstrap: () => ipcRenderer.invoke('bootstrap'),
-  selectFiles: () => ipcRenderer.invoke('files:select'),
-  addFiles: paths => ipcRenderer.invoke('files:add', paths),
-  droppedPath: file => webUtils.getPathForFile(file),
-  selectDirectory: () => ipcRenderer.invoke('directory:select'),
-  saveSettings: settings => ipcRenderer.invoke('settings:save', settings),
-  copyText: text => ipcRenderer.invoke('clipboard:write', text),
-  settingsFile: action => ipcRenderer.invoke('settings:file', action),
-  token: (action, value) => ipcRenderer.invoke('token', action, value),
-  system: () => ipcRenderer.invoke('system'),
-  modelLibrary:()=>ipcRenderer.invoke('models:library'),
-  removeLibraryModel:id=>ipcRenderer.invoke('models:remove',id),
-  downloadModel:id=>ipcRenderer.invoke('models:download',id),
-  models: () => ipcRenderer.invoke('models'),
-  deleteModel: name => ipcRenderer.invoke('models:delete', name),
-  clearCache: () => ipcRenderer.invoke('cache:clear'),
-  enqueue: (paths, settings) => ipcRenderer.invoke('jobs:enqueue', paths, settings),
-  jobAction: (id, action, settings) => ipcRenderer.invoke('jobs:action', id, action, settings),
-  deleteJob: (id,options) => ipcRenderer.invoke('jobs:delete',id,options),
-  deleteJobs: (ids,options) => ipcRenderer.invoke('jobs:deleteMany',ids,options),
-  setJobTags: (id,tags) => ipcRenderer.invoke('jobs:tags',id,tags),
-  clearCompleted: (options,ids) => ipcRenderer.invoke('jobs:clear',options,ids),
-  transcript: id => ipcRenderer.invoke('transcript:get', id),
-  saveTranscript: (id, transcript) => ipcRenderer.invoke('transcript:save', id, transcript),
-  openPath: (path, action) => ipcRenderer.invoke('path:open', path, action),
-  logs: action => ipcRenderer.invoke('logs', action),
-  onUpdate: callback => { const listener = (_event: Electron.IpcRendererEvent, data: Parameters<typeof callback>[0]) => callback(data); ipcRenderer.on('update', listener); return () => ipcRenderer.removeListener('update', listener); }
+  careerReadClipboard: () => ipcRenderer.invoke("career:clipboard:read"),
+  careerSnapshot: (id) => ipcRenderer.invoke("career:snapshot", id),
+  careerSaveChoices: (choices) =>
+    ipcRenderer.invoke("career:choices:save", choices),
+  careerSyncDate: (id, date) =>
+    ipcRenderer.invoke("career:date:sync", id, date),
+  careerRefreshTab: (id, tab) =>
+    ipcRenderer.invoke("career:tab:refresh", id, tab),
+  careerReadPrivate: (id) => ipcRenderer.invoke("career:private", id),
+  careerImportLinkedin: (id) =>
+    ipcRenderer.invoke("career:linkedin:import", id),
+  careerProfileDocuments: (id) =>
+    ipcRenderer.invoke("career:profile-documents:list", id),
+  careerImportProfileDocuments: (id) =>
+    ipcRenderer.invoke("career:profile-documents:import", id),
+  careerReadProfileDocument: (id, document) =>
+    ipcRenderer.invoke("career:profile-documents:read", id, document),
+  careerRenameProfileDocument: (id, document, name) =>
+    ipcRenderer.invoke("career:profile-documents:rename", id, document, name),
+  careerRemoveProfileDocument: (id, document) =>
+    ipcRenderer.invoke("career:profile-documents:remove", id, document),
+  careerSaveProfile: (profile, privateData) =>
+    ipcRenderer.invoke("career:profile:save", profile, privateData),
+  careerDeleteProfile: (id) => ipcRenderer.invoke("career:profile:delete", id),
+  careerConfig: (value) => ipcRenderer.invoke("career:config", value),
+  careerTestPoe: () => ipcRenderer.invoke("career:poe:test"),
+  careerServiceAccount: (action) =>
+    ipcRenderer.invoke("career:serviceAccount", action),
+  careerSheet: (id, action) => ipcRenderer.invoke("career:sheet", id, action),
+  careerRefreshSheets: (ids, fresh) =>
+    ipcRenderer.invoke("career:sheets:refresh", ids, fresh),
+  careerWriteCommonBlacklist: (ids, companies, temporary) =>
+    ipcRenderer.invoke("career:blacklist:common", ids, companies, temporary),
+  careerReadInfo: (id) => ipcRenderer.invoke("career:info:read", id),
+  careerWriteInfo: (id, rows, expected) =>
+    ipcRenderer.invoke("career:info:write", id, rows, expected),
+  careerReadBlacklist: (id) => ipcRenderer.invoke("career:blacklist:read", id),
+  careerWriteBlacklist: (id, rows, expected) =>
+    ipcRenderer.invoke("career:blacklist:write", id, rows, expected),
+  careerRemoveRed: (ids, apps) =>
+    ipcRenderer.invoke("career:sheet:removeRed", ids, apps),
+  careerBatchSnapshot: (includeApplications) =>
+    ipcRenderer.invoke("career:batch:snapshot", includeApplications),
+  careerBatchImport: (ids, text, html, date) =>
+    ipcRenderer.invoke("career:batch:import", ids, text, html, date),
+  careerBatchStart: (action, ids, apps, scope) =>
+    ipcRenderer.invoke("career:batch:start", action, ids, apps, scope),
+  careerSortByStack: (ids, date) =>
+    ipcRenderer.invoke("career:links:sortStack", ids, date),
+  careerSaveCopyWorkflowPreference: (profile, enabled) => ipcRenderer.invoke("career:copy-workflow:save", profile, enabled),
+  careerBatchCancel: () => ipcRenderer.invoke("career:batch:cancel"),
+  careerBatchRemove: (ids, apps, flagged) =>
+    ipcRenderer.invoke("career:batch:remove", ids, apps, flagged),
+  careerReadApplication: (id, application) =>
+    ipcRenderer.invoke("career:application:read", id, application),
+  careerSaveApplication: (value, choice, expected) =>
+    ipcRenderer.invoke("career:application:save", value, choice, expected),
+  careerCopyRows: (id, options) =>
+    ipcRenderer.invoke("career:rows:copy", id, options),
+  careerImportHtml: (id, kind) => ipcRenderer.invoke("career:html", id, kind),
+  careerDeleteTemplate: (id, template) =>
+    ipcRenderer.invoke("career:template:delete", id, template),
+  careerChooseOutputFolder: () => ipcRenderer.invoke("career:folder:choose"),
+  careerClearGenerated: (profiles, apps, kind) =>
+    ipcRenderer.invoke("career:generated:clear", profiles, apps, kind),
+  careerOpenUrl: (url) => ipcRenderer.invoke("career:url", url),
+  renameJob: (id, name) => ipcRenderer.invoke("job:rename", id, name),
+  recordingToolbar: (rows) => ipcRenderer.invoke("recording:toolbar", rows),
+  relinkTranscript: (id) => ipcRenderer.invoke("transcript:relink", id),
+  transcriptPlayback: (value) =>
+    ipcRenderer.invoke("transcript:playback", value),
+  mediaAvailability: (kind, id) =>
+    ipcRenderer.invoke("media:availability", kind, id),
+  backupWorkspace: () => ipcRenderer.invoke("workspace:backup"),
+  restoreWorkspace: () => ipcRenderer.invoke("workspace:restore"),
+  captureSources: () => ipcRenderer.invoke("capture:sources"),
+  openBrowserCapture: (kind, audio) =>
+    ipcRenderer.invoke("capture:browser:open", kind, audio),
+  requestBrowserCapture: (source, id) =>
+    ipcRenderer.invoke("capture:browser:request", source, id),
+  answerBrowserCapture: (id, sdp) =>
+    ipcRenderer.invoke("capture:browser:answer", id, sdp),
+  releaseBrowserCapture: (id) =>
+    ipcRenderer.invoke("capture:browser:release", id),
+  prepareCapture: (id, audio) =>
+    ipcRenderer.invoke("capture:prepare", id, audio),
+  prepareSystemAudio: () => ipcRenderer.invoke("capture:systemAudio"),
+  openSoundSettings: () => ipcRenderer.invoke("capture:soundSettings"),
+  beginRecording: (options) => ipcRenderer.invoke("recording:begin", options),
+  appendRecording: (id, bytes) =>
+    ipcRenderer.invoke("recording:append", id, bytes),
+  liveTranscribe: (id, samples) =>
+    ipcRenderer.invoke("recording:live", id, samples),
+  haltLive: (id, reason) => ipcRenderer.invoke("recording:halt", id, reason),
+  setRecordingPaused: (id, paused) =>
+    ipcRenderer.invoke("recording:paused", id, paused),
+  finishRecording: (id) => ipcRenderer.invoke("recording:finish", id),
+  recordings: () => ipcRenderer.invoke("recordings"),
+  openRecording: (id) => ipcRenderer.invoke("recording:open", id),
+  openRecordingFolder: (id) => ipcRenderer.invoke("recording:folder", id),
+  transcribeRecording: (id) => ipcRenderer.invoke("recording:transcribe", id),
+  setRecordingTags: (id, tags) =>
+    ipcRenderer.invoke("recording:tags", id, tags),
+  renameRecording: (id, name) =>
+    ipcRenderer.invoke("recording:rename", id, name),
+  deleteRecording: (id) => ipcRenderer.invoke("recording:delete", id),
+  deleteRecordings: (ids, options) =>
+    ipcRenderer.invoke("recordings:delete", ids, options),
+  exportLiveTranscript: (id, format) =>
+    ipcRenderer.invoke("recording:export", id, format),
+  createTranscriptNote: (id) => ipcRenderer.invoke("note:transcript", id),
+  notes: () => ipcRenderer.invoke("notes"),
+  saveNote: (note) => ipcRenderer.invoke("note:save", note),
+  deleteNote: (id) => ipcRenderer.invoke("note:delete", id),
+  deleteNotes: (ids) => ipcRenderer.invoke("notes:delete", ids),
+  deleteAllNotes: () => ipcRenderer.invoke("notes:deleteAll"),
+  attachNoteAssets: (id) => ipcRenderer.invoke("note:attach", id),
+  openNoteAsset: (id) => ipcRenderer.invoke("note:asset:open", id),
+  noteSources: () => ipcRenderer.invoke("notes:sources"),
+  noteModelStatus: (model) => ipcRenderer.invoke("notes:modelStatus", model),
+  prepareNoteModel: (model) => ipcRenderer.invoke("notes:modelPrepare", model),
+  noteProviders: () => ipcRenderer.invoke("notes:providers"),
+  saveNoteProvider: (value) => ipcRenderer.invoke("notes:providerSave", value),
+  noteProviderModels: (provider) =>
+    ipcRenderer.invoke("notes:providerModels", provider),
+  assistNote: (input) => ipcRenderer.invoke("note:assist", input),
+  bootstrap: () => ipcRenderer.invoke("bootstrap"),
+  selectFiles: () => ipcRenderer.invoke("files:select"),
+  addFiles: (paths) => ipcRenderer.invoke("files:add", paths),
+  droppedPath: (file) => webUtils.getPathForFile(file),
+  selectDirectory: () => ipcRenderer.invoke("directory:select"),
+  saveSettings: (settings) => ipcRenderer.invoke("settings:save", settings),
+  copyText: (text) => ipcRenderer.invoke("clipboard:write", text),
+  settingsFile: (action) => ipcRenderer.invoke("settings:file", action),
+  token: (action, value) => ipcRenderer.invoke("token", action, value),
+  system: () => ipcRenderer.invoke("system"),
+  modelLibrary: () => ipcRenderer.invoke("models:library"),
+  removeLibraryModel: (id) => ipcRenderer.invoke("models:remove", id),
+  downloadModel: (id) => ipcRenderer.invoke("models:download", id),
+  models: () => ipcRenderer.invoke("models"),
+  deleteModel: (name) => ipcRenderer.invoke("models:delete", name),
+  clearCache: () => ipcRenderer.invoke("cache:clear"),
+  enqueue: (paths, settings) =>
+    ipcRenderer.invoke("jobs:enqueue", paths, settings),
+  jobAction: (id, action, settings) =>
+    ipcRenderer.invoke("jobs:action", id, action, settings),
+  deleteJob: (id, options) => ipcRenderer.invoke("jobs:delete", id, options),
+  deleteJobs: (ids, options) =>
+    ipcRenderer.invoke("jobs:deleteMany", ids, options),
+  setJobTags: (id, tags) => ipcRenderer.invoke("jobs:tags", id, tags),
+  clearCompleted: (options, ids) =>
+    ipcRenderer.invoke("jobs:clear", options, ids),
+  transcript: (id) => ipcRenderer.invoke("transcript:get", id),
+  saveTranscript: (id, transcript) =>
+    ipcRenderer.invoke("transcript:save", id, transcript),
+  openPath: (path, action) => ipcRenderer.invoke("path:open", path, action),
+  logs: (action) => ipcRenderer.invoke("logs", action),
+  onUpdate: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      data: Parameters<typeof callback>[0],
+    ) => callback(data);
+    ipcRenderer.on("update", listener);
+    return () => ipcRenderer.removeListener("update", listener);
+  },
 };
-contextBridge.exposeInMainWorld('desktop', api);
+contextBridge.exposeInMainWorld("desktop", api);

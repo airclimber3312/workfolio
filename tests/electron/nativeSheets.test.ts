@@ -1,3 +1,7 @@
+import { createRequire } from "node:module";
+const { NativeSheetsFixture } = createRequire(import.meta.url)(
+  "../../scripts/native-sheets-fixture.cjs",
+);
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ safeStorage: {} }));
 import fs from "node:fs";
@@ -17,8 +21,8 @@ function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "native-gsheet-")),
     db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db, {
-      seal: (s) => "sealed:" + s,
-      open: (s) => s.slice(7),
+      seal: (s) => "sealed:" + Buffer.from(s).toString("base64"),
+      open: (s) => Buffer.from(s.slice(7), "base64").toString(),
     });
   disposers.push(() => {
     db.close();
@@ -37,7 +41,7 @@ function fixture() {
   const names = [
     "Overview",
     "O'Neil - Blacklist",
-    "O'Neil - Logs",
+    "O'Neil - Links",
     "O'Neil - Info",
   ];
   const tables: Record<string, any[][]> = {
@@ -108,92 +112,20 @@ function fixture() {
       ["Custom answer:", "Keep me"],
     ],
   };
-  let red = new Set([3, 5]);
-  const request = vi.fn(
-    async (
-      _id: string,
+  const transport = new NativeSheetsFixture();
+  tables["O'Neil - Links - old"] = [[...visibleLogHeaders]];
+  transport.add("native-sheet", tables, { [names[2]]: [3, 5] });
+  const request = vi.fn<
+    (
+      id: string,
       url: string,
-      method = "GET",
+      method?: string,
       body?: any,
-      _retry = true,
-    ): Promise<any> => {
-      const parsed = new URL(url),
-        pathname = decodeURIComponent(parsed.pathname);
-      if (parsed.searchParams.has("includeGridData"))
-        return {
-          sheets: [
-            {
-              data: [
-                {
-                  startRow: 0,
-                  rowData: tables[names[2]].map((_, i) => ({
-                    values: [
-                      {
-                        effectiveFormat: red.has(i + 1)
-                          ? { backgroundColorStyle: { rgbColor: { red: 1 } } }
-                          : {},
-                      },
-                    ],
-                  })),
-                },
-              ],
-            },
-          ],
-        };
-      if (pathname.endsWith("/values:batchUpdate")) {
-        for (const change of body.data) {
-          const [title, a1] = change.range.split("!"),
-            tab = title.slice(1, -1).replace(/''/g, "'"),
-            match = /^([A-Z]+)(\d+)/.exec(a1)!;
-          const column = match[1].charCodeAt(0) - 65,
-            row = Number(match[2]) - 1;
-          for (const [i, values] of change.values.entries()) {
-            tables[tab][row + i] ??= [];
-            for (const [j, value] of values.entries())
-              tables[tab][row + i][column + j] = value;
-          }
-        }
-        return {};
-      }
-      if (pathname.endsWith(":batchUpdate")) {
-        for (const change of body.requests || []) {
-          if (change.deleteDimension) {
-            const { startIndex, endIndex } = change.deleteDimension.range;
-            tables[names[2]].splice(startIndex, endIndex - startIndex);
-            red = new Set(
-              [...red]
-                .filter((r) => r - 1 < startIndex || r - 1 >= endIndex)
-                .map((r) =>
-                  r - 1 >= endIndex ? r - (endIndex - startIndex) : r,
-                ),
-            );
-          } else throw new Error("Unexpected layout mutation");
-        }
-        return {};
-      }
-      const at = pathname.indexOf("/values/");
-      if (at >= 0) {
-        const range = pathname.slice(at + 8),
-          [quoted] = range.split("!"),
-          title = quoted.slice(1, -1).replace(/''/g, "'");
-        if (range.endsWith(":append")) {
-          tables[title].push(...body.values);
-          return { updates: { updatedRange: quoted + "!A6:O6" } };
-        }
-        return { values: tables[title].map((row) => [...row]) };
-      }
-      return {
-        sheets: names.map((title, sheetId) => ({
-          properties: {
-            title,
-            sheetId,
-            gridProperties: { rowCount: 1000, columnCount: 26 },
-          },
-        })),
-      };
-    },
-  );
+      retry?: boolean,
+    ) => Promise<any>
+  >(transport.request);
   return {
+    transport,
     db,
     repo,
     p,
@@ -206,7 +138,7 @@ function fixture() {
 it("reads the actual four tabs, maps private Info fields and keeps red rows available for explicit cleanup", async () => {
   const f = fixture(),
     summary = await f.service.pull(f.p.id);
-  expect(summary.titles.Logs).toBe("O'Neil - Logs");
+  expect(summary.titles.Links).toBe("O'Neil - Links");
   expect(summary.overview[3]).toEqual(["Fee", "$0.10"]);
   expect(summary.redCount).toBe(2);
   expect(f.service.applications(f.p.id)).toHaveLength(3);
@@ -221,6 +153,14 @@ it("reads the actual four tabs, maps private Info fields and keeps red rows avai
   expect(JSON.stringify(f.service.summary(f.p.id))).not.toContain(
     "test-only-password",
   );
+  const infoCache = f.db.connection
+    .prepare("SELECT data FROM career_sheet_cache WHERE kind='values:A:B'")
+    .all();
+  expect(infoCache.length).toBeGreaterThan(0);
+  expect(
+    infoCache.every((row) => String(row.data).startsWith("encrypted:")),
+  ).toBe(true);
+  expect(JSON.stringify(infoCache)).not.toContain("test-only-password");
   expect(
     f.request.mock.calls.every(
       (call) => call[2] === undefined || call[2] === "GET",
@@ -244,7 +184,7 @@ it("updates only changed cells and leaves Overview, unknown fields and formattin
   expect(writes).toHaveLength(1);
   expect(writes[0][3]).toEqual({
     valueInputOption: "RAW",
-    data: [{ range: "'O''Neil - Logs'!J4", values: [["=literal text"]] }],
+    data: [{ range: "'O''Neil - Links'!J4", values: [["=literal text"]] }],
   });
   expect(f.tables.Overview[3][1]).toBe("$0.10");
   expect(
@@ -259,7 +199,9 @@ it("rejects conflicting external edits before writing the selected cells", async
   const f = fixture();
   await f.service.pull(f.p.id);
   const old = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
-  f.tables[f.names[2]][3][9] = "Changed in browser";
+  f.transport.mutate("native-sheet", (tables: any) => {
+    tables[f.names[2]][3][9] = "Changed in browser";
+  });
   f.request.mockClear();
   await expect(
     f.service.updateApplications(
@@ -319,7 +261,7 @@ it("saves Info values in B without renaming labels or removing custom rows", asy
   ]);
   expect(f.tables[f.names[3]][9]).toEqual(["Custom answer:", "Keep me"]);
 });
-it("appends links through the native Sheets API, deduplicates existing links, and disables ambiguous create retries", async () => {
+it("appends links through the native Sheets API, preserves existing duplicate links, and disables ambiguous create retries", async () => {
   const f = fixture();
   await f.service.pull(f.p.id);
   const apps = ["one", "new"].map((value) =>
@@ -334,18 +276,23 @@ it("appends links through the native Sheets API, deduplicates existing links, an
       updatedAt: 1,
     }),
   );
-  expect(await f.service.append(f.p.id, apps)).toBe(1);
-  const append = f.request.mock.calls.find((call) =>
-    call[1].includes(":append"),
+  expect(await f.service.append(f.p.id, apps)).toBe(2);
+  const inserted = f.request.mock.calls.find((call) =>
+    call[3]?.requests?.some((r: any) => r.insertDimension),
   )!;
-  expect(append[4]).toBe(false);
-  expect(append[3].values).toHaveLength(1);
-  expect(append[3].values[0][4]).toBe("https://example.com/new");
+  expect(inserted[4]).toBe(false);
+  expect(
+    inserted[3].requests.find((r: any) => r.updateCells).updateCells.rows,
+  ).toHaveLength(2);
+  expect(
+    inserted[3].requests.find((r: any) => r.updateCells).updateCells.rows[1]
+      .values[4].userEnteredValue.stringValue,
+  ).toBe("https://example.com/new");
 });
 it("rejects missing tabs instead of creating or replacing sheets", async () => {
   const f = fixture();
   f.request.mockResolvedValue({
-    sheets: [{ properties: { title: "Logs", sheetId: 0 } }],
+    sheets: [{ properties: { title: "Links", sheetId: 0 } }],
   });
   await expect(f.service.pull(f.p.id)).rejects.toThrow(
     "missing Overview, Blacklist, Info",
@@ -376,11 +323,1493 @@ it("checks only edited blacklist cells while preserving common updates made duri
   const f = fixture(),
     expected = await f.service.readBlacklist(f.p.id),
     rows = expected.map((row) => [...row]);
-  rows[2][1] = "Updated profile company";
+  rows[2][2] = "Updated profile company";
   rows.push(["", "", "", "", "React"]);
   await f.service.writeCommon(f.p.id, ["Changed common"]);
   await f.service.writeBlacklist(f.p.id, rows, expected);
   expect(f.tables[f.names[1]][2][0]).toBe("Changed common");
-  expect(f.tables[f.names[1]][2][1]).toBe("Updated profile company");
+  expect(f.tables[f.names[1]][2][2]).toBe("Updated profile company");
   expect(f.tables[f.names[1]][3][4]).toBe("React");
+});
+it("loads more than 10 MB in adaptive chunks and reuses persisted ranges after restarting the adapter", async () => {
+  const f = fixture(),
+    rows = f.tables[f.names[2]];
+  for (let i = 0; i < 440; i++)
+    rows.push([
+      i + 4,
+      "10/20/2026",
+      "Engineer " + i,
+      "Large Co " + i,
+      "https://example.com/large/" + i,
+      "Verified job description. ".repeat(1200),
+      "Python",
+      "",
+      "Not Applied",
+    ]);
+  f.transport.failLargeAbove = 16;
+  await f.service.pull(f.p.id);
+  expect(f.service.applications(f.p.id)).toHaveLength(443);
+  const bytes = f.db.connection
+    .prepare("SELECT sum(length(data)) AS n FROM career_sheet_cache")
+    .get()!.n;
+  expect(Number(bytes)).toBeGreaterThan(10000000);
+  f.request.mockClear();
+  const restarted = new NativeCareerSheets(f.repo, {
+    request: f.request,
+  } as any);
+  await restarted.pull(f.p.id);
+  expect(restarted.applications(f.p.id)).toHaveLength(443);
+  const reads = f.request.mock.calls.filter((call) =>
+    call[1].includes("/values/"),
+  );
+  expect(reads.length).toBeGreaterThan(0);
+  expect(
+    reads.every((call) => decodeURIComponent(call[1]).includes("'Overview'!")),
+  ).toBe(true);
+}, 15000);
+it("resumes completed chunks after an interrupted initial download without activating an incomplete snapshot", async () => {
+  const f = fixture();
+  for (let i = 0; i < 150; i++)
+    f.tables[f.names[2]].push([
+      i + 4,
+      "10/20/2026",
+      "Job " + i,
+      "Company " + i,
+      "https://example.com/resume/" + i,
+      "Description",
+    ]);
+  f.transport.failAt = 4;
+  await expect(f.service.pull(f.p.id)).rejects.toThrow("interrupted");
+  expect(f.service.applications(f.p.id)).toHaveLength(0);
+  const downloaded = f.request.mock.calls.filter(
+    (call) =>
+      call[1].includes("/values/") &&
+      decodeURIComponent(call[1]).includes("!A1:O128"),
+  ).length;
+  expect(downloaded).toBe(1);
+  f.transport.failAt = 0;
+  f.request.mockClear();
+  await new NativeCareerSheets(f.repo, { request: f.request } as any).pull(
+    f.p.id,
+  );
+  expect(
+    f.request.mock.calls.some(
+      (call) =>
+        call[1].includes("/values/") &&
+        decodeURIComponent(call[1]).includes("!A1:O128"),
+    ),
+  ).toBe(false);
+  expect(f.service.applications(f.p.id)).toHaveLength(153);
+});
+it("moves older rows and date separators atomically to Links - old, keeping the boundary date current and preserving red formatting and IDs", async () => {
+  const f = fixture(),
+    title = f.names[2],
+    archive = "O'Neil - Links - old";
+  const old = applicationSchema.parse({
+    id: randomUUID(),
+    profileId: f.p.id,
+    date: "2026-07-23",
+    title: "Old engineer",
+    company: "Old Company",
+    url: "https://example.com/old",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  f.repo.saveApplication(old);
+  f.tables[title].push(
+    ["", "7/23/2026"],
+    [
+      1,
+      "7/23/2026",
+      "Old engineer",
+      "Old Company",
+      old.url,
+      "Keep description",
+      "Python",
+    ],
+    [
+      2,
+      "7/24/2026",
+      "Boundary engineer",
+      "Boundary Company",
+      "https://example.com/boundary",
+      "Description",
+    ],
+  );
+  f.transport.files["native-sheet"].red[title].add(7);
+  const service = new NativeCareerSheets(
+    f.repo,
+    { request: f.request } as any,
+    { now: () => new Date("2026-10-24T12:00:00Z") },
+  );
+  await service.pull(f.p.id);
+  expect(f.tables[title].some((row) => row[4] === old.url)).toBe(false);
+  expect(
+    f.tables[title].some((row) => row[4] === "https://example.com/boundary"),
+  ).toBe(true);
+  expect(f.tables[archive].slice(1).map((row) => row[1])).toEqual([
+    "7/23/2026",
+    "7/23/2026",
+  ]);
+  expect(f.transport.files["native-sheet"].red[archive].has(3)).toBe(true);
+  expect(
+    service.applications(f.p.id).find((a) => a.id === old.id),
+  ).toMatchObject({
+    archived: true,
+    sheetTab: archive,
+    sheetRow: 3,
+    excluded: true,
+  });
+  expect(service.summary(f.p.id)).toMatchObject({
+    currentCount: 4,
+    archivedCount: 1,
+    archiveCutoff: "2026-07-24",
+  });
+  const move = f.request.mock.calls.find((call) =>
+    call[3]?.requests?.some((r: any) => r.copyPaste),
+  )!;
+  expect(move[4]).toBe(false);
+  expect(move[3].requests.map((r: any) => Object.keys(r)[0])).toEqual([
+    "copyPaste",
+    "deleteDimension",
+  ]);
+  f.request.mockClear();
+  await service.pull(f.p.id);
+  expect(
+    f.request.mock.calls.some((call) =>
+      call[3]?.requests?.some((r: any) => r.copyPaste),
+    ),
+  ).toBe(false);
+});
+it("creates the missing archive tab once with the existing Links header", async () => {
+  const f = fixture(),
+    archive = "O'Neil - Links - old";
+  delete f.tables[archive];
+  delete f.transport.files["native-sheet"].ids[archive];
+  await f.service.pull(f.p.id);
+  expect(f.tables[archive][0]).toEqual(visibleLogHeaders);
+  expect(
+    f.request.mock.calls.filter((call) =>
+      call[3]?.requests?.some((r: any) => r.addSheet),
+    ),
+  ).toHaveLength(1);
+});
+it("edits an archived job in its own tab, synchronizes the cache, and preserves pasted duplicates across both tabs", async () => {
+  const f = fixture(),
+    archive = "O'Neil - Links - old";
+  f.tables[archive].push([
+    1,
+    "6/1/2026",
+    "Archived engineer",
+    "Archived Co",
+    "https://example.com/archived",
+    "Archive description",
+    "Python",
+  ]);
+  await f.service.pull(f.p.id);
+  const old = f.service.applications(f.p.id).find((a) => a.archived)!;
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...old, comment: "Edited archived job" }],
+    undefined,
+    [old],
+  );
+  expect(f.tables[archive][1][9]).toBe("Edited archived job");
+  const copy = applicationSchema.parse({ ...old, id: randomUUID() });
+  expect(await f.service.append(f.p.id, [copy])).toBe(1);
+  await f.service.pull(f.p.id);
+  expect(
+    f.service.applications(f.p.id).find((a) => a.id === old.id)!.comment,
+  ).toBe("Edited archived job");
+});
+it("refreshes cached ranges after external edits and keeps cached data on refresh failure", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const old = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  f.transport.mutate("native-sheet", (tables: any) => {
+    tables[f.names[2]][3][9] = "External edit";
+  });
+  await f.service.pull(f.p.id);
+  expect(f.repo.application(f.p.id, old.id).comment).toBe("External edit");
+  f.transport.mutate("native-sheet", () => {});
+  f.transport.failAt = f.transport.valueCalls + 1;
+  await expect(f.service.pull(f.p.id)).rejects.toThrow("interrupted");
+  expect(f.service.applications(f.p.id)).toHaveLength(3);
+  expect(f.repo.application(f.p.id, old.id).comment).toBe("External edit");
+});
+it("reconciles an ambiguous archive response without duplicating rows or deleting unrelated jobs", async () => {
+  const f = fixture(),
+    archive = "O'Neil - Links - old";
+  f.tables[f.names[2]].push([
+    1,
+    "6/1/2026",
+    "Old job",
+    "Old Co",
+    "https://example.com/ambiguous",
+    "Description",
+  ]);
+  const real = f.transport.request;
+  let lost = false;
+  const request = vi.fn(async (...args: Parameters<typeof f.request>) => {
+    const result = await real(...args);
+    if (!lost && args[3]?.requests?.some((r: any) => r.copyPaste)) {
+      lost = true;
+      throw new Error("Fixture response lost after commit");
+    }
+    return result;
+  });
+  const service = new NativeCareerSheets(f.repo, { request } as any);
+  await expect(service.pull(f.p.id)).rejects.toThrow("response lost");
+  await service.pull(f.p.id);
+  expect(
+    f.tables[archive].filter(
+      (row) => row[4] === "https://example.com/ambiguous",
+    ),
+  ).toHaveLength(1);
+  expect(service.applications(f.p.id)).toHaveLength(4);
+  expect(service.applications(f.p.id).filter((a) => a.archived)).toHaveLength(
+    1,
+  );
+});
+it("initializes an existing empty archive safely without changing populated tabs", async () => {
+  const f = fixture(),
+    archive = "O'Neil - Links - old";
+  f.tables[archive].length = 0;
+  await f.service.pull(f.p.id);
+  expect(f.tables[archive]).toEqual([[...visibleLogHeaders]]);
+  expect(f.service.applications(f.p.id)).toHaveLength(3);
+});
+it("imports Sheet status capitalization and whitespace variants without changing the original cells", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][2][8] = "  site   maintenance ";
+  f.tables[f.names[2]][3][8] = "already applied";
+  f.tables[f.names[2]][3][14] = "done";
+  await f.service.pull(f.p.id);
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "One")!.status,
+  ).toBe("Site maintenance");
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "Two"),
+  ).toMatchObject({ status: "Already Applied", processingStatus: "DONE" });
+  expect(f.tables[f.names[2]][2][8]).toBe("  site   maintenance ");
+  expect(f.request.mock.calls.some((call) => call[2] === "POST")).toBe(false);
+});
+it("preserves custom Apply Status values without rejecting or rewriting the sheet", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][3][8] = "Waiting for recruiter review";
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  expect(app.status).toBe("Waiting for recruiter review");
+  expect(f.tables[f.names[2]][3][8]).toBe("Waiting for recruiter review");
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, comment: "Keep custom status" }],
+    undefined,
+    [app],
+  );
+  await f.service.pull(f.p.id);
+  expect(f.repo.application(f.p.id, app.id).status).toBe(
+    "Waiting for recruiter review",
+  );
+  expect(f.tables[f.names[2]][3][8]).toBe("Waiting for recruiter review");
+});
+it("retains invalid application-link text as a flagged row instead of failing the whole sync", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][3][4] = "not a URL";
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  expect(app).toMatchObject({
+    url: "not a URL",
+    validity: "Invalid",
+    validityReason:
+      "Application Link is not a valid HTTP or HTTPS URL (O'Neil - Links row 4).",
+  });
+  expect(f.service.applications(f.p.id)).toHaveLength(3);
+  expect(f.tables[f.names[2]][3][4]).toBe("not a URL");
+});
+it("reads and edits Info and Blacklist without importing or archiving Links", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][3][4] = "not a URL";
+  f.tables[f.names[2]][2][1] = "6/1/2026";
+  const info = await f.service.readInfo(f.p.id);
+  expect(info[3][1]).toBe("example@example.com");
+  await f.service.readBlacklist(f.p.id);
+  info[3][1] = "edited@example.com";
+  const expected = await f.service.readInfo(f.p.id);
+  await f.service.writeInfo(f.p.id, info, expected);
+  expect(f.repo.profile(f.p.id).email).toBe("edited@example.com");
+  const reads = f.request.mock.calls.filter((call) =>
+    call[1].includes("/values/"),
+  );
+  expect(
+    reads.every((call) => !decodeURIComponent(call[1]).includes(f.names[2])),
+  ).toBe(true);
+  expect(
+    f.request.mock.calls.some((call) =>
+      call[3]?.requests?.some((r: any) => r.copyPaste),
+    ),
+  ).toBe(false);
+  expect(f.service.summary(f.p.id)?.loading).toBeUndefined();
+});
+it("preserves profile and generated-document link labels as sheet data", async () => {
+  const f = fixture();
+  f.tables[f.names[3]].push(
+    ["Linkedin Profile:", "linkedin.com/in/example"],
+    ["Github Link:", "N/A"],
+  );
+  f.tables[f.names[2]][3][10] = "Resume pending";
+  f.tables[f.names[2]][3][11] = "Not generated yet";
+  await f.service.pull(f.p.id);
+  expect(f.repo.profile(f.p.id)).toMatchObject({
+    linkedin: "linkedin.com/in/example",
+    github: "N/A",
+  });
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "Two"),
+  ).toMatchObject({
+    resumeUrl: "Resume pending",
+    coverUrl: "Not generated yet",
+  });
+});
+it("keeps a stale Links cache invalid after an unrelated Info edit", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const oldRevision = f.service.summary(f.p.id)!.revision;
+  f.transport.mutate("native-sheet", (tables: any) => {
+    tables[f.names[2]][3][9] = "Changed externally";
+  });
+  const expected = await f.service.readInfo(f.p.id),
+    rows = expected.map((row) => [...row]);
+  rows[3][1] = "new@example.com";
+  await f.service.writeInfo(f.p.id, rows, expected);
+  expect(f.service.summary(f.p.id)!.revision).toBe(oldRevision);
+  await f.service.pull(f.p.id);
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "Two")!.comment,
+  ).toBe("Changed externally");
+});
+
+it("keeps HTTP links, duplicate sheet rows and jobs with missing metadata across repeated syncs", async () => {
+  const f = fixture(),
+    tab = f.names[2];
+  f.tables[tab].push([
+    4,
+    "10/24/2026",
+    "AI/ML Engineer IV",
+    "Kentro",
+    "http://careers.kentro.us/jobs/4358?lang=en-us",
+    "Job description",
+  ]);
+  f.tables[tab].push([...f.tables[tab].at(-1)!]);
+  f.tables[tab].push([
+    6,
+    "10/24/2026",
+    "",
+    "",
+    "https://example.com/missing",
+    "Description",
+  ]);
+  await f.service.pull(f.p.id);
+  const apps = f.service.applications(f.p.id),
+    kentro = apps.filter((a) => a.company === "Kentro");
+  expect(kentro).toHaveLength(2);
+  expect(kentro.every((a) => a.validity !== "Invalid")).toBe(true);
+  expect(apps.find((a) => a.url.endsWith("/missing"))?.title).toBe(
+    "Untitled job",
+  );
+  const ids = kentro.map((a) => a.id).sort();
+  await f.service.pull(f.p.id, true);
+  expect(
+    f.service
+      .applications(f.p.id)
+      .filter((a) => a.company === "Kentro")
+      .map((a) => a.id)
+      .sort(),
+  ).toEqual(ids);
+});
+it("opens cached Info and Blacklist without network requests", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  f.request.mockClear();
+  expect(await f.service.readInfo(f.p.id)).toContainEqual([
+    "Email:",
+    "example@example.com",
+  ]);
+  expect(await f.service.readBlacklist(f.p.id)).toContainEqual([
+    "Shared Co",
+    "Profile Co",
+    "Temp Co",
+    "",
+    "Python",
+  ]);
+  expect(f.request).not.toHaveBeenCalled();
+});
+it("writes both common blacklist columns without changing account restrictions or stacks", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  await f.service.writeCommon(f.p.id, ["Common New"], ["Temporary New"]);
+  expect(f.tables[f.names[1]][2]).toEqual([
+    "Common New",
+    "Temporary New",
+    "Temp Co",
+    "",
+    "Python",
+  ]);
+  const profile = f.repo.profile(f.p.id);
+  expect(profile.blacklist.find((v) => v.company === "Temp Co")?.scope).toBe(
+    "profile",
+  );
+  expect(
+    profile.blacklist.find((v) => v.company === "Temporary New")?.scope,
+  ).toBe("temporary");
+});
+
+it("imports actual hyperlink targets and safely edits rows whose application links display labels", async () => {
+  const f = fixture(),
+    tab = f.names[2],
+    target = "http://careers.kentro.us/jobs/4358?lang=en-us";
+  f.tables[tab][3][4] = "Apply here";
+  f.request.mockImplementation(async (id, url, method, body, retry) => {
+    const result = await f.transport.request(id, url, method, body, retry);
+    if (new URL(url).searchParams.has("includeGridData")) {
+      const range = new URL(url).searchParams.get("ranges") || "";
+      if (range.includes(tab.replace(/'/g, "''")))
+        for (const sheet of result.sheets || [])
+          for (const block of sheet.data || []) {
+            const at = 4 - (block.startRow || 0) - 1;
+            if (block.rowData?.[at])
+              block.rowData[at].values[4 - (block.startColumn || 0)].hyperlink =
+                target;
+          }
+    }
+    return result;
+  });
+  await f.service.pull(f.p.id);
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  expect(app.url).toBe(target);
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, status: "Custom status" }],
+    [8],
+    [app],
+  );
+  expect(f.tables[tab][3][8]).toBe("Custom status");
+  expect(f.tables[tab][3][4]).toBe("Apply here");
+});
+
+it("keeps the attached Omada row with a trailing newline in its title and permits subsequent edits", async () => {
+  const f = fixture(),
+    tab = f.names[2];
+  f.tables[tab].push([
+    42,
+    "10/23/2026",
+    "Senior Software Engineer, AI Transformation\n",
+    "Omada Health",
+    "https://job-boards.greenhouse.io/embed/job_app?for=omadahealth&token=7964775",
+    "Omada Health Logo\nBack to jobs\nJob overview",
+    "AI",
+  ]);
+  await f.service.pull(f.p.id);
+  const row = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Omada Health")!;
+  expect(row.title).toBe("Senior Software Engineer, AI Transformation");
+  expect(row.sheetRow).toBe(6);
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...row, comment: "Edited after import" }],
+    [9],
+    [row],
+  );
+  expect(f.tables[tab][5][9]).toBe("Edited after import");
+});
+it("refreshes Overview alone while retaining the cached links and other tab data", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const ids = f.service.applications(f.p.id).map((a) => a.id);
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables.Overview[3][1] = "$4.00";
+    tables[f.names[3]][2][1] = "Changed remote name";
+  });
+  f.request.mockClear();
+  await f.service.refreshTab(f.p.id, "Overview");
+  const dataReads = f.request.mock.calls.filter((call) =>
+    call[1].includes("/values/"),
+  );
+  expect(dataReads.length).toBeGreaterThan(0);
+  expect(
+    dataReads.every((call) =>
+      decodeURIComponent(call[1]).includes("'Overview'!"),
+    ),
+  ).toBe(true);
+  expect(f.service.summary(f.p.id)?.overview[3][1]).toBe("$4.00");
+  expect(f.service.applications(f.p.id).map((a) => a.id)).toEqual(ids);
+  expect(f.repo.profile(f.p.id).name).not.toBe("Changed remote name");
+});
+it("refreshes Links without reading Overview, Blacklist or Info values", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  f.request.mockClear();
+  await f.service.refreshTab(f.p.id, "Links");
+  const reads = f.request.mock.calls.filter((call) =>
+    call[1].includes("/values/"),
+  );
+  expect(reads.every((call) => /Links/.test(decodeURIComponent(call[1])))).toBe(
+    true,
+  );
+});
+it("keeps a scoped Blacklist refresh cached at its own revision", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[1]][2][4] = "Vue";
+  });
+  f.request.mockClear();
+  await f.service.refreshTab(f.p.id, "Blacklist");
+  const reads = f.request.mock.calls.filter((call) =>
+    call[1].includes("/values/"),
+  );
+  expect(
+    reads.every((call) => /Blacklist/.test(decodeURIComponent(call[1]))),
+  ).toBe(true);
+  expect(f.repo.profile(f.p.id).allowedStacks).toEqual(["Vue"]);
+  f.request.mockClear();
+  expect((await f.service.readBlacklist(f.p.id))[2][4]).toBe("Vue");
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it("can start from an empty cache by refreshing independent tabs without loading Links", async () => {
+  const f = fixture();
+  await f.service.refreshTab(f.p.id, "Overview");
+  expect(f.service.applications(f.p.id)).toEqual([]);
+  expect(
+    f.request.mock.calls
+      .filter((call) => call[1].includes("/values/"))
+      .every((call) => decodeURIComponent(call[1]).includes("'Overview'!")),
+  ).toBe(true);
+  f.request.mockClear();
+  await f.service.refreshTab(f.p.id, "Blacklist");
+  expect(
+    f.request.mock.calls
+      .filter((call) => call[1].includes("/values/"))
+      .every((call) => decodeURIComponent(call[1]).includes("Blacklist")),
+  ).toBe(true);
+  f.request.mockClear();
+  await f.service.readBlacklist(f.p.id);
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it("persists the first standalone Blacklist read without requiring a full sync, including after restart", async () => {
+  const f = fixture();
+  const first = await f.service.readBlacklist(f.p.id);
+  expect(first[2][4]).toBe("Python");
+  expect(f.service.summary(f.p.id)).toBeUndefined();
+  f.request.mockClear();
+  expect(await f.service.readBlacklist(f.p.id)).toEqual(first);
+  const restarted = new NativeCareerSheets(f.repo, {
+    request: f.request,
+  } as any);
+  expect(await restarted.readBlacklist(f.p.id)).toEqual(first);
+  expect(f.request).not.toHaveBeenCalled();
+});
+it("reopens cached Blacklist offline and checks Google only on explicit refresh", async () => {
+  const f = fixture();
+  await f.service.readBlacklist(f.p.id);
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[1]][2][4] = "Vue";
+  });
+  f.request.mockClear();
+  expect((await f.service.readBlacklist(f.p.id))[2][4]).toBe("Python");
+  expect(f.request).not.toHaveBeenCalled();
+  await f.service.refreshTab(f.p.id, "Blacklist");
+  f.request.mockClear();
+  expect((await f.service.readBlacklist(f.p.id))[2][4]).toBe("Vue");
+  expect(f.request).not.toHaveBeenCalled();
+  f.request.mockRejectedValue(new Error("Offline"));
+  expect((await f.service.readBlacklist(f.p.id))[2][4]).toBe("Vue");
+});
+it("keeps a complete standalone editor snapshot even when Drive revision lookup is unavailable", async () => {
+  const f = fixture();
+  f.request.mockImplementation(async (id, url, method, body, retry) => {
+    if (url.startsWith("https://www.googleapis.com/drive/"))
+      throw new Error("Drive unavailable");
+    return f.transport.request(id, url, method, body, retry);
+  });
+  await f.service.readBlacklist(f.p.id);
+  await f.service.readInfo(f.p.id);
+  f.request.mockClear();
+  const restarted = new NativeCareerSheets(f.repo, {
+    request: f.request,
+  } as any);
+  expect((await restarted.readBlacklist(f.p.id))[2][4]).toBe("Python");
+  expect(await restarted.readInfo(f.p.id)).toContainEqual([
+    "Email:",
+    "example@example.com",
+  ]);
+  expect(f.request).not.toHaveBeenCalled();
+  const info = f.db.connection
+    .prepare("SELECT data FROM career_sheet_cache WHERE kind='editor:Info'")
+    .get();
+  expect(String(info!.data).startsWith("encrypted:")).toBe(true);
+});
+it("updates the local Blacklist snapshot after saving edits", async () => {
+  const f = fixture(),
+    expected = await f.service.readBlacklist(f.p.id),
+    rows = expected.map((row) => [...row]);
+  rows[2][2] = "New account restriction";
+  rows[2][4] = "Vue";
+  await f.service.writeBlacklist(f.p.id, rows, expected);
+  f.request.mockClear();
+  const restarted = new NativeCareerSheets(f.repo, {
+    request: f.request,
+  } as any);
+  expect((await restarted.readBlacklist(f.p.id))[2]).toMatchObject({
+    2: "New account restriction",
+    4: "Vue",
+  });
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it("syncs full job data only for the selected date and keeps other dates cached", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const old = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[2]][2][5] = "Other date changed remotely";
+    tables[f.names[2]][4][5] = "Selected date fresh description";
+  });
+  f.request.mockClear();
+  expect(await f.service.syncDate(f.p.id, "2026-10-23")).toBe(1);
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "One")
+      ?.description,
+  ).toBe(old.description);
+  const selected = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Three")!;
+  expect(selected.description).toBe("Selected date fresh description");
+  const full = f.request.mock.calls.filter(
+    (call) =>
+      call[1].includes("/values/") &&
+      decodeURIComponent(call[1]).includes(":O"),
+  );
+  expect(full).toHaveLength(1);
+  expect(decodeURIComponent(full[0][1])).toContain("!A5:O5");
+  f.request.mockClear();
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...selected, comment: "After date sync" }],
+    [9],
+    [selected],
+  );
+  expect(
+    f.request.mock.calls
+      .filter((call) => call[1].includes("/values/"))
+      .every(
+        (call) =>
+          !decodeURIComponent(call[1]).includes("Info") &&
+          !decodeURIComponent(call[1]).includes("Overview"),
+      ),
+  ).toBe(true);
+});
+it("inserts new links after existing jobs for that date and displays the physical sheet order", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const app = applicationSchema.parse({
+    id: randomUUID(),
+    profileId: f.p.id,
+    date: "2026-10-24",
+    title: "New job",
+    company: "New company",
+    url: "https://example.com/date-insert",
+    description: "Description",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  await f.service.append(f.p.id, [app]);
+  expect(f.tables[f.names[2]][4][4]).toBe(app.url);
+  expect(f.tables[f.names[2]][15][3]).toBe("Three");
+  expect(
+    f.service
+      .applications(f.p.id)
+      .filter((a) => a.date === app.date)
+      .map((a) => a.company),
+  ).toEqual(["One", "Two", "New company"]);
+  expect(f.tables[f.names[2]][4][0]).toBe(3);
+});
+
+it("creates a date section in sheet order and sends older dates to the archive", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const make = (date: string) =>
+    applicationSchema.parse({
+      id: randomUUID(),
+      profileId: f.p.id,
+      date,
+      title: "New date " + date,
+      company: "Example",
+      url: "https://example.com/" + date,
+      description: "Description",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+  await f.service.append(f.p.id, [make("2026-10-25"), make("2026-06-01")]);
+  expect(f.tables[f.names[2]][1][2]).toBe("10/25/2026");
+  expect(f.tables[f.names[2]][1][1]).toBe("");
+  expect(f.tables[f.names[2]][2][4]).toBe("https://example.com/2026-10-25");
+  expect(f.tables["O'Neil - Links - old"][2][4]).toBe(
+    "https://example.com/2026-06-01",
+  );
+  expect(
+    f.service.applications(f.p.id).find((a) => a.date === "2026-06-01")
+      ?.archived,
+  ).toBe(true);
+});
+it("uses bounded atomic insert batches for large job descriptions", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  f.request.mockClear();
+  const jobs = Array.from({ length: 20 }, (_, i) =>
+    applicationSchema.parse({
+      id: randomUUID(),
+      profileId: f.p.id,
+      date: "2026-10-24",
+      title: "Bulk " + i,
+      company: "Example " + i,
+      url: "https://example.com/bulk/" + i,
+      description: "x".repeat(90000),
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  );
+  await f.service.append(f.p.id, jobs);
+  const inserts = f.request.mock.calls.filter((call) =>
+    call[3]?.requests?.some((v: any) => v.updateCells),
+  );
+  expect(inserts.length).toBeGreaterThan(1);
+  expect(
+    inserts.every(
+      (call) => Buffer.byteLength(JSON.stringify(call[3])) < 1500000,
+    ),
+  ).toBe(true);
+  expect(
+    f.service.applications(f.p.id).filter((a) => a.url.includes("/bulk/")),
+  ).toHaveLength(20);
+});
+
+it("preserves copied duplicates from older dates as new rows", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const existing = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Three")!;
+  const copied = { ...existing, id: randomUUID(), date: "2026-10-24" };
+  expect(await f.service.append(f.p.id, [copied])).toBe(1);
+  expect(f.service.importDuplicates(f.p.id)).toEqual([]);
+  expect(
+    f.service.applications(f.p.id).filter((a) => a.url === existing.url),
+  ).toHaveLength(2);
+});
+it("does not skip a link from stale local data when it was removed from the live sheet", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const existing = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Two")!;
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[2]].splice(3, 1);
+  });
+  expect(await f.service.append(f.p.id, [existing])).toBe(1);
+  expect(f.service.importDuplicates(f.p.id)).toEqual([]);
+});
+it("removes red links using a lightweight index and only selected formatting, with no full resync", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const target = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "One")!;
+  f.request.mockClear();
+  expect(await f.service.remove(f.p.id, [target.id], true)).toBe(1);
+  const reads = f.request.mock.calls.filter((call) =>
+    call[1].includes("/values/"),
+  );
+  expect(reads).toHaveLength(2);
+  expect(
+    reads.every((call) => decodeURIComponent(call[1]).includes("!B1:E1000")),
+  ).toBe(true);
+  const grids = f.request.mock.calls.filter((call) =>
+    call[1].includes("includeGridData"),
+  );
+  expect(grids).toHaveLength(1);
+  expect(decodeURIComponent(grids[0][1])).toContain("!A3:L3");
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "Two")?.sheetRow,
+  ).toBe(3);
+});
+it("matches selected rows after external insertions instead of deleting the old cached row number", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const target = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "One")!;
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[2]].splice(2, 0, [
+      99,
+      "10/24/2026",
+      "Inserted job",
+      "Inserted company",
+      "https://example.com/inserted",
+    ]);
+  });
+  f.transport.files["native-sheet"].red[f.names[2]] = new Set([4, 6]);
+  expect(await f.service.remove(f.p.id, [target.id], true)).toBe(1);
+  expect(f.tables[f.names[2]].some((row) => row[3] === "One")).toBe(false);
+  expect(
+    f.tables[f.names[2]].some((row) => row[3] === "Inserted company"),
+  ).toBe(true);
+});
+it("deletes only the selected occurrence when identical source links are repeated", async () => {
+  const f = fixture();
+  f.tables[f.names[2]].push([...f.tables[f.names[2]][2]]);
+  f.transport.files["native-sheet"].red[f.names[2]].add(6);
+  await f.service.pull(f.p.id);
+  const duplicates = f.service
+    .applications(f.p.id)
+    .filter((a) => a.company === "One");
+  expect(duplicates).toHaveLength(2);
+  expect(await f.service.remove(f.p.id, [duplicates[1].id], true)).toBe(1);
+  expect(f.tables[f.names[2]][2][3]).toBe("One");
+  expect(
+    f.service.applications(f.p.id).filter((a) => a.company === "One"),
+  ).toHaveLength(1);
+});
+it("always fetches Overview fresh and never persists its cells as cached ranges or snapshot values", async () => {
+  const f = fixture();
+  await f.service.refreshTab(f.p.id, "Overview");
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables.Overview[3][1] = "$9.99";
+  });
+  f.request.mockClear();
+  await f.service.refreshTab(f.p.id, "Overview");
+  expect(f.service.summary(f.p.id)?.overview[3][1]).toBe("$9.99");
+  expect(
+    f.request.mock.calls.some((call) => call[1].includes("/values/")),
+  ).toBe(true);
+  expect(
+    f.db.connection
+      .prepare(
+        "SELECT count(*) AS n FROM career_sheet_cache WHERE tab='Overview'",
+      )
+      .get()!.n,
+  ).toBe(0);
+  const raw = f.db.connection
+    .prepare("SELECT data FROM career_settings WHERE key=?")
+    .get("native-sheet:" + f.p.id)!;
+  expect(JSON.parse(String(raw.data)).overview).toEqual([]);
+  const restarted = new NativeCareerSheets(f.repo, {
+    request: f.request,
+  } as any);
+  expect(restarted.summary(f.p.id)?.overview).toEqual([]);
+});
+
+it("deletes selected unmarked jobs while retaining other red and unmarked rows", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const target = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Two")!;
+  expect(target.excluded).toBe(false);
+  expect(await f.service.remove(f.p.id, [target.id])).toBe(1);
+  expect(f.tables[f.names[2]].some((row) => row[3] === "Two")).toBe(false);
+  expect(f.tables[f.names[2]].some((row) => row[3] === "One")).toBe(true);
+  expect(f.service.applications(f.p.id).some((a) => a.id === target.id)).toBe(
+    false,
+  );
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "One")?.excluded,
+  ).toBe(true);
+});
+
+it("loads a first date without downloading other dates or profile editor tabs", async () => {
+  const f = fixture();
+  expect(await f.service.syncDate(f.p.id, "2026-10-24")).toBe(2);
+  expect(f.service.applications(f.p.id).map((a) => a.company)).toEqual([
+    "One",
+    "Two",
+  ]);
+  const values = f.request.mock.calls
+    .filter((call) => call[1].includes("/values/"))
+    .map((call) => decodeURIComponent(call[1]));
+  expect(values.some((url) => url.includes("!B1:B1000"))).toBe(true);
+  expect(values.filter((url) => url.includes(":O"))).toHaveLength(1);
+  expect(values.find((url) => url.includes(":O"))).toContain("!A2:O4");
+  expect(values.some((url) => /Overview|Blacklist|Info/.test(url))).toBe(false);
+});
+it("reuses the date-column index across dates and restarts until the sheet changes", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const restarted = new NativeCareerSheets(f.repo, {
+    request: f.request,
+  } as any);
+  f.request.mockClear();
+  await restarted.syncDate(f.p.id, "2026-10-23");
+  expect(
+    f.request.mock.calls.some((call) =>
+      decodeURIComponent(call[1]).includes("!B1:B"),
+    ),
+  ).toBe(false);
+  expect(restarted.applications(f.p.id)).toHaveLength(3);
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[2]].splice(2, 0, [null, "10/24/2026"]);
+  });
+  f.request.mockClear();
+  await restarted.syncDate(f.p.id, "2026-10-24");
+  expect(
+    f.request.mock.calls.some((call) =>
+      decodeURIComponent(call[1]).includes("!B1:B"),
+    ),
+  ).toBe(true);
+  expect(
+    restarted.applications(f.p.id).find((a) => a.company === "One")?.sheetRow,
+  ).toBe(4);
+});
+
+it("stops date indexing at trailing empty rows instead of reading unused grid capacity", async () => {
+  const f = fixture();
+  const original = f.request.getMockImplementation()!;
+  f.request.mockImplementation(async (...args: any[]) => {
+    const result = await (original as (...values: any[]) => Promise<any>)(
+      ...args,
+    );
+    if (args[1].includes("?fields=sheets.properties")) {
+      for (const sheet of result.sheets)
+        sheet.properties.gridProperties.rowCount = 1000000;
+    }
+    return result;
+  });
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const dates = f.request.mock.calls.filter((call) =>
+    /!B\d+:B\d+/.test(decodeURIComponent(call[1])),
+  );
+  expect(dates).toHaveLength(2);
+  expect(
+    dates.every((call) => decodeURIComponent(call[1]).includes("!B1:B20000")),
+  ).toBe(true);
+});
+
+it("adds a C-only date separator using the existing row's format and validation, with no post-write requests", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][1] = ["", "", "10/24/2026"];
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = applicationSchema.parse({
+    id: randomUUID(),
+    profileId: f.p.id,
+    title: "New date",
+    company: "Example",
+    url: "https://example.com/new-section",
+    date: "2026-10-25",
+    description: "Retain full description",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  f.request.mockClear();
+  await f.service.append(f.p.id, [app]);
+  const calls = f.request.mock.calls;
+  const lastWrite = calls
+    .map((call, i) =>
+      call[3]?.requests?.some((r: any) => r.insertDimension) ? i : -1,
+    )
+    .filter((i) => i >= 0)
+    .at(-1)!;
+  expect(calls.slice(lastWrite + 1)).toEqual([]);
+  expect(f.tables[f.names[2]][1]).toEqual(
+    Array.from({ length: 15 }, (_, i) => (i === 2 ? "10/25/2026" : "")),
+  );
+  const copies = calls[lastWrite][3].requests
+    .filter((r: any) => r.copyPaste)
+    .map((r: any) => r.copyPaste);
+  expect(copies).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        pasteType: "PASTE_FORMAT",
+        source: expect.objectContaining({ startRowIndex: 13 }),
+        destination: expect.objectContaining({
+          startRowIndex: 1,
+          endRowIndex: 2,
+        }),
+      }),
+      expect.objectContaining({
+        pasteType: "PASTE_DATA_VALIDATION",
+        destination: expect.objectContaining({
+          startRowIndex: 1,
+          endRowIndex: 2,
+        }),
+      }),
+    ]),
+  );
+  expect(
+    f.service.applications(f.p.id).find((a) => a.id === app.id),
+  ).toMatchObject({ sheetRow: 3, description: app.description });
+  expect(
+    f.service.applications(f.p.id, true).find((a) => a.id === app.id)
+      ?.description,
+  ).toBe("");
+  expect(f.repo.application(f.p.id, app.id).description).toBe(app.description);
+});
+it("verifies selected deletion with a compact index after the sheet write", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const target = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Two")!;
+  f.request.mockClear();
+  expect(await f.service.remove(f.p.id, [target.id])).toBe(1);
+  const calls = f.request.mock.calls;
+  const lastWrite = calls
+    .map((call, i) =>
+      call[3]?.requests?.some((r: any) => r.deleteDimension) ? i : -1,
+    )
+    .filter((i) => i >= 0)
+    .at(-1)!;
+  expect(calls.slice(lastWrite + 1)).toHaveLength(1);
+  expect(decodeURIComponent(calls[lastWrite + 1][1])).toContain("!B1:E1000");
+  expect(f.service.applications(f.p.id).some((a) => a.id === target.id)).toBe(
+    false,
+  );
+});
+
+it("preserves cached descriptions when inserts and deletes relocate existing jobs", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const target = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Two")!;
+  const inserted = applicationSchema.parse({
+    id: randomUUID(),
+    profileId: f.p.id,
+    date: "2026-10-25",
+    title: "New job",
+    company: "New",
+    url: "https://example.com/relocation",
+    description: "New full text",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  await f.service.append(f.p.id, [inserted]);
+  expect(f.repo.application(f.p.id, target.id)).toMatchObject({
+    description: target.description,
+    sheetRow: target.sheetRow + 12,
+  });
+  await f.service.remove(f.p.id, [inserted.id]);
+  expect(f.repo.application(f.p.id, target.id)).toMatchObject({
+    description: target.description,
+    sheetRow: target.sheetRow + 11,
+  });
+});
+
+it("represents red identity cells, rich text and theme colors without treating resume chips as red jobs", async () => {
+  const f = fixture();
+  f.request.mockImplementation(async (id, url, method, body, retry) => {
+    const result = await f.transport.request(id, url, method, body, retry);
+    if (url.includes("?fields=sheets.properties"))
+      result.properties = {
+        spreadsheetTheme: {
+          themeColors: [
+            {
+              colorType: "ACCENT1",
+              color: { rgbColor: { red: 0.55, green: 0.05, blue: 0.05 } },
+            },
+          ],
+        },
+      };
+    if (url.includes("includeGridData")) {
+      for (const sheet of result.sheets || [])
+        for (const block of sheet.data || []) {
+          for (const [offset, row] of (block.rowData || []).entries()) {
+            const number = block.startRow + offset + 1;
+            row.values = Array.from({ length: 12 }, () => ({
+              effectiveFormat: {},
+            }));
+            if (number === 3)
+              row.values[4] = {
+                textFormatRuns: [{ format: { foregroundColor: { red: 1 } } }],
+              };
+            if (number === 4)
+              row.values[3] = {
+                effectiveFormat: {
+                  backgroundColorStyle: { themeColor: "ACCENT1" },
+                },
+              };
+            if (number === 5)
+              row.values[6] = {
+                effectiveFormat: { backgroundColor: { red: 1 } },
+              };
+          }
+        }
+    }
+    return result;
+  });
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  expect(
+    f.service
+      .applications(f.p.id)
+      .filter((a) => a.excluded)
+      .map((a) => a.company),
+  ).toEqual(["One", "Two"]);
+  await f.service.syncDate(f.p.id, "2026-10-23");
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "Three")?.excluded,
+  ).toBe(false);
+});
+it("detects pale red fills and dark red text but ignores blue and orange formatting", async () => {
+  const f = fixture();
+  const colors = [
+    { red: 0.96, green: 0.8, blue: 0.8 },
+    { red: 0.5, green: 0, blue: 0 },
+    { red: 1, green: 0.7, blue: 0 },
+  ];
+  f.request.mockImplementation(async (id, url, method, body, retry) => {
+    const result = await f.transport.request(id, url, method, body, retry);
+    if (url.includes("includeGridData"))
+      for (const sheet of result.sheets || [])
+        for (const block of sheet.data || []) {
+          for (const [offset, row] of (block.rowData || []).entries()) {
+            const number = block.startRow + offset + 1;
+            row.values = Array.from({ length: 12 }, () => ({
+              effectiveFormat: {},
+            }));
+            if (number >= 3 && number <= 5)
+              row.values[4] = {
+                effectiveFormat: { backgroundColor: colors[number - 3] },
+              };
+          }
+        }
+    return result;
+  });
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  await f.service.syncDate(f.p.id, "2026-10-23");
+  expect(
+    f.service
+      .applications(f.p.id)
+      .filter((a) => a.excluded)
+      .map((a) => a.company),
+  ).toEqual(["One", "Two"]);
+});
+
+it("writes copied links with a blank status and preserves a blank status through date refresh", async () => {
+  const f = fixture();
+  const a = applicationSchema.parse({
+    id: randomUUID(),
+    profileId: f.p.id,
+    date: "2026-10-24",
+    title: "Blank status",
+    company: "New",
+    url: "https://example.com/blank-status",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  await f.service.append(f.p.id, [a]);
+  expect(f.tables[f.names[2]].find((row) => row[4] === a.url)?.[8]).toBe("");
+  await f.service.syncDate(f.p.id, a.date);
+  expect(
+    f.service.applications(f.p.id).find((row) => row.url === a.url)?.status,
+  ).toBe("");
+});
+
+it("refreshes just the opened row's comment and exact salary text before editing", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const target = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Two")!;
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[2]][3][9] = "Call recruiter\nAsk about location";
+    tables[f.names[2]][3][7] = "JD: $140k?$190k; expected $175k";
+  });
+  f.request.mockClear();
+  const edited = await f.service.readApplication(f.p.id, target.id);
+  expect(edited.comment).toBe("Call recruiter\nAsk about location");
+  expect(edited.salaryText).toBe("JD: $140k?$190k; expected $175k");
+  expect(f.request.mock.calls).toHaveLength(1);
+  expect(decodeURIComponent(f.request.mock.calls[0][1])).toContain("!A4:O4");
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...edited, comment: "Updated comment" }],
+    [9],
+    [edited],
+  );
+  expect(f.tables[f.names[2]][3][7]).toBe(edited.salaryText);
+  expect(f.tables[f.names[2]][3][9]).toBe("Updated comment");
+});
+
+it("keeps copied red rows in the sheet and preserves their marker through refresh", async () => {
+  const f = fixture();
+  const copied = applicationSchema.parse({
+    id: randomUUID(),
+    profileId: f.p.id,
+    date: "2026-10-24",
+    title: "Copied red",
+    company: "New",
+    url: "https://example.com/copied-red",
+    excluded: true,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  expect(await f.service.append(f.p.id, [copied])).toBe(1);
+  expect(f.tables[f.names[2]].some((row) => row[4] === copied.url)).toBe(true);
+  await f.service.syncDate(f.p.id, copied.date);
+  expect(
+    f.service.applications(f.p.id).find((row) => row.url === copied.url)
+      ?.excluded,
+  ).toBe(true);
+});
+
+it("saves a status after refresh when the Sheet uses different capitalization and whitespace", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][3][8] = "  site   maintenance  ";
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const old = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  expect(old.status).toBe("Site maintenance");
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...old, status: "Applied" }],
+    [8],
+    [old],
+  );
+  expect(f.tables[f.names[2]][3][8]).toBe("Applied");
+});
+it("merges column-scoped updates so stale salary and document snapshots preserve each other's results", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const old = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...old, salaryText: "", salaryMin: 140000, salaryMax: 180000 }],
+    [7],
+  );
+  await f.service.updateApplications(
+    f.p.id,
+    [
+      {
+        ...old,
+        resumeUrl: "https://drive.google.com/resume",
+        coverUrl: "https://drive.google.com/cover",
+      },
+    ],
+    [10, 11],
+  );
+  const result = f.repo.application(f.p.id, old.id);
+  expect(result.salaryMin).toBe(140000);
+  expect(result.resumeUrl).toBe("https://drive.google.com/resume");
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...old, status: "Applied" }],
+    [8],
+    [old],
+  );
+  expect(f.repo.application(f.p.id, old.id)).toMatchObject({
+    salaryMin: 140000,
+    resumeUrl: "https://drive.google.com/resume",
+    status: "Applied",
+  });
+});
+
+it("does not confuse externally cleared and regenerated salary cells with status changes", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  let app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  f.transport.mutate("native-sheet", (tables: any) => {
+    tables[f.names[2]][2][7] = "";
+  });
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, salaryText: "", salaryMin: 155000, salaryMax: 175000 }],
+    [7],
+  );
+  app = await f.service.readApplication(f.p.id, app.id);
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, status: "Site maintenance" }],
+    [8],
+  );
+  expect(f.tables[f.names[2]][2][8]).toBe("Site maintenance");
+  expect(f.tables[f.names[2]][2][7]).not.toBe("");
+});
+
+it("sorts tech stacks inside the selected date without moving separators, other dates, or row associations", async () => {
+  const f = fixture(),
+    title = f.names[2];
+  f.tables[title][2][6] = "React";
+  f.tables[title][2][16] = "One extra column";
+  f.tables[title][3][6] = "Python";
+  f.tables[title][3][16] = "Two extra column";
+  const separator = [...f.tables[title][1]],
+    otherDate = [...f.tables[title][4]];
+  await f.service.sortByStack(f.p.id, "2026-10-24");
+  expect(f.tables[title][1]).toEqual(separator);
+  expect(f.tables[title][4]).toEqual(otherDate);
+  expect(f.tables[title].slice(2, 4).map((row) => row[6])).toEqual([
+    "Python",
+    "React",
+  ]);
+  expect(f.tables[title][2][3]).toBe("Two");
+  expect(f.tables[title][2][16]).toBe("Two extra column");
+  const ordered = f.service
+    .applications(f.p.id)
+    .filter((a) => a.date === "2026-10-24");
+  expect(ordered.map((a) => a.company)).toEqual(["Two", "One"]);
+  expect(ordered.find((a) => a.company === "One")?.excluded).toBe(true);
+  const sort = f.request.mock.calls.find((call) =>
+    call[3]?.requests?.some((r: any) => r.sortRange),
+  )![3].requests[0].sortRange;
+  expect(sort.range).toMatchObject({ startRowIndex: 2, endRowIndex: 4 });
+  expect(sort.sortSpecs).toEqual([
+    { dimensionIndex: 6, sortOrder: "ASCENDING" },
+  ]);
+});
+
+it("keeps copied duplicate identities bound to their own rows through the workflow refresh", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const original = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "One")!;
+  const copy = {
+    ...original,
+    id: randomUUID(),
+    sheetRow: 0,
+    createdAt: original.createdAt + 1000,
+  };
+  await f.service.append(f.p.id, [copy]);
+  const row = f.repo.application(f.p.id, copy.id).sheetRow;
+  const oldRow = f.repo.application(f.p.id, original.id).sheetRow;
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  expect(f.repo.application(f.p.id, copy.id).sheetRow).toBe(row);
+  expect(f.repo.application(f.p.id, original.id).sheetRow).toBe(oldRow);
+});
+
+it("reuses existing blank rows in the chosen date without adding rows", async () => {
+  const f = fixture(),
+    title = f.names[2];
+  f.tables[title].splice(4, 0, ...Array.from({ length: 20 }, () => []));
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = {
+    ...f.service.applications(f.p.id).find((a) => a.company === "One")!,
+    id: randomUUID(),
+    url: "https://example.com/reuse",
+  };
+  f.request.mockClear();
+  await f.service.append(f.p.id, [app]);
+  expect(f.tables[title][4][4]).toBe(app.url);
+  expect(f.tables[title][24][3]).toBe("Three");
+  expect(
+    f.request.mock.calls.some((call) =>
+      call[3]?.requests?.some(
+        (r: any) => r.insertDimension || r.appendDimension,
+      ),
+    ),
+  ).toBe(false);
+});
+it("when blank rows are insufficient allocates link count plus ten spare rows", async () => {
+  const f = fixture(),
+    title = f.names[2];
+  f.tables[title].splice(4, 0, [], []);
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const sample = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "One")!;
+  const apps = Array.from({ length: 5 }, (_, i) => ({
+    ...sample,
+    id: randomUUID(),
+    url: "https://example.com/padded-" + i,
+  }));
+  f.request.mockClear();
+  await f.service.append(f.p.id, apps);
+  const request = f.request.mock.calls
+    .find((call) => call[3]?.requests?.some((r: any) => r.insertDimension))![3]
+    .requests.find((r: any) => r.insertDimension).insertDimension;
+  expect(request.range.endIndex - request.range.startIndex).toBe(13);
+  expect(f.tables[title].slice(9, 19).every((row) => !row.some(Boolean))).toBe(
+    true,
+  );
+  expect(f.tables[title][19][3]).toBe("Three");
+});
+it("does not overwrite formulas or hidden-column content when looking for blank rows", async () => {
+  const f = fixture(),
+    title = f.names[2];
+  const occupied: string[] = [];
+  occupied[5] = '=IF(TRUE,"","")';
+  occupied[16] = "Keep extra data";
+  f.tables[title].splice(4, 0, occupied);
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const sample = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "One")!;
+  await f.service.append(f.p.id, [
+    { ...sample, id: randomUUID(), url: "https://example.com/formula-safe" },
+  ]);
+  expect(f.tables[title][15][5]).toBe('=IF(TRUE,"","")');
+  expect(f.tables[title][15][16]).toBe("Keep extra data");
+});
+it("red deletion is shown optimistically and verified in Sheets before reporting success", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.request.mockImplementation(async (...args) => {
+    if (args[3]?.requests?.some((r: any) => r.deleteDimension)) await gate;
+    return f.transport.request(...args);
+  });
+  const pending = f.service.remove(f.p.id, [app.id], true);
+  await vi.waitFor(() =>
+    expect(f.service.applications(f.p.id).some((a) => a.id === app.id)).toBe(
+      false,
+    ),
+  );
+  expect(f.tables[f.names[2]].some((row) => row[4] === app.url)).toBe(true);
+  release();
+  expect(await pending).toBe(1);
+  expect(f.tables[f.names[2]].some((row) => row[4] === app.url)).toBe(false);
+});
+it("restores the app view if Google Sheets does not apply a red row deletion", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  f.request.mockImplementation(async (...args) =>
+    args[3]?.requests?.some((r: any) => r.deleteDimension)
+      ? {}
+      : f.transport.request(...args),
+  );
+  await expect(f.service.remove(f.p.id, [app.id], true)).rejects.toThrow(
+    "did not confirm",
+  );
+  expect(f.service.applications(f.p.id).some((a) => a.id === app.id)).toBe(
+    true,
+  );
+  expect(f.tables[f.names[2]].some((row) => row[4] === app.url)).toBe(true);
+});
+it("syncs only SSN last four and birthday month/day while preserving full private data", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const secret = {
+    ...f.repo.privateProfile(f.p.id),
+    ssn: "123450059",
+    dob: "1990-09-11",
+  };
+  f.repo.saveProfile(f.repo.profile(f.p.id), secret);
+  const expected = await f.service.readInfo(f.p.id),
+    rows = expected.map((row) => [...row]);
+  rows.find((row) => row[0] === "SSN:")![1] = secret.ssn;
+  rows.find((row) => row[0] === "DOB:")![1] = secret.dob;
+  await f.service.writeInfo(f.p.id, rows, expected);
+  expect(f.tables[f.names[3]].find((row) => row[0] === "SSN:")![1]).toBe(
+    "0059",
+  );
+  expect(f.tables[f.names[3]].find((row) => row[0] === "DOB:")![1]).toBe(
+    "09/11",
+  );
+  expect(f.repo.privateProfile(f.p.id)).toMatchObject(secret);
 });

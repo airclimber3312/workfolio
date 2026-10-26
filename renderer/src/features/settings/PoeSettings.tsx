@@ -1,3 +1,4 @@
+import { ModelCombobox } from "../career/ModelCombobox";
 import { useEffect, useState } from "react";
 import type { CareerConfig } from "../../../../shared/career";
 export function PoeSettings({
@@ -22,7 +23,6 @@ export function PoeSettings({
     void run(async () => {
       const next = await window.desktop.careerConfig({
         model,
-        googleClientId: config.googleClientId,
         ...(key ? { poeKey: key } : {}),
         removePoe: remove,
       });
@@ -56,7 +56,13 @@ export function PoeSettings({
         </label>
         <label>
           Default text model
-          <select aria-label="Default Poe text model" value={model} onChange={e=>setModel(e.target.value)}><option value="">Select a text model</option>{[...new Set([...(model?[model]:[]),...models])].map(m=><option key={m} value={m}>{m}</option>)}</select>
+          <ModelCombobox
+            label="Default Poe text model"
+            value={model}
+            models={models}
+            onChange={setModel}
+            placeholder="Select a text model"
+          />
         </label>
       </div>
       <div className="button-row">

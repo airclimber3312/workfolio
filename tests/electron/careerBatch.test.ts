@@ -74,7 +74,7 @@ it("keeps Apply Status separate from app-only progress and mirrors supplied bid 
       status: "Interview",
       progress: "Interview",
     }),
-  ).toMatchObject({ status: "Not Applied", progress: "Interview" });
+  ).toMatchObject({ status: "Interview", progress: "Interview" });
   expect(
     bidSalary(p, { ...a, salaryMin: 100000, salaryMax: 240000 }),
   ).toMatchObject({ min: 180000, max: 200000 });
@@ -134,7 +134,7 @@ it("maps legacy resume JSON into original HTML classes with variable employment 
     normalizeCareerResponse({ summary: "FAILED: incompatible role" }, p),
   ).toThrow("incompatible");
 });
-it("pastes once into selected profiles with unique identities, skips duplicate/struck links, batches salary independently and removes flagged rows together", async () => {
+it("pastes once into selected profiles with unique identities, preserves duplicate/struck links, batches salary independently and removes flagged rows together", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-batch-")),
     db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
@@ -143,7 +143,9 @@ it("pastes once into selected profiles with unique identities, skips duplicate/s
     const p = repo.saveProfile(profile()),
       q = repo.saveProfile(profile()),
       untouched = repo.saveProfile(profile());
-    const salary = vi.fn(async () => {});
+    const salary = vi.fn(async () => {}),
+      generate = vi.fn(async () => ({})),
+      sync = vi.fn(async () => {});
     registerCareerBatch(
       (key, fn) => handlers.set(key, fn),
       repo,
@@ -151,9 +153,9 @@ it("pastes once into selected profiles with unique identities, skips duplicate/s
       {
         unlocked: () => {},
         locked: async (_, fn) => fn(),
-        generate: async () => ({}),
+        generate,
         salary,
-        sync: async () => {},
+        sync,
       },
     );
     const row = (link: string, i: number) =>
@@ -175,25 +177,71 @@ it("pastes once into selected profiles with unique identities, skips duplicate/s
         Array.from({ length: 4 }, () => "<td/>").join("") +
         '<td style="text-decoration:line-through">https://example.com/bad</td></tr></table>';
     expect(
-      await handlers.get("career:batch:import")!([p.id, q.id], text, html),
-    ).toMatchObject({ imported: 2 });
-    expect(repo.applications(p.id)).toHaveLength(1);
-    expect(repo.applications(q.id)).toHaveLength(1);
+      await handlers.get("career:batch:import")!(
+        [p.id, q.id],
+        text,
+        html,
+        "2026-10-24",
+      ),
+    ).toMatchObject({ imported: 4 });
+    expect(repo.applications(p.id)).toHaveLength(2);
+    expect(repo.applications(q.id)).toHaveLength(2);
     expect(repo.applications(untouched.id)).toHaveLength(0);
     expect(repo.applications(p.id)[0].id).not.toBe(
       repo.applications(q.id)[0].id,
     );
     expect(
-      await handlers.get("career:batch:import")!([p.id, q.id], text, html),
-    ).toMatchObject({ imported: 0, skipped: 2 });
+      await handlers.get("career:batch:import")!(
+        [p.id, q.id],
+        text,
+        html,
+        "2026-10-24",
+      ),
+    ).toMatchObject({ imported: 4, skipped: 0 });
     handlers.get("career:batch:start")!("salary", [p.id, q.id]);
     for (
       let i = 0;
-      i < 100 && handlers.get("career:batch:snapshot")!().running;
+      i < 1000 && handlers.get("career:batch:snapshot")!().running;
       i++
     )
       await new Promise((r) => setTimeout(r, 5));
-    expect(salary).toHaveBeenCalledTimes(2);
+    expect(salary).toHaveBeenCalledTimes(8);
+    expect(
+      repo.applications(p.id).every((row) => row.date === "2026-10-24"),
+    ).toBe(true);
+    const flagged = repo.applications(p.id).find((row) => row.excluded)!;
+    handlers.get("career:batch:start")!("workflow", [p.id, q.id], [flagged.id]);
+    while (handlers.get("career:batch:snapshot")!().running)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(generate).toHaveBeenCalledWith(
+      p.id,
+      flagged.id,
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
+    expect(salary).toHaveBeenCalledTimes(9);
+    expect(sync).toHaveBeenCalledTimes(1);
+    const oldFailure = repo.saveApplication({
+      ...job(p.id, 77),
+      processingStatus: "Error",
+      error: "Old sheet failure",
+    });
+    handlers.get("career:batch:start")!("retry", [p.id], [oldFailure.id]);
+    while (handlers.get("career:batch:snapshot")!().running)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(generate).toHaveBeenCalledWith(
+      p.id,
+      oldFailure.id,
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
+    expect(
+      handlers.get("career:batch:snapshot")!().tasks.find(
+        (t: any) => t.applicationId === oldFailure.id,
+      ).state,
+    ).toBe("Done");
+    repo.deleteApplications(p.id, [oldFailure.id]);
+
     expect(
       handlers.get("career:batch:snapshot")!().tasks.every(
         (t: any) => t.state === "Done",
@@ -203,7 +251,7 @@ it("pastes once into selected profiles with unique identities, skips duplicate/s
       repo.saveApplication({ ...job(id, 8), url: "https://micro1.ai/role" });
     expect(
       await handlers.get("career:batch:remove")!([p.id, q.id], undefined, true),
-    ).toBe(2);
+    ).toBe(8);
     expect(repo.applications(p.id)).toHaveLength(1);
   } finally {
     db.close();
@@ -238,7 +286,7 @@ it("records per-row failures, continues other profiles and exposes interrupted w
     handlers.get("career:batch:start")!("salary", [p.id, q.id]);
     for (
       let i = 0;
-      i < 100 && handlers.get("career:batch:snapshot")!().running;
+      i < 1000 && handlers.get("career:batch:snapshot")!().running;
       i++
     )
       await new Promise((r) => setTimeout(r, 5));
@@ -253,7 +301,12 @@ it("records per-row failures, continues other profiles and exposes interrupted w
     while (handlers.get("career:batch:snapshot")!().running)
       await new Promise((r) => setTimeout(r, 5));
     expect(ops.salary).toHaveBeenCalledTimes(1);
-    expect(ops.salary).toHaveBeenCalledWith(p.id, expect.any(String));
+    expect(ops.salary).toHaveBeenCalledWith(
+      p.id,
+      expect.any(String),
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
     expect(
       handlers.get("career:batch:snapshot")!().tasks.every(
         (t: any) => t.state === "Done",
@@ -314,6 +367,533 @@ it("continues native paste to other profiles when one Google Sheet is inaccessib
     });
     expect(repo.applications(q.id)).toHaveLength(1);
     expect(repo.applications(p.id)).toHaveLength(0);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("lets the native adapter verify duplicates instead of rejecting from stale local rows", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-native-copy-")),
+    db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
+    handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile()),
+      a = repo.saveApplication(job(p.id));
+    const append = vi.fn(async (_id: string, rows: any[]) => {
+      expect(rows).toHaveLength(1);
+      return 1;
+    });
+    registerCareerBatch(
+      (key, fn) => handlers.set(key, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        generate: async () => ({}),
+        salary: async () => {},
+        sync: async () => {},
+        append,
+      },
+    );
+    expect(
+      await handlers.get("career:batch:import")!([p.id], a.url, "", a.date),
+    ).toMatchObject({ imported: 1, skipped: 0 });
+    expect(append).toHaveBeenCalledTimes(1);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("runs salary and documents together, accepts another action while running, exposes live results and verifies each row once", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-parallel-"));
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
+  const handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile()),
+      a = repo.saveApplication(job(p.id));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const salary = vi.fn(async () => {
+      await gate;
+      repo.saveApplication({
+        ...repo.application(p.id, a.id),
+        salaryMin: 145000,
+        salaryMax: 165000,
+      });
+    });
+    const generate = vi.fn(async () => {
+      await gate;
+      return {};
+    });
+    const reconcile = vi.fn(async () => {});
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate,
+        reconcile,
+        sync: async () => {},
+      },
+    );
+    handlers.get("career:batch:start")!("salary", [p.id], [a.id]);
+    expect(salary).toHaveBeenCalledTimes(1);
+    handlers.get("career:batch:start")!("tailor", [p.id], [a.id]);
+    // The existing salary worker claims the appended document task when another
+    // worker is available; requests should not have to wait for salary completion.
+    await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+    expect(
+      handlers.get("career:batch:snapshot")!().tasks.filter(
+        (t: any) => t.state === "Running",
+      ),
+    ).toHaveLength(2);
+    release();
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(
+      handlers.get("career:batch:snapshot")!(false).updatedApplications[0]
+        .salaryMin,
+    ).toBe(145000);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+it("cancels active model requests and queued rows, then retries cancelled salary and document tasks independently", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-cancel-"));
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
+  const handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    for (let i = 0; i < 3; i++) repo.saveApplication(job(p.id, i));
+    let hold = true;
+    const work = vi.fn(async (_p: string, _a: string, signal?: AbortSignal) => {
+      if (hold)
+        await new Promise<void>((_resolve, reject) =>
+          signal!.addEventListener("abort", () => reject(signal!.reason), {
+            once: true,
+          }),
+        );
+      return {};
+    });
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary: work,
+        generate: work,
+        sync: async () => {},
+      },
+    );
+    handlers.get("career:batch:start")!("workflow", [p.id]);
+    await vi.waitFor(() => expect(work).toHaveBeenCalledTimes(6));
+    handlers.get("career:batch:cancel")!();
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    expect(
+      handlers.get("career:batch:snapshot")!()
+        .tasks.filter((t: any) => t.action !== "workflow")
+        .every((t: any) => t.state === "Cancelled"),
+    ).toBe(true);
+    hold = false;
+    handlers.get("career:batch:start")!("retry", [p.id]);
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    const tasks = handlers.get("career:batch:snapshot")!().tasks;
+    expect(
+      tasks.filter((t: any) => t.action === "salary" && t.state === "Done"),
+    ).toHaveLength(3);
+    expect(
+      tasks.filter((t: any) => t.action === "tailor" && t.state === "Done"),
+    ).toHaveLength(3);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("runs up to thirty generation tasks concurrently and drains the rest without exceeding the limit", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-thirty-"));
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
+  const handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    for (let i = 0; i < 40; i++) repo.saveApplication(job(p.id, i));
+    let release!: () => void,
+      active = 0,
+      peak = 0;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const salary = vi.fn(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await gate;
+      active--;
+    });
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate: async () => ({}),
+        sync: async () => {},
+      },
+    );
+    handlers.get("career:batch:start")!("salary", [p.id]);
+    expect(salary).toHaveBeenCalledTimes(30);
+    expect(
+      handlers.get("career:batch:snapshot")!().tasks.filter(
+        (t: any) => t.state === "Queued",
+      ),
+    ).toHaveLength(10);
+    release();
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    expect(salary).toHaveBeenCalledTimes(40);
+    expect(peak).toBe(30);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+it("retries failed salary and document operations three times after the initial attempt", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-auto-retry-"));
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
+  const handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile()),
+      a = repo.saveApplication(job(p.id));
+    const salary = vi.fn(async () => {
+      if (salary.mock.calls.length < 4)
+        throw Object.assign(new Error("Temporary salary failure"), {
+          status: 503,
+        });
+    });
+    const generate = vi.fn(async () => {
+      throw Object.assign(new Error("Document failure"), { status: 502 });
+    });
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate,
+        sync: async () => {},
+      },
+    );
+    handlers.get("career:batch:start")!("workflow", [p.id], [a.id]);
+    await vi.waitFor(
+      () =>
+        expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+      { timeout: 4000 },
+    );
+    const tasks = handlers.get("career:batch:snapshot")!().tasks;
+    expect(salary).toHaveBeenCalledTimes(4);
+    expect(generate).toHaveBeenCalledTimes(4);
+    expect(tasks.find((t: any) => t.action === "salary")).toMatchObject({
+      state: "Done",
+      attempt: 4,
+    });
+    expect(tasks.find((t: any) => t.action === "tailor")).toMatchObject({
+      state: "Error",
+      attempt: 4,
+      error: "Document failure",
+    });
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+it("stops the affected profile on HTTP 429 without retrying or starting its queued jobs", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-rate-stop-"));
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
+  const handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    for (let i = 0; i < 40; i++) repo.saveApplication(job(p.id, i));
+    let rejectFirst!: (error: Error) => void;
+    const salary = vi.fn(
+      async (_p: string, _a: string, signal?: AbortSignal) => {
+        await new Promise<void>((_resolve, reject) => {
+          if (salary.mock.calls.length === 1) rejectFirst = reject;
+          signal!.addEventListener("abort", () => reject(signal!.reason), {
+            once: true,
+          });
+        });
+      },
+    );
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate: async () => ({}),
+        sync: async () => {},
+      },
+    );
+    handlers.get("career:batch:start")!("salary", [p.id]);
+    expect(salary).toHaveBeenCalledTimes(30);
+    rejectFirst(
+      Object.assign(new Error("api.poe.com request failed (HTTP 429)"), {
+        status: 429,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    const snapshot = handlers.get("career:batch:snapshot")!();
+    expect(snapshot.stopReason).toContain("HTTP 429");
+    expect(
+      snapshot.tasks.every(
+        (t: any) => !["Queued", "Running"].includes(t.state),
+      ),
+    ).toBe(true);
+    expect(
+      snapshot.tasks.filter((t: any) => t.attempt === undefined),
+    ).toHaveLength(10);
+    expect(salary).toHaveBeenCalledTimes(30);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps another profile running after one profile gets HTTP 429", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-profile-rate-"));
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
+    handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile()),
+      q = repo.saveProfile(profile());
+    repo.saveApplication(job(p.id));
+    repo.saveApplication(job(q.id));
+    const salary = vi.fn(
+      async (id: string, _a: string, signal?: AbortSignal) => {
+        if (id === p.id)
+          throw Object.assign(new Error("HTTP 429"), { status: 429 });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        signal!.throwIfAborted();
+      },
+    );
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate: async () => ({}),
+        sync: async () => {},
+      },
+    );
+    handlers.get("career:batch:start")!("salary", [p.id, q.id]);
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    const tasks = handlers.get("career:batch:snapshot")!().tasks;
+    expect(tasks.find((t: any) => t.profileId === p.id).state).toBe("Error");
+    expect(tasks.find((t: any) => t.profileId === q.id).state).toBe("Done");
+    expect(salary).toHaveBeenCalledTimes(2);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+it("does not automatically retry permanent HTTP errors or invalid inputs", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-permanent-"));
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
+    handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    repo.saveApplication(job(p.id));
+    const salary = vi.fn(async () => {
+      throw Object.assign(new Error("HTTP 403"), { status: 403 });
+    });
+    const generate = vi.fn(async () => {
+      throw new Error("Add a job description before generating.");
+    });
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate,
+        sync: async () => {},
+      },
+    );
+    handlers.get("career:batch:start")!("workflow", [p.id]);
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    expect(salary).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledTimes(1);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("refreshes the selected date, removes red jobs, then generates only fresh rows in that date", async () => {
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), "career-workflow-refresh-"),
+  );
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
+    handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile()),
+      old = repo.saveApplication(job(p.id)),
+      red = repo.saveApplication({ ...job(p.id, 1), excluded: true }),
+      anotherDate = repo.saveApplication({
+        ...job(p.id, 2),
+        date: "2026-10-16",
+      });
+    const added = { ...job(p.id, 3), description: "New sheet row" };
+    const events: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const salary = vi.fn(async (_p: string, id: string) => {
+      events.push("salary");
+      expect(repo.application(p.id, id).description).not.toBe("");
+    });
+    const generate = vi.fn(async () => {
+      events.push("documents");
+      return {};
+    });
+    const sync = vi.fn(async () => {});
+    const syncDate = vi.fn(async (_p: string, date: string) => {
+      events.push("sync");
+      expect(date).toBe("2026-10-17");
+      await gate;
+      repo.saveApplication({ ...old, description: "Fresh job description" });
+      repo.saveApplication(added);
+    });
+    const removeRed = vi.fn(async (_p: string, ids: string[]) => {
+      events.push("remove red");
+      expect(ids).toContain(red.id);
+      expect(ids).not.toContain(anotherDate.id);
+      repo.deleteApplications(p.id, [red.id]);
+    });
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate,
+        sync,
+        syncDate,
+        removeRed,
+      },
+    );
+    handlers.get("career:batch:start")!("workflow", [p.id], [old.id, red.id], {
+      date: "2026-10-17",
+      allForDate: true,
+    });
+    expect(salary).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    expect(events.slice(0, 2)).toEqual(["sync", "remove red"]);
+    expect(salary).toHaveBeenCalledTimes(2);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(salary.mock.calls.map((call) => call[1]).sort()).toEqual(
+      [old.id, added.id].sort(),
+    );
+    expect(syncDate).toHaveBeenCalledTimes(1);
+    expect(sync).not.toHaveBeenCalled();
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+it("stops before generation if the Links refresh fails", async () => {
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), "career-workflow-refresh-error-"),
+  );
+  const db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s }),
+    handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    repo.saveApplication(job(p.id));
+    const salary = vi.fn(async () => {}),
+      generate = vi.fn(async () => ({})),
+      removeRed = vi.fn(async () => {});
+    registerCareerBatch(
+      (k, fn) => handlers.set(k, fn),
+      repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_, fn) => fn(),
+        salary,
+        generate,
+        removeRed,
+        sync: async () => {},
+        syncDate: async () => {
+          throw Object.assign(new Error("HTTP 403"), { status: 403 });
+        },
+      },
+    );
+    handlers.get("career:batch:start")!("workflow", [p.id], undefined, {
+      date: "2026-10-17",
+      allForDate: true,
+    });
+    await vi.waitFor(() =>
+      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    );
+    expect(salary).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    expect(removeRed).not.toHaveBeenCalled();
+    expect(handlers.get("career:batch:snapshot")!().tasks[0]).toMatchObject({
+      state: "Error",
+      error: "HTTP 403",
+    });
   } finally {
     db.close();
     fs.rmSync(root, { recursive: true, force: true });

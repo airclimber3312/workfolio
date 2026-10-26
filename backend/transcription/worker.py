@@ -10,11 +10,13 @@ from backend.core.settings import validate
 def run(message):
     # Workers never download implicitly. Explicit downloads run in the supervisor.
     os.environ['HF_HUB_OFFLINE']='1'
+    os.environ['TRANSFORMERS_OFFLINE']='1'
     from huggingface_hub import constants
     constants.HF_HUB_OFFLINE=True
     from backend.runtime.download_progress import enable
     enable(message['jobId'])
     settings = validate(message['settings'])
+    if settings.get('device')=='cpu':os.environ['CUDA_VISIBLE_DEVICES']='-1'
     from backend.runtime.environment import configure_libraries
     configure_libraries(settings)
     job_id = message['jobId']
@@ -27,7 +29,7 @@ def run(message):
     cache = Cache(root / 'cache', key)
 
     def progress(stage, value, text):
-        emit({'type': 'progress', 'jobId': job_id, 'stage': stage, 'progress': value, 'message': text, 'cacheKey': key})
+        emit({'type': 'progress', 'jobId': job_id, 'stage': stage, 'progress': value, 'message': text, 'cacheKey': key, 'device': getattr(progress,'runtime_device',None)})
 
     try:
         progress('preparing', .01, 'Preparing job')

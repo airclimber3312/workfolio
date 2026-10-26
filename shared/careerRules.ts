@@ -4,6 +4,19 @@ const companyKey = (value: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "")
     .replace(/(incorporated|corporation|llc|inc|corp)$/, "");
+export function isHttpsJobLink(value: string) {
+  try {
+    const url = new URL(value);
+    return (
+      ["https:", "http:"].includes(url.protocol) &&
+      !!url.hostname &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
 export function normalizedJobUrl(raw: string) {
   try {
     const u = new URL(raw);
@@ -36,6 +49,7 @@ export function jobRuleReasons(
       url = normalizedJobUrl(a.url),
       pair = a.title.trim().toLowerCase() + "|" + company,
       count = (companies.get(company) || 0) + 1;
+    if (a.url && !isHttpsJobLink(a.url)) why.push("Invalid application link");
     if (a.excluded) why.push("Excluded by source formatting");
     if (/micro1/i.test(a.url)) why.push("micro1 link");
     if (url && urls.has(url)) why.push("Duplicate application link");
@@ -53,7 +67,7 @@ export function jobRuleReasons(
       why.push("More than three jobs from this company");
     if (
       a.stack &&
-      profile.allowedStacks.length &&
+      (profile.stacksConfigured || profile.allowedStacks.length) &&
       !profile.allowedStacks.some((v) =>
         a.stack.toLowerCase().startsWith(v.toLowerCase()),
       )

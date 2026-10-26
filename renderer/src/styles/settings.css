@@ -1,0 +1,24 @@
+.settings-panel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.provider-settings h2 {
+  margin-bottom: 8px;
+}
+.provider-credential-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  gap: 16px;
+  align-items: end;
+  margin-top: 20px;
+  max-width: 780px;
+}
+.provider-credential-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.provider-credential-row .button-row {
+  margin: 0;
+}

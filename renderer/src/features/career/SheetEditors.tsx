@@ -1,3 +1,5 @@
+import { resumeJsonContract, salaryJson } from "../../../../shared/careerJson";
+import { ModelCombobox } from "./ModelCombobox";
 import { useUnsavedSheet } from "./useUnsavedSheet";
 import { useEffect, useState } from "react";
 import type { CareerProfile, CareerTemplate } from "../../../../shared/career";
@@ -7,146 +9,18 @@ type EditorProps = {
   busy: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
+  resumeTypes?: string[];
 };
-export function SheetInfo({ profile, busy, perform, refresh }: EditorProps) {
-  const [rows, setRows] = useState<string[][]>(),
-    [expected, setExpected] = useState<string[][]>([]),
-    [error, setError] = useState(""),
-    [reveal, setReveal] = useState(false),
-    [newLabel, setNewLabel] = useState(""),
-    [dirty, setDirty] = useState(false);
-  useUnsavedSheet(dirty);
-  useEffect(() => {
-    let alive = true;
-    void window.desktop
-      .careerReadInfo(profile.id)
-      .then((value) => {
-        if (alive) {
-          setRows(value);
-          setExpected(value.map((row) => [...row]));
-        }
-      })
-      .catch((e) => {
-        if (alive) setError(e.message);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [profile.id]);
-  return (
-    <section className="card">
-      <div className="native-section-heading">
-        <div>
-          <h2>Profile info</h2>
-          <p>
-            Live values from the fourth Google Sheet tab. Saving updates those
-            cells directly.
-          </p>
-        </div>
-        <button
-          className="primary"
-          disabled={busy || !dirty || !rows}
-          onClick={() =>
-            void perform("Info saved to Google Sheets.", async () => {
-              await window.desktop.careerWriteInfo(profile.id, rows!, expected);
-              setExpected(rows!.map((row) => [...row]));
-              setDirty(false);
-              await refresh();
-            })
-          }
-        >
-          Save Info to Google Sheets
-        </button>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {!rows && !error && <p>Reading Info from Google Sheets...</p>}
-      <label className="native-check">
-        <input
-          type="checkbox"
-          checked={reveal}
-          onChange={(e) => setReveal(e.target.checked)}
-        />
-        Show private Info values
-      </label>
-      <div className="native-info-grid">
-        {rows?.map((row, index) => {
-          if (!row[0]?.trim()) return null;
-          const privateField = /password|ssn|dob|birth|license/i.test(row[0]);
-          return (
-            <label key={index}>
-              {row[0]}
-              {!privateField &&
-              ((row[1]?.length || 0) > 160 ||
-                /prompt|experience|summary|skills/i.test(row[0])) ? (
-                <textarea
-                  rows={/prompt|experience/i.test(row[0]) ? 7 : 3}
-                  value={row[1] || ""}
-                  onChange={(e) => {
-                    setRows((previous) =>
-                      previous!.map((r, i) =>
-                        i === index ? [r[0], e.target.value] : r,
-                      ),
-                    );
-                    setDirty(true);
-                  }}
-                />
-              ) : (
-                <input
-                  aria-label={"Info " + row[0]}
-                  type={privateField && !reveal ? "password" : "text"}
-                  autoComplete="off"
-                  value={row[1] || ""}
-                  onChange={(e) => {
-                    setRows((previous) =>
-                      previous!.map((r, i) =>
-                        i === index ? [r[0], e.target.value] : r,
-                      ),
-                    );
-                    setDirty(true);
-                  }}
-                />
-              )}
-            </label>
-          );
-        })}
-      </div>
-      {rows && (
-        <div className="native-add-info">
-          <input
-            aria-label="New Info field label"
-            placeholder="New field, for example Experience"
-            value={newLabel}
-            onChange={(e) => setNewLabel(e.target.value)}
-          />
-          <button
-            disabled={busy || !newLabel.trim()}
-            onClick={() => {
-              setRows([...rows, [newLabel.trim().replace(/:$/, "") + ":", ""]]);
-              setNewLabel("");
-              setDirty(true);
-            }}
-          >
-            Add Info field
-          </button>
-        </div>
-      )}
-      <p className="muted">
-        Use Experience, Summary, Skills and Bid Prompt fields for resume facts
-        and generation instructions. Existing custom fields remain in the sheet.
-      </p>
-    </section>
-  );
-}
 export function SheetBlacklists({
   profile,
   busy,
   perform,
   refresh,
+  resumeTypes = [],
 }: EditorProps) {
   const [rows, setRows] = useState<string[][]>(),
     [expected, setExpected] = useState<string[][]>([]),
     [error, setError] = useState(""),
-    [profileText, setProfileText] = useState(""),
     [tempText, setTempText] = useState(""),
     [dirty, setDirty] = useState(false);
   useUnsavedSheet(dirty);
@@ -158,13 +32,6 @@ export function SheetBlacklists({
         if (alive) {
           setRows(value);
           setExpected(value.map((row) => [...row]));
-          setProfileText(
-            value
-              .slice(2)
-              .map((row) => row[1] || "")
-              .join("\n")
-              .replace(/\n+$/, ""),
-          );
           setTempText(
             value
               .slice(2)
@@ -192,25 +59,16 @@ export function SheetBlacklists({
   };
   const stacks = [
     ...new Set([
-      "Golang",
-      "Java",
-      "Node.js",
-      "Python",
-      "Not Valid",
-      "React",
-      "Angular",
-      "Data",
-      "AI",
-      "DevOps",
+      ...resumeTypes,
       ...(rows || [])
         .slice(2)
-        .map((row) => row[4])
+        .flatMap((row) => (row[4] || "").split(/[,;\n]/).map((v) => v.trim()))
         .filter(Boolean),
     ]),
   ];
   const selected = (rows || [])
     .slice(2)
-    .map((row) => row[4])
+    .flatMap((row) => (row[4] || "").split(/[,;\n]/).map((v) => v.trim()))
     .filter(Boolean);
   return (
     <section className="card">
@@ -218,8 +76,8 @@ export function SheetBlacklists({
         <div>
           <h2>Profile blacklist</h2>
           <p>
-            Column B: this profile. Column C: temporary restrictions. Column E:
-            allowed technology stacks.
+            Column C: companies blocked only for this profile. Column E: allowed
+            technology stacks.
           </p>
         </div>
         <button
@@ -242,39 +100,14 @@ export function SheetBlacklists({
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!rows && !error && <p>Reading Blacklist from Google Sheets...</p>}
+      {!rows && !error && <p>Loading blacklist...</p>}
       {rows && (
         <>
           <div className="native-blacklists">
             <label>
-              Profile companies
+              Profile-specific companies
               <textarea
                 aria-label="Profile blacklist companies"
-                rows={10}
-                value={profileText}
-                onChange={(e) => {
-                  setProfileText(e.target.value);
-                  const values = e.target.value.split("\n");
-                  setRows((previous) => {
-                    const next = previous!.map((row) => [...row]);
-                    for (
-                      let i = 0;
-                      i < Math.max(next.length - 2, values.length);
-                      i++
-                    ) {
-                      next[i + 2] ??= [];
-                      next[i + 2][1] = values[i] || "";
-                    }
-                    return next;
-                  });
-                  setDirty(true);
-                }}
-              />
-            </label>
-            <label>
-              Temporary companies
-              <textarea
-                aria-label="Temporary blacklist companies"
                 rows={10}
                 value={tempText}
                 onChange={(e) => {
@@ -298,7 +131,13 @@ export function SheetBlacklists({
             </label>
           </div>
           <fieldset className="native-stack-picker">
-            <legend>Allowed technology stacks</legend>
+            <legend>
+              Eligible resume types / technology stacks (column E)
+            </legend>
+            <p>
+              Only checked types are eligible for this profile. Shared choices
+              are managed in Shared lists.
+            </p>
             {stacks.map((stack) => (
               <label key={stack}>
                 <input
@@ -343,6 +182,11 @@ export function SheetAI({
   useEffect(() => {
     if (!dirty) setDraft(profile);
   }, [profile.updatedAt, dirty]);
+  const contract = resumeJsonContract(
+    templates.find((t) => t.id === draft.defaultResumeTemplate)?.html,
+    templates.find((t) => t.id === draft.defaultCoverTemplate)?.html,
+    draft.tailoringPrompt,
+  );
   return (
     <section className="card">
       <div className="native-section-heading">
@@ -350,8 +194,8 @@ export function SheetAI({
           <h2>Resume & cover letter generation</h2>
           <p>
             Each profile uses its own instructions and models. Generated PDFs go
-            directly to its Google Drive folder; browser links and status go
-            into Logs.
+            to its Drive-synced local folder; verified Google Drive URLs and
+            status go into Links or Links - old.
           </p>
         </div>
         <button
@@ -371,42 +215,91 @@ export function SheetAI({
             {key === "generationModel"
               ? "Resume / cover letter model"
               : "Salary model"}
-            <select
-              aria-label={
+            <ModelCombobox
+              label={
                 key === "generationModel"
                   ? "Profile generation model"
                   : "Profile salary model"
               }
               value={draft[key]}
-              onChange={(e) => edit({ ...draft, [key]: e.target.value })}
-            >
-              <option value="">Shared default from Settings</option>
-              {[...new Set([draft[key], ...models])]
-                .filter(Boolean)
-                .map((model) => (
-                  <option key={model}>{model}</option>
-                ))}
-            </select>
+              models={models}
+              onChange={(value) => edit({ ...draft, [key]: value })}
+            />
           </label>
         ))}
       </div>
-      <label>
-        Bid Prompt (synced to Info)
-        <textarea
-          aria-label="Profile bid prompt"
-          rows={8}
-          value={draft.tailoringPrompt}
-          onChange={(e) => edit({ ...draft, tailoringPrompt: e.target.value })}
-        />
-      </label>
-      <label>
-        Salary instructions
-        <textarea
-          rows={4}
-          value={draft.salaryPrompt}
-          onChange={(e) => edit({ ...draft, salaryPrompt: e.target.value })}
-        />
-      </label>
+      <p>
+        Search the loaded Poe catalog, then choose a model. Save prompts before
+        starting generation.
+      </p>
+      {(["tailoringPrompt", "salaryPrompt"] as const).map((key) => (
+        <label key={key}>
+          {key === "tailoringPrompt"
+            ? "Resume & cover letter generation prompt"
+            : "Salary prompt"}
+          <textarea
+            aria-label={
+              key === "tailoringPrompt"
+                ? "Resume and cover letter prompt"
+                : "Salary prompt"
+            }
+            rows={8}
+            value={draft[key]}
+            onChange={(e) => edit({ ...draft, [key]: e.target.value })}
+          />
+          <span>Load prompt from TXT</span>
+          <input
+            type="file"
+            aria-label={
+              key === "tailoringPrompt"
+                ? "Load resume and cover letter prompt from TXT"
+                : "Load salary prompt from TXT"
+            }
+            accept=".txt,text/plain"
+            disabled={busy}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              void perform(
+                "Prompt loaded. Save generation settings to apply it.",
+                async () => {
+                  if (!/\.txt$/i.test(file.name) || file.size > 400000)
+                    throw new Error(
+                      "Choose a TXT prompt up to 100,000 characters.",
+                    );
+                  const text = await file.text();
+                  if (text.length > 100000)
+                    throw new Error("Prompt exceeds 100,000 characters.");
+                  setDraft((current) => ({
+                    ...current,
+                    [key]: text,
+                    [key === "tailoringPrompt"
+                      ? "tailoringPromptName"
+                      : "salaryPromptName"]: file.name,
+                  }));
+                  setDirty(true);
+                },
+              );
+            }}
+          />
+          <small>
+            {
+              draft[
+                key === "tailoringPrompt"
+                  ? "tailoringPromptName"
+                  : "salaryPromptName"
+              ]
+            }
+          </small>
+        </label>
+      ))}
+      <p className="muted">
+        AI responses must be JSON. The accepted structure below follows the
+        selected templates; the original Aaron prompt keeps its project JSON
+        format. Resume generation uses professional profile facts; salary
+        generation uses the job description and candidate location.
+      </p>
       <div className="native-form-grid">
         {(["resume", "cover"] as const).map((kind) => (
           <label key={kind}>
@@ -438,10 +331,24 @@ export function SheetAI({
             <button
               disabled={busy}
               onClick={() =>
-                void perform("HTML template imported.", async () => {
-                  await window.desktop.careerImportHtml(profile.id, kind);
-                  await refresh();
-                })
+                void perform(
+                  "HTML template imported. Review its JSON format below and save generation settings.",
+                  async () => {
+                    const imported = await window.desktop.careerImportHtml(
+                      profile.id,
+                      kind,
+                    );
+                    if (!imported) return;
+                    setDraft((current) => ({
+                      ...current,
+                      [kind === "resume"
+                        ? "defaultResumeTemplate"
+                        : "defaultCoverTemplate"]: imported.id,
+                    }));
+                    setDirty(true);
+                    await refresh();
+                  },
+                )
               }
             >
               Import {kind === "resume" ? "resume" : "cover letter"} HTML
@@ -449,6 +356,46 @@ export function SheetAI({
           </label>
         ))}
       </div>
+      <section
+        className="career-json-format"
+        aria-label="Accepted AI response format"
+      >
+        <h3>Accepted resume & cover letter JSON</h3>
+        <p>
+          {contract.kind === "projects"
+            ? "Project format from the imported template, like the original Google Sheets workflow."
+            : "Standard format for the selected templates."}{" "}
+          Return one JSON object with these exact keys. Text arrays contain
+          strings, not HTML. The app renders the JSON into your HTML templates.
+        </p>
+        <textarea
+          aria-label="Accepted resume and cover letter JSON"
+          readOnly
+          rows={20}
+          spellCheck={false}
+          value={JSON.stringify(contract.example, null, 2)}
+        />
+        {contract.sections.length > 0 && (
+          <p>
+            Required project arrays: {contract.sections.join(", ")}. Keep unused
+            arrays empty rather than omitting them.
+          </p>
+        )}
+        <details>
+          <summary>Accepted salary JSON</summary>
+          <textarea
+            aria-label="Accepted salary JSON"
+            readOnly
+            rows={12}
+            spellCheck={false}
+            value={JSON.stringify(salaryJson, null, 2)}
+          />
+        </details>
+        <p className="muted">
+          Missing fields or invalid JSON trigger automatic retries. Save
+          generation settings to apply a newly imported template.
+        </p>
+      </section>
       <button
         className="primary"
         disabled={busy}
@@ -463,7 +410,7 @@ export function SheetAI({
         Save generation settings
       </button>
       <p className="muted">
-        Shared Poe credentials are in Settings. A failed upload can be retried
+        Shared Poe credentials are in Settings. A failed save can be retried
         using the saved generated version.
       </p>
     </section>

@@ -1,0 +1,155 @@
+﻿import { afterEach, expect, it, vi } from "vitest";
+vi.mock("electron", () => ({ safeStorage: {}, BrowserWindow: class {} }));
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { WorkspaceDatabase } from "../../electron/infrastructure/database";
+import { CareerRepository } from "../../electron/features/career/repository";
+import { ProfileDocuments } from "../../electron/features/career/profileDocuments";
+import { profileSchema } from "../../shared/career";
+import {
+  importProfileHtml,
+  normalizeLinkedinHtml,
+} from "../../electron/features/career/linkedinImport";
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of cleanup.splice(0)) await close();
+});
+async function setup() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "profile-docs-test-"));
+  const db = new WorkspaceDatabase(path.join(root, "workspace"));
+  const repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
+  cleanup.push(async () => {
+    db.close();
+    if (
+      !path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep) ||
+      !path.basename(root).startsWith("profile-docs-test-")
+    )
+      throw new Error("Unsafe cleanup");
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const profile = repo.saveProfile(
+    profileSchema.parse({
+      id: randomUUID(),
+      name: "Example",
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  );
+  return { root, repo, profile, service: new ProfileDocuments(repo) };
+}
+it("bundles companion CSS, fonts and images and keeps styling while stripping scripts", async () => {
+  const f = await setup(),
+    folder = path.join(f.root, "Saved_files");
+  await fs.mkdir(folder);
+  await fs.writeFile(path.join(folder, "font.woff2"), "font");
+  await fs.writeFile(path.join(folder, "photo.png"), "image");
+  await fs.writeFile(
+    path.join(folder, "more.css"),
+    ".heading{color:rgb(18,52,86)}",
+  );
+  await fs.writeFile(
+    path.join(folder, "style.css"),
+    '@import "more.css"; @font-face{font-family:Saved;src:url(font.woff2)} .photo{background:url(photo.png)}',
+  );
+  const source = path.join(f.root, "Saved.html");
+  await fs.writeFile(
+    source,
+    '<link rel="stylesheet" href="Saved_files/style.css"><h1 class="heading">Profile</h1><img src="Saved_files/photo.png"><script>alert(1)</script>',
+  );
+  const result = await importProfileHtml(source);
+  expect(result.html).toContain(".heading{color:rgb(18,52,86)}");
+  expect(result.html).toContain("data:font/woff2;base64,");
+  expect(result.html).toContain("data:image/png;base64,");
+  expect(result.html).not.toContain("<script");
+  expect(result.warnings).toEqual([]);
+});
+it("preserves CSS instead of silently removing it to fit a size limit", () => {
+  expect(() =>
+    normalizeLinkedinHtml(
+      "<style>" + "a{}".repeat(100) + "</style><h1>Profile</h1>",
+      50,
+    ),
+  ).toThrow("styles are too large");
+});
+it("does not bundle remote assets or files outside the saved page folder", async () => {
+  const f = await setup(),
+    folder = path.join(f.root, "page");
+  await fs.mkdir(folder);
+  await fs.writeFile(path.join(f.root, "private.css"), "PRIVATE_CSS");
+  const source = path.join(folder, "Saved.html");
+  await fs.writeFile(
+    source,
+    '<link rel="stylesheet" href="../private.css"><link rel="stylesheet" href="https://example.com/style.css"><h1>Profile</h1>',
+  );
+  const result = await importProfileHtml(source);
+  expect(result.html).not.toContain("PRIVATE_CSS");
+  expect(result.html).not.toContain("https://example.com");
+  expect(result.warnings).toHaveLength(1);
+});
+it("migrates legacy HTML once and persists named documents across service restarts", async () => {
+  const f = await setup();
+  f.repo.saveProfile({
+    ...f.profile,
+    linkedinHtml: "<style>h1{color:blue}</style><h1>Legacy</h1>",
+    linkedinText: "Legacy facts",
+  });
+  const docs = await f.service.list(f.profile.id);
+  expect(docs).toHaveLength(1);
+  expect(f.repo.profile(f.profile.id).linkedinHtml).toBe("");
+  expect(f.repo.profile(f.profile.id).linkedinText).toBe("Legacy facts");
+  const restarted = new ProfileDocuments(f.repo);
+  expect(await restarted.list(f.profile.id)).toEqual(docs);
+  expect((await restarted.read(f.profile.id, docs[0].id)).content).toContain(
+    "Legacy",
+  );
+  await restarted.rename(f.profile.id, docs[0].id, "Work profile");
+  expect((await restarted.list(f.profile.id))[0].name).toBe("Work profile");
+});
+it("imports multiple documents, serves PDF ranges, and removes only the stored copy", async () => {
+  const f = await setup(),
+    source = path.join(f.root, "Resume.pdf");
+  await fs.writeFile(source, "%PDF-1.7\nSynthetic PDF bytes");
+  const doc = await f.service.add(f.profile.id, source);
+  const pdf = await f.service.read(f.profile.id, doc.id);
+  expect(pdf).toEqual({
+    kind: "pdf",
+    content: `profiledoc://${f.profile.id}/${doc.id}`,
+  });
+  const response = await f.service.response(
+    new Request(pdf.content, { headers: { Range: "bytes=0-4" } }),
+  );
+  expect(response.status).toBe(206);
+  expect(await response.text()).toBe("%PDF-");
+  await expect(f.service.rename(f.profile.id, doc.id, " ")).rejects.toThrow();
+  expect((await f.service.list(f.profile.id))[0].name).toBe("Resume");
+  const other = f.repo.saveProfile(
+    profileSchema.parse({ ...f.profile, id: randomUUID(), name: "Other" }),
+  );
+  await expect(f.service.read(other.id, doc.id)).rejects.toThrow(
+    "Document not found",
+  );
+  await f.service.remove(f.profile.id, doc.id);
+  expect(await fs.readFile(source, "utf8")).toContain("%PDF-");
+  expect(await f.service.list(f.profile.id)).toEqual([]);
+  expect((await f.service.response(new Request(pdf.content))).status).toBe(404);
+});
+
+it("preserves embedded SVG CSS with quotes, parentheses and markup-like content", async () => {
+  const f = await setup();
+  const source = path.join(f.root, "Embedded.html");
+  const svg = `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><text fill='rgba(255,255,255,0.6)'>icon</text><image href='image.png'/></svg>`;
+  const css = `.icon{background-image:url("${svg}")} [data-view=profile]{color:rgb(18,52,86)}`;
+  await fs.writeFile(
+    source,
+    `<style>${css}</style><style media="print">h1{display:none}</style><h1 data-view="profile">Profile</h1><div hidden>Hidden menu</div><script>bad()</script>`,
+  );
+  const result = await importProfileHtml(source);
+  expect(result.html).toContain(css);
+  expect(result.html).toContain('media="print"');
+  expect(result.html).toContain('data-view="profile"');
+  expect(result.html).toContain("hidden");
+  expect(result.html).not.toContain("<script");
+  expect(result.warnings).toEqual([]);
+});

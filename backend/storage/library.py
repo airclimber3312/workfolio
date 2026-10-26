@@ -48,6 +48,17 @@ def live_complete(root,name):
     return complete_files(target,['tokens.txt']) and all(any(p.is_file() and p.stat().st_size>0 for p in target.glob(prefix+'*.onnx')) for prefix in prefixes)
 
 
+def transcription_dependencies(root, settings=None):
+    from backend.storage.support import alignment_ready, silero_ready
+    settings=settings or {}; missing=[]
+    if not silero_ready(root):missing.append('Voice detection support')
+    if settings.get('align',True) and not alignment_ready(root,settings.get('language') or 'en'):
+        missing.append('Alignment support: '+(settings.get('language') or 'en'))
+    if settings.get('diarize') and not pipeline_files(Path(root)/'models',settings.get('diarizationModel') or DIARIZATION[0]):
+        missing.append('Speaker detection support')
+    return missing
+
+
 def inventory(root,settings=None):
     root=Path(root);result=[]
     def add(category,name,installed,detail=''):
@@ -56,7 +67,8 @@ def inventory(root,settings=None):
     language=(settings or {}).get('language') or 'en'
     add('support','silero',silero_ready(root),'Voice detection support; download before first file transcription')
     add('support','alignment:'+language,alignment_ready(root,language),'Word alignment for '+language+'; Auto language may need another language after detection')
-    for model in model_info(root/'models'):add('transcription',model['name'],model['cached'],model['approximateSize'])
+    missing=transcription_dependencies(root,settings)
+    for model in model_info(root/'models'):add('transcription',model['name'],model['cached'] and not missing,model['approximateSize']+('; missing '+', '.join(missing) if missing else ''))
     add('transcription','canary-qwen-2.5b',hf_complete(root/'models'/'canary'/'hub',CANARY),'Requires separate NeMo runtime; see Settings')
     for name in ['nemotron-streaming']:add('live',name,live_complete(root,name))
     for name,repo in NOTES.items():
@@ -85,10 +97,15 @@ def prepare(root,key,token=None,settings=None):
         if name=='canary-qwen-2.5b':snapshot_download(CANARY,cache_dir=str(root/'models'/'canary'/'hub'))
         else:
             from faster_whisper.utils import download_model
-            download_model(name,cache_dir=str(root/'models'))
+            if not any(m['name']==name and m['cached'] for m in model_info(root/'models')):
+                download_model(name,cache_dir=str(root/'models'))
             from backend.storage.support import prepare_silero,prepare_alignment
-            prepare_silero(root)
-            if (settings or {}).get('align',True):prepare_alignment(root,(settings or {}).get('language') or 'en')
+            from backend.storage.support import silero_ready,alignment_ready
+            if not silero_ready(root):prepare_silero(root)
+            language=(settings or {}).get('language') or 'en'
+            if (settings or {}).get('align',True) and not alignment_ready(root,language):prepare_alignment(root,language)
+            if (settings or {}).get('diarize'):
+                prepare(root,'diarization:'+((settings or {}).get('diarizationModel') or DIARIZATION[0]),token,settings)
     elif category=='notes':model_directory(root,NOTES[name])
     elif category=='live':
         if name in ZIPFORMER:model_path(root,name)
