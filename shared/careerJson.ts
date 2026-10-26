@@ -2,6 +2,8 @@ import type { CareerProfile } from "./career";
 import { localTemplateKeys, templateDataKeys } from "./careerTemplateData";
 export const aiStatusInstructions =
   'Return one JSON object {"status":"Done","data":{...}}. All content keys belong inside data and use the exact camelCase names in the template contract. Never rename or translate keys, never use snake_case. status must be Done or Not Valid. For an unsuitable job return {"status":"Not Valid","data":{},"reason":"explanation"}. Data fields are required only for Done.';
+export const documentMarkdownInstructions =
+  "Every document data value must be a string. Body content uses Markdown: **bold**, *italic*, - list items, numbered lists and blank lines between paragraphs. For underline use only <u>text</u>, since standard Markdown has no underline syntax. Do not return full HTML, other HTML tags, CSS, arrays or nested objects. Attribute values (for example URLs) must remain plain text, without Markdown. Keep all template-specific camelCase keys exactly as requested. Return one raw JSON object with status and data; do not wrap the JSON response in Markdown fences. Use JSON \\n escapes for line breaks inside strings. The imported HTML template still owns page layout, typography, colors and spacing.";
 export const salaryJson = {
   status: "Done",
   data: {
@@ -27,7 +29,18 @@ export function resumeJsonContract(
   const local = localTemplateKeys(profile);
   const fields = keys.filter((key) => !local.has(key));
   const data: Record<string, string> = {};
-  for (const key of fields) data[key] = "Text for " + key;
+  const attributes = new Set(
+    [
+      ...String(resumeHtml + "\n" + coverHtml).matchAll(
+        /<(?:[^>"']|"[^"]*"|'[^']*')*>/g,
+      ),
+    ].flatMap((match) => templateDataKeys(match[0])),
+  );
+  for (const key of fields)
+    data[key] =
+      (attributes.has(key)
+        ? "Plain text attribute value for "
+        : "Markdown content for ") + key;
   return {
     kind:
       !resumeHtml.trim() && !coverHtml.trim()

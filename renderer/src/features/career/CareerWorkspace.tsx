@@ -709,8 +709,9 @@ function SharedLists({
         <section className="card">
           <h3>Common company restrictions</h3>
           <p>
-            Columns A and B are common to all profiles. Column C is edited
-            inside each profile's Blacklist tab.
+            These shared lists are managed in the app and saved to columns A and
+            B in each profile's Sheet. Sheet refreshes do not replace them.
+            Column C is managed in each profile's Blacklist tab.
           </p>
           <div className="native-info-grid">
             <label>
@@ -740,7 +741,7 @@ function SharedLists({
           </div>
           <button
             className="primary"
-            disabled={busy || !commonDirty || !profiles.length}
+            disabled={busy || !profiles.length}
             onClick={() =>
               void perform("Common blacklists updated.", async () => {
                 const results = await window.desktop.careerWriteCommonBlacklist(

@@ -374,7 +374,7 @@ it("allows automatic-value overrides except today and applies them using the exa
   ).toThrow();
 });
 
-it("substitutes every template field as literal text without inferring markup from names", () => {
+it("renders generated Markdown consistently without inferring raw HTML from field names", () => {
   const { p, a } = fixture();
   const template =
     '<html><head><style>.lines{white-space:pre-line}</style></head><body><h1>{{data.headline}}</h1><div class="lines">{{data.skillLines}}</div><section>{{data.projectHtml}}</section><article>{{data.experience}}</article><p>{{data.coverLetterBody}}</p></body></html>';
@@ -398,13 +398,19 @@ it("substitutes every template field as literal text without inferring markup fr
     "resume",
     template,
   );
-  expect(html).toContain('<div class="lines">Python\nSQL</div>');
   expect(html).toContain(
-    "<section>&lt;li&gt;Literal text&lt;/li&gt;</section>",
+    '<div class="lines"><div class="career-markdown"><p>Python<br />SQL</p></div></div>',
   );
-  expect(html).toContain("<article>**No formatting**</article>");
-  expect(html).toContain("<p>{{data.headline}}</p>");
-  expect(html).not.toMatch(/<ul>|<li>|<strong>|<br/);
+  expect(html).toContain(
+    '<section><div class="career-markdown">&lt;li&gt;Literal text&lt;/li&gt;</div></section>',
+  );
+  expect(html).toContain(
+    '<article><span class="career-markdown"><strong>No formatting</strong></span></article>',
+  );
+  expect(html).toContain(
+    '<p><span class="career-markdown">{{data.headline}}</span></p>',
+  );
+  expect(html).not.toMatch(/<ul>|<li>/);
   expect(() =>
     renderDocument(
       p,
@@ -424,7 +430,9 @@ it("substitutes every template field as literal text without inferring markup fr
       "cover",
       other,
     ),
-  ).toContain("<aside>Other profile</aside>");
+  ).toContain(
+    '<aside><span class="career-markdown">Other profile</span></aside>',
+  );
 });
 it("keeps template-owned nested conditions separate from literal replacement text", () => {
   const { p, a } = fixture();
@@ -439,10 +447,12 @@ it("keeps template-owned nested conditions separate from literal replacement tex
       template,
     );
   expect(render("Shown", "Also shown")).toContain(
-    "<div>Shown<b>Also shown</b></div>",
+    '<div><span class="career-markdown">Shown</span><b><span class="career-markdown">Also shown</span></b></div>',
   );
   expect(render("", "Hidden")).not.toContain("Hidden");
-  expect(render("{{/if}}", "")).toContain("<div>{{/if}}</div>");
+  expect(render("{{/if}}", "")).toContain(
+    '<div><span class="career-markdown">{{/if}}</span></div>',
+  );
 });
 it("rejects array and object AI fields even for names that previously implied formatting", async () => {
   const { p, a } = fixture();
@@ -503,12 +513,12 @@ it("keeps Aaron's active templates and every Done prompt example on the exact sa
   expect(contract.fields.some((key) => /Achievement\d+$/.test(key))).toBe(
     false,
   );
-  expect(resume).toContain("white-space: pre-line");
+  expect(resume).toContain("white-space: normal");
   expect(cover).toContain('class="content text-lines"');
   expect(prompt).not.toContain("bold EVERY");
 });
 
-it("keeps all project bullets in one text value and preserves decoded JSON newlines", () => {
+it("keeps all project bullets in one Markdown value and renders decoded JSON newlines", () => {
   const { p, a } = fixture();
   const resume = fs.readFileSync(path.join(root, "resume.html"), "utf8"),
     cover = fs.readFileSync(path.join(root, "cover-letter.html"), "utf8"),
@@ -523,7 +533,7 @@ it("keeps all project bullets in one text value and preserves decoded JSON newli
     line.slice("Example of one field's JSON value: ".length),
   );
   expect(bullets).toBe(
-    "\u2022 Designed reliable service interfaces.\n\u2022 Improved operational visibility.",
+    "- Designed **reliable service interfaces**.\n- Improved *operational visibility*.",
   );
   const result = resumeJsonContract(resume, cover, p).example;
   result.data.observeAiInvestigationAchievements = bullets;
@@ -534,7 +544,11 @@ it("keeps all project bullets in one text value and preserves decoded JSON newli
     "resume",
     resume,
   );
-  expect(html).toContain(bullets);
-  expect(html).toContain("white-space: pre-line");
+  expect(html).toContain("<ul>");
+  expect(html).toContain(
+    "<li>Designed <strong>reliable service interfaces</strong>.</li>",
+  );
+  expect(html).toContain("<li>Improved <em>operational visibility</em>.</li>");
+  expect(html).toContain("white-space: normal");
   expect(html).not.toContain("Achievement1");
 });

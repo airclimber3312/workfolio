@@ -556,6 +556,7 @@ export function registerCareer(
       ),
     ];
     repo.setGlobalBlacklist(companies);
+    if (temporary !== undefined) repo.setCommonTemporaryBlacklist(temporary);
     return many(value, async (id) => {
       await sheets.writeCommon(id, companies, temporary);
       repo.setGlobalBlacklist(companies);
@@ -661,6 +662,13 @@ export function registerCareer(
   });
   const invalidJobs = new Map<string, string>();
   const directGenerations = new Set<string>();
+  const deferredResults = new Map<string, Set<string>>();
+  const deferResult = (id: string, kind: "salary" | "tailor", key: string) => {
+    const group = id + ":" + kind;
+    const keys = deferredResults.get(group) || new Set<string>();
+    keys.add(key);
+    deferredResults.set(group, keys);
+  };
   const jobKey = (id: string, key: string) => id + ":" + key;
   function markNotValid(id: string, key: string, reason: string) {
     const message = reason || "This job does not fit this profile and prompt.";
@@ -690,6 +698,7 @@ export function registerCareer(
     id: string,
     signal?: AbortSignal,
     progress?: (stage: string) => void,
+    deferSync = false,
   ) {
     signal?.throwIfAborted();
     const d = repo.document(id),
@@ -740,6 +749,10 @@ export function registerCareer(
         ...repo.application(p.id, d.applicationId),
         [field]: url,
       });
+      if (deferSync) {
+        deferResult(p.id, "tailor", d.applicationId);
+        continue;
+      }
       await locked(p.id, async () => {
         assertEligible(p.id, d.applicationId, signal);
         try {
@@ -777,7 +790,9 @@ export function registerCareer(
   ) {
     assertEligible(id, key, signal);
     progress?.("Reading job for resume and cover letter");
-    const a = await locked(id, () => sheets.readApplication(id, key)),
+    const a = manageStatus
+        ? await locked(id, () => sheets.readApplication(id, key))
+        : repo.application(id, key),
       p = repo.profile(id);
     assertEligible(id, key, signal);
     if (!a.description.trim())
@@ -809,7 +824,7 @@ export function registerCareer(
         JSON.stringify({
           profile: professionalData(p),
           templateValues: profileTemplateValues(p),
-          documentFormat: "template-text-v1",
+          documentFormat: "template-markdown-v1",
           prompt: p.tailoringPrompt,
           description: a.description,
           title: a.title,
@@ -861,7 +876,7 @@ export function registerCareer(
           coverHtml: renderDocument(p, a, result, "cover", cover),
         });
       }
-      await saveDocuments(document.id, signal, progress);
+      await saveDocuments(document.id, signal, progress, !manageStatus);
       assertEligible(id, key, signal);
       if (manageStatus)
         await locked(id, () =>
@@ -1132,6 +1147,28 @@ export function registerCareer(
     },
     generate: (id, key, signal, progress, reuse) =>
       generate(id, key, signal, progress, false, reuse),
+    generationResults: (id, kind, keys) =>
+      locked(id, async () => {
+        const group = id + ":" + kind;
+        const pending = deferredResults.get(group);
+        const selected = keys.filter((key) => pending?.has(key));
+        const changes = selected.flatMap((key) => {
+          try {
+            return [repo.application(id, key)];
+          } catch {
+            return [];
+          }
+        });
+        await sheets.updateApplications(
+          id,
+          changes,
+          kind === "salary" ? [7] : [10, 11],
+          undefined,
+          true,
+        );
+        for (const key of selected) pending?.delete(key);
+        if (!pending?.size) deferredResults.delete(group);
+      }),
     generationStatuses: (id, apps) =>
       locked(id, () => {
         const changes = apps.flatMap((app) => {
@@ -1158,7 +1195,13 @@ export function registerCareer(
             },
           ];
         });
-        return sheets.updateApplications(id, changes, [12, 13, 14]);
+        return sheets.updateApplications(
+          id,
+          changes,
+          [12, 13, 14],
+          undefined,
+          true,
+        );
       }),
     applications: (id, omitDescription) =>
       sheets.applications(id, omitDescription),
@@ -1171,7 +1214,6 @@ export function registerCareer(
     prepared: async (id, app) => {
       await sheets.updateApplications(id, [app], [2, 3, 5, 6, 7, 13, 14]);
     },
-    reconcile: (id, key) => locked(id, () => sheets.readApplication(id, key)),
     salary: async (id, key, signal, progress) => {
       assertEligible(id, key, signal);
       const p = repo.profile(id),
@@ -1192,7 +1234,7 @@ export function registerCareer(
         throw error;
       }
       assertEligible(id, key, signal);
-      progress?.("Saving salary to Google Sheets");
+      progress?.("Saving salary locally for batch sync");
       const patch = {
         salaryText: "",
         salaryMin: result.min,
@@ -1203,14 +1245,7 @@ export function registerCareer(
       };
       // Publish the generated value locally immediately; keep it if the remote write fails.
       repo.saveApplication({ ...repo.application(id, key), ...patch });
-      await locked(id, async () => {
-        assertEligible(id, key, signal);
-        await sheets.updateApplications(
-          id,
-          [{ ...repo.application(id, key), ...patch }],
-          [7],
-        );
-      });
+      deferResult(id, "salary", key);
     },
   });
   return {

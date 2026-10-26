@@ -70,6 +70,15 @@ type Context = {
   editor?: boolean;
 };
 type Binding = { id: string; row: number; tab: string; values: string[] };
+export class CareerSheetIdentityError extends Error {
+  readonly code = "SHEET_JOB_IDENTITY";
+  constructor(
+    readonly applicationId: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 const groups = (indices: number[]) => {
   const result: { start: number; end: number }[] = [];
   for (const index of [...new Set(indices)].sort((a, b) => a - b)) {
@@ -1711,7 +1720,7 @@ export class NativeCareerSheets {
     const began = performance.now();
     this.trace(
       id,
-      `${title}!E${index}:L${index}: FALLBACK hyperlink lookup; unresolved columns=${[
+      `${title}!E${index}:L${index}: FALLBACK hyperlink lookup; verifying destinations; non-URL labels=${[
         4, 10, 11,
       ]
         .filter((c) => row[c] && !/^(https?|file):\/\//i.test(row[c]))
@@ -1761,7 +1770,10 @@ export class NativeCareerSheets {
           current.sheetRow,
         )
       )[0] || [];
-    if ([4, 10, 11].some((c) => row[c] && !/^(https?|file):\/\//i.test(row[c])))
+    if (
+      [4, 10, 11].some((c) => row[c] && !/^(https?|file):\/\//i.test(row[c])) ||
+      (row[4] && normalizedJobUrl(row[4]) !== normalizedJobUrl(current.url))
+    )
       row = await this.resolveLinks(
         id,
         current.sheetTab,
@@ -1823,6 +1835,17 @@ export class NativeCareerSheets {
       /^=HYPERLINK\(\s*"((?:[^"]|"")*)"/i
         .exec(value)?.[1]
         .replace(/""/g, '"') || value;
+    const needsTarget = (title: string, row: string[]) =>
+      !!row[3] &&
+      (!/^https?:\/\//i.test(urlText(row[3])) ||
+        apps.some(
+          (app) =>
+            app.sheetTab === title &&
+            app.title === (row[1]?.trim() || "Untitled job") &&
+            app.company === (row[2]?.trim() || "To review") &&
+            (!linkDate(row[0] || "") || app.date === linkDate(row[0])) &&
+            normalizedJobUrl(app.url) !== normalizedJobUrl(urlText(row[3])),
+        ));
     const read = async (spans: Span[]): Promise<void> => {
       const query = new URLSearchParams({
         valueRenderOption: "FORMATTED_VALUE",
@@ -1863,7 +1886,7 @@ export class NativeCareerSheets {
         Array.from(
           { length: span.end - span.start + 1 },
           (_, i) => cells.get(cellKey(span.title, span.start + i))!,
-        ).some((row) => row[3] && !/^https?:\/\//i.test(urlText(row[3]))),
+        ).some((row) => needsTarget(span.title, row)),
       );
       if (unresolved.length) {
         const params = new URLSearchParams({
@@ -1961,9 +1984,7 @@ export class NativeCareerSheets {
       const count = this.property(id, title)?.gridProperties?.rowCount || 1000;
       const index = await this.range(id, title, 1, count, "B", "E");
       const unresolved = index.flatMap((row, i) =>
-        row[3] &&
-        (!row[0] || linkDate(row[0])) &&
-        !/^https?:\/\//i.test(urlText(row[3]))
+        row[3] && (!row[0] || linkDate(row[0])) && needsTarget(title, row)
           ? [{ title, start: i + 1, end: i + 1 }]
           : [],
       );
@@ -2098,7 +2119,10 @@ export class NativeCareerSheets {
         )
           continue;
         let url = row[3];
-        if (!/^https?:\/\//i.test(url)) {
+        if (
+          !/^https?:\/\//i.test(url) ||
+          normalizedJobUrl(url) !== normalizedJobUrl(identity.url)
+        ) {
           url = (
             await this.resolveLinks(id, title, offset + 1, [
               "",
@@ -2121,11 +2145,13 @@ export class NativeCareerSheets {
         (local.length !== found.length ||
           !local.some((app) => app.id === identity.id))
       )
-        throw new Error(
+        throw new CareerSheetIdentityError(
+          identity.id,
           "This job has ambiguous duplicate rows in Google Sheets. Refresh this date before saving.",
         );
       if (local.length > found.length)
-        throw new Error(
+        throw new CareerSheetIdentityError(
+          identity.id,
           "Duplicate job rows changed in Google Sheets. Refresh this date before saving.",
         );
       const at =
@@ -2145,15 +2171,64 @@ export class NativeCareerSheets {
       );
       return located;
     }
-    throw new Error(
+    throw new CareerSheetIdentityError(
+      identity.id,
       "This job moved or changed in Google Sheets. Refresh this date before saving.",
     );
+  }
+  private async applicationRanges(
+    id: string,
+    ranges: string[],
+  ): Promise<string[][][]> {
+    const read = async (selected: string[]): Promise<string[][][]> => {
+      const query = new URLSearchParams({
+        valueRenderOption: "FORMATTED_VALUE",
+        fields: "valueRanges(values)",
+      });
+      for (const range of selected) query.append("ranges", range);
+      try {
+        const result = await this.google.request(
+          id,
+          this.url(id) + "/values:batchGet?" + query,
+        );
+        return selected.map((_, index) =>
+          strings(result.valueRanges?.[index]?.values || []),
+        );
+      } catch (error) {
+        if (
+          selected.length < 2 ||
+          !/API response exceeds/.test((error as Error).message)
+        )
+          throw error;
+        const middle = Math.floor(selected.length / 2);
+        return [
+          ...(await read(selected.slice(0, middle))),
+          ...(await read(selected.slice(middle))),
+        ];
+      }
+    };
+    const result: string[][][] = [];
+    let chunk: string[] = [],
+      bytes = 0;
+    for (const range of ranges) {
+      const size = encodeURIComponent(range).length + 8;
+      if (chunk.length && (chunk.length >= 100 || bytes + size > 5000)) {
+        result.push(...(await read(chunk)));
+        chunk = [];
+        bytes = 0;
+      }
+      chunk.push(range);
+      bytes += size;
+    }
+    if (chunk.length) result.push(...(await read(chunk)));
+    return result;
   }
   async updateApplications(
     id: string,
     apps: CareerApplication[],
     fields: number[] = Array.from({ length: 14 }, (_, i) => i + 1),
     expected?: CareerApplication[],
+    verifyBatch = false,
   ) {
     if (!apps.length) return;
     // An intentional cell edit validates its row directly; a changed Drive revision
@@ -2161,7 +2236,27 @@ export class NativeCareerSheets {
     const context = await this.tabs(id);
     context.revision = await this.version(id);
     const identityOnly = !expected && fields.every((column) => column >= 6);
-    const readRow = async (app: CareerApplication) => {
+    const identities = new Map<string, string[]>();
+    const positionKey = (app: CareerApplication) =>
+      app.sheetTab + ":" + app.sheetRow;
+    if (verifyBatch && identityOnly) {
+      const locations = apps.map((app) =>
+        this.repo.application(id, app.id, true),
+      );
+      const rows = await this.applicationRanges(
+        id,
+        locations.map(
+          (app) =>
+            quotedTab(app.sheetTab) + "!B" + app.sheetRow + ":E" + app.sheetRow,
+        ),
+      );
+      locations.forEach((app, index) =>
+        identities.set(positionKey(app), ["", ...(rows[index][0] || [])]),
+      );
+    }
+    const readRow = async (app: CareerApplication, fresh = false) => {
+      if (!fresh && identities.has(positionKey(app)))
+        return identities.get(positionKey(app))!;
       const values =
         (
           await this.range(
@@ -2184,7 +2279,8 @@ export class NativeCareerSheets {
       if (
         [4, 10, 11].some(
           (column) => row[column] && !/^(https?|file):\/\//i.test(row[column]),
-        )
+        ) ||
+        (row[4] && normalizedJobUrl(row[4]) !== normalizedJobUrl(identity.url))
       )
         row = await this.resolveLinks(
           id,
@@ -2202,13 +2298,15 @@ export class NativeCareerSheets {
           `job row ${located.sheetRow} identity mismatch during cell update (${normalizedJobUrl(row[4] || "") !== normalizedJobUrl(identity.url) ? "URL " : ""}${(linkDate(row[1] || "") || this.today(id)) !== identity.date ? "date " : ""}${(row[2]?.trim() || "Untitled job") !== identity.title ? "title" : ""}); locating row with B:E only`,
         );
         located = await this.locateEditedJob(id, identity, identityIndexes);
-        row = await readRow(located);
+        row = await readRow(located, true);
         if (!row[1]) row[1] = located.date;
         if (
           [4, 10, 11].some(
             (column) =>
               row[column] && !/^(https?|file):\/\//i.test(row[column]),
-          )
+          ) ||
+          (row[4] &&
+            normalizedJobUrl(row[4]) !== normalizedJobUrl(identity.url))
         )
           row = await this.resolveLinks(
             id,
@@ -2217,7 +2315,8 @@ export class NativeCareerSheets {
             row,
           );
         if (!matches())
-          throw new Error(
+          throw new CareerSheetIdentityError(
+            identity.id,
             "This job moved or changed in Google Sheets. Read the Sheet before saving.",
           );
       }
@@ -2248,6 +2347,21 @@ export class NativeCareerSheets {
       }
     }
     await this.write(id, data);
+    if (verifyBatch && data.length) {
+      const actual = await this.applicationRanges(
+        id,
+        data.map((cell) => cell.range),
+      );
+      if (
+        data.some(
+          (cell, index) =>
+            !equal(actual[index]?.[0]?.[0] ?? "", cell.values[0][0] ?? ""),
+        )
+      )
+        throw new Error(
+          "Google Sheets did not confirm the generated results. Results are saved locally; retry syncing.",
+        );
+    }
     for (const app of apps) {
       const location = this.repo.application(id, app.id);
       const keys: Record<number, (keyof CareerApplication)[]> = {
@@ -2826,32 +2940,48 @@ export class NativeCareerSheets {
     await this.refreshProfileFields(id, "Blacklist");
   }
   async writeCommon(id: string, companies: string[], temporary?: string[]) {
-    const { names } = await this.editorContext(id),
-      rows = await this.values(id, names.Blacklist, "A:F");
-    const count = Math.max(rows.length - 2, companies.length);
-    if (count)
-      await this.write(id, [
-        {
-          range: quotedTab(names.Blacklist) + "!A3:A" + (count + 2),
-          values: Array.from({ length: count }, (_, index) => [
-            companies[index] || "",
-          ]),
-        },
-      ]);
-    if (temporary !== undefined) {
-      const count = Math.max(rows.length - 2, temporary.length);
-      if (count)
-        await this.write(id, [
-          {
-            range: quotedTab(names.Blacklist) + "!B3:B" + (count + 2),
-            values: Array.from({ length: count }, (_, i) => [
-              temporary[i] || "",
-            ]),
-          },
-        ]);
+    this.repo.setGlobalBlacklist(companies);
+    if (temporary !== undefined)
+      this.repo.setCommonTemporaryBlacklist(temporary);
+    const { names } = await this.editorContext(id);
+    // Read only existing A/B extent to clear removed entries; never import shared values.
+    const rows = await this.range(
+      id,
+      names.Blacklist,
+      1,
+      this.property(id, names.Blacklist)?.gridProperties?.rowCount || 1000,
+      "A",
+      "B",
+    );
+    const count = Math.max(
+      rows.length - 2,
+      companies.length,
+      temporary?.length || 0,
+    );
+    const data: { range: string; values: unknown[][] }[] = [];
+    if (count) {
+      data.push({
+        range: quotedTab(names.Blacklist) + "!A3:A" + (count + 2),
+        values: Array.from({ length: count }, (_, i) => [companies[i] || ""]),
+      });
+      if (temporary !== undefined)
+        data.push({
+          range: quotedTab(names.Blacklist) + "!B3:B" + (count + 2),
+          values: Array.from({ length: count }, (_, i) => [temporary[i] || ""]),
+        });
     }
-    await this.refreshProfileFields(id, "Blacklist");
+    await this.write(id, data);
+    const editor = this.cache.editor(id, this.sheet(id), "Blacklist");
+    if (editor) {
+      for (let i = 0; i < Math.max(count, editor.length - 2); i++) {
+        editor[i + 2] ??= [];
+        editor[i + 2][0] = companies[i] || "";
+        if (temporary !== undefined) editor[i + 2][1] = temporary[i] || "";
+      }
+      this.cache.saveEditor(id, this.sheet(id), "Blacklist", editor);
+    }
   }
+
   async remove(
     id: string,
     ids: string[],
@@ -2895,6 +3025,15 @@ export class NativeCareerSheets {
           list.push(a);
           identities.set(k, list);
         }
+        const expectedTargets = new Map<string, Set<string>>();
+        const targetKey = (date: string, title: string, company: string) =>
+          JSON.stringify([date, title.trim(), company.trim()]);
+        for (const app of targets.filter((app) => app.sheetTab === title)) {
+          const key = targetKey(app.date, app.title, app.company),
+            urls = expectedTargets.get(key) || new Set<string>();
+          urls.add(normalizedJobUrl(app.url));
+          expectedTargets.set(key, urls);
+        }
         const located = new Map<string, number>(),
           count = this.property(id, title)?.gridProperties?.rowCount || 1000;
         for (let start = 1; start <= count; start += 4000) {
@@ -2909,7 +3048,20 @@ export class NativeCareerSheets {
           for (const [offset, row] of rows.entries()) {
             if (!row[3] || (row[0] && !linkDate(row[0]))) continue;
             let url = row[3];
-            if (!/^https?:\/\//i.test(url))
+            const expected = expectedTargets.get(
+              targetKey(
+                linkDate(row[0] || "") || this.today(id),
+                row[1] || "Untitled job",
+                row[2] || "To review",
+              ),
+            );
+            if (
+              !/^https?:\/\//i.test(url) ||
+              (expected &&
+                [...expected].some(
+                  (target) => target !== normalizedJobUrl(url),
+                ))
+            )
               url = (
                 await this.resolveLinks(id, title, start + offset, [
                   "",

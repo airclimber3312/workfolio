@@ -157,7 +157,7 @@ The summary should communicate fit within 2-3 seconds.
 ======================== GLOBAL TECH STACK ========================
 
 skillsText:
-- one plain text string containing exactly 7 newline-separated category lines
+- one Markdown string containing exactly 7 newline-separated category lines
 - exactly 7 logical categories
 - exactly 49 unique skills total across all categories
 - no duplicate skills anywhere
@@ -168,8 +168,8 @@ skillsText:
 - represent a broad staff-level engineering profile across backend, frontend, databases, cloud, infrastructure, messaging, observability, testing, security, APIs, distributed systems, and delivery where credible
 - do NOT underfill any category
 - each skill must be a clean standard technology, framework, tool, platform, protocol, or short architecture term
-- category labels are plain text followed by a colon
-- individual skills are plain text
+- category labels use **bold** followed by a colon
+- individual skills are text; emphasize only a few important JD-relevant terms where useful
 - one category per line; no extra line breaks inside a category
 
 Before returning JSON, count the skills.
@@ -197,11 +197,11 @@ Use the most important JD-relevant engineering work when credible.
 
 Every bullet must:
 
-* be a single JSON string
+* remain one list item within the project's single Markdown string
 * be 1-2 sentences
 * contain meaningful technical implementation detail
 * mention at least one concrete technology or technical architecture concept
-* write technical keywords as literal text without Markdown or HTML
+* use Markdown emphasis sparingly for the most relevant technical terms, without changing their names
 * remain grounded in the project's real product context
 * sound like real senior/staff engineering work
 * avoid generic responsibility-only language
@@ -380,16 +380,17 @@ Show seniority through:
 * migrations
 * long-term maintainability
 
-======================== TEXT PRESENTATION ========================
+======================== MARKDOWN PRESENTATION ========================
 
-Every data value is one plain text string. Do not emit HTML, Markdown emphasis, arrays, or nested objects.
-Technical names are literal text. All typography and markup belong to the HTML template.
-The skillsText field contains exactly seven newline-separated category lines, each "Category: skill, skill".
-Each project Achievements value is ONE plain text string containing ALL its bullets together. Separate bullet lines with single JSON newline escapes (\n in the raw JSON), which decode to actual newline characters. Begin every line with a Unicode bullet and one space.
-Example of one field's JSON value: "\u2022 Designed reliable service interfaces.\n\u2022 Improved operational visibility."
-After JSON parsing this must be two visible bullet lines. Do NOT double-escape newline characters as \\n, use HTML <br> tags, emit arrays, or split achievements into numbered fields. The template preserves newline characters with CSS white-space: pre-line. Return the entire section in one value.
-Each project Technologies field contains only a comma-separated technology list, without a Tech Stack label; the template supplies that label.
-The coverLetterText field contains the salutation and body as plain text, with blank lines between paragraphs. Do not include a signature; the template supplies it.
+Every data value is one string containing Markdown body content. Do not emit arrays, nested objects, full HTML documents or CSS.
+Use **bold** for selected important technical terms or verified achievements, *italic* for occasional emphasis, and <u>text</u> for underline when useful. Do not emphasize every word or every technology. No other raw HTML tags are allowed.
+The skillsText field contains exactly seven newline-separated category lines, each "**Category:** skill, skill".
+Each project Achievements value is ONE Markdown string containing ALL its bullets together. Separate bullet lines with single JSON newline escapes (\n in the raw JSON), which decode to actual newline characters. Begin every list item with a hyphen and one space.
+Example of one field's JSON value: "- Designed **reliable service interfaces**.\n- Improved *operational visibility*."
+After JSON parsing this must render as one bullet list. Do NOT double-escape newline characters as \\n, use HTML <br> tags, emit arrays, or split achievements into numbered fields. Return the entire section in one value.
+Each project Technologies field contains a comma-separated technology list, without a Tech Stack label; the template supplies that label. Markdown emphasis is optional and sparse.
+The coverLetterText field contains the salutation and body as Markdown, with blank lines between paragraphs. Do not include a signature; the template supplies it.
+Attribute values, if requested by a different template, must remain plain text (for example a URL) without Markdown. The HTML template owns layout, typography, colors and spacing; the app renders the Markdown safely inside it.
 
 ======================== EXPERIENCE ANCHORS ========================
 
@@ -581,8 +582,7 @@ coverLetterText:
 
 * string
 * 2-4 short paragraphs
-* plain text
-* no markdown
+* Markdown string with restrained emphasis
 * no greeting unless needed
 * no signature
 * concise
@@ -606,7 +606,7 @@ Before returning JSON, verify:
 * no unrelated technologies were added for variety
 * no Datadog appears anywhere in Observe fields
 * Datadog may appear in Blend only when relevant and credible
-* technical keywords remain literal text without Markdown or HTML
+* technical keywords keep their correct spelling; Markdown emphasis is restrained
 * exact JSON structure is preserved
 * output is valid parseable JSON
 
@@ -652,4 +652,4 @@ Return ONLY a JSON object with status and data. Fixed profile fields and dates a
     "coverLetterText": ""
   }
 }
-All data values must be plain text strings. Use one string per project containing all its bullet lines separated by newline characters. skillsText contains seven newline-separated category lines; technology fields are comma-separated text. Return no HTML tags, Markdown formatting, arrays or nested objects. Presentation is entirely defined by the imported HTML template.
+All data values must be Markdown strings. Use one string per project containing all its hyphen-prefixed list items separated by newline characters. skillsText contains seven newline-separated category lines; technology fields are comma-separated text. Use **bold**, *italic* and <u>underline</u> sparingly. Return no full HTML, CSS, arrays or nested objects. The imported HTML template defines layout and styling while the app renders Markdown formatting.

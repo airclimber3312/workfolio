@@ -17,11 +17,8 @@ export function importSheetTables(
   const apps = logs.some((r) => r.some((c) => key(c) === "jobtitle"))
     ? importLogRows(p.id, logs, repo.applications(p.id), { excluded })
     : [];
-  const {
-    blacklist: blocks,
-    allowedStacks: stacks,
-    globalBlacklist,
-  } = parseBlacklistRows(blacklist);
+  const { blacklist: blocks, allowedStacks: stacks } =
+    parseBlacklistRows(blacklist);
   const fields: Record<string, keyof CareerProfile> = {
       summary: "summary",
       experience: "experience",
@@ -110,7 +107,12 @@ export function importSheetTables(
     {
       ...p,
       ...patch,
-      blacklist: blocks,
+      blacklist: [
+        ...blocks.filter(
+          (block) => !("scope" in block) || block.scope !== "temporary",
+        ),
+        ...p.blacklist.filter((block) => block.scope === "temporary"),
+      ],
       allowedStacks: stacks,
       stacksConfigured: true,
       resumeTypes: stacks,
@@ -130,8 +132,6 @@ export function importSheetTables(
           validityReason: "Excluded red/struck-through application link.",
         });
     for (const a of apps) repo.saveApplication(a);
-    if (globalBlacklist && !repo.globalBlacklist().length)
-      repo.setGlobalBlacklist(globalBlacklist);
     saveProfile();
   });
 

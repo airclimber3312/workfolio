@@ -26,6 +26,7 @@ import {
   generateCareer,
   generateSalary,
 } from "../../electron/features/career/poe";
+import { CareerSheetIdentityError } from "../../electron/features/career/nativeSheets";
 import { birthdayForSheet } from "../../shared/careerIdentity";
 afterEach(() => vi.unstubAllGlobals());
 function fixture(count = 1) {
@@ -278,6 +279,7 @@ it("uses Pending only for queued jobs and Processing for active jobs, then coale
         .applications(f.profile.id)
         .filter((a) => a.processingStatus === "Pending"),
     ).toHaveLength(1);
+    expect(statuses).not.toHaveBeenCalled();
     release();
     await vi.waitFor(() =>
       expect(f.handlers.get("career:batch:snapshot")!().running).toBe(false),
@@ -287,7 +289,7 @@ it("uses Pending only for queued jobs and Processing for active jobs, then coale
         .applications(f.profile.id)
         .every((a) => a.processingStatus === "Done"),
     ).toBe(true);
-    expect(statuses.mock.calls.length).toBeLessThan(8);
+    expect(statuses).toHaveBeenCalledTimes(1);
   } finally {
     f.close();
   }
@@ -545,6 +547,440 @@ it("rejects ambiguous, incomplete and token-truncated salary replies as recovera
         generateSalary("key", "model", f.profile, f.apps[0]),
       ).rejects.toMatchObject({ code: "INVALID_MODEL_JSON" });
     }
+  } finally {
+    f.close();
+  }
+});
+
+it("does not republish historical or interrupted task statuses on startup or unrelated generation", async () => {
+  const f = fixture(4);
+  try {
+    f.repo.saveApplication({ ...f.apps[1], processingStatus: "Processing" });
+    const history = [
+      {
+        id: randomUUID(),
+        profileId: f.profile.id,
+        applicationId: f.apps[0].id,
+        action: "salary",
+        state: "Done",
+        stage: "Verified",
+        error: "",
+      },
+      {
+        id: randomUUID(),
+        profileId: f.profile.id,
+        applicationId: f.apps[1].id,
+        action: "tailor",
+        state: "Running",
+        stage: "Generating",
+        error: "",
+      },
+      {
+        id: randomUUID(),
+        profileId: f.profile.id,
+        applicationId: f.apps[2].id,
+        action: "tailor",
+        state: "Error",
+        stage: "Verified",
+        error: "Status sync failed: old row no longer exists",
+      },
+    ];
+    f.repo.db.connection
+      .prepare("INSERT INTO career_settings(key,data) VALUES('batch_queue',?)")
+      .run(JSON.stringify(history));
+    const statuses = vi.fn(async () => {});
+    const batch = registerCareerBatch(
+      (k, fn) => f.handlers.set(k, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        generate: async () => ({}),
+        salary: async () => {},
+        sync: async () => {},
+        generationStatuses: statuses,
+      },
+    );
+    await batch.flushStatuses();
+    expect(statuses).not.toHaveBeenCalled();
+    expect(
+      f.repo.application(f.profile.id, f.apps[0].id).processingStatus,
+    ).toBe("Ready");
+    expect(
+      f.repo.application(f.profile.id, f.apps[1].id).processingStatus,
+    ).toBe("Failed");
+    expect(f.handlers.get("career:batch:snapshot")!().tasks[2].stage).toBe(
+      "Status sync failed",
+    );
+    f.handlers.get("career:batch:start")!(
+      "salary",
+      [f.profile.id],
+      [f.apps[3].id],
+    );
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(statuses.mock.calls.length).toBeGreaterThan(0);
+    expect(
+      statuses.mock.calls.every((call: any) =>
+        call[1].every((app: any) => app.id === f.apps[3].id),
+      ),
+    ).toBe(true);
+    expect(
+      f.repo.application(f.profile.id, f.apps[0].id).processingStatus,
+    ).toBe("Ready");
+  } finally {
+    f.close();
+  }
+});
+
+it("retires completed status publishing before a later run after external Sheet edits", async () => {
+  const f = fixture(2);
+  try {
+    const statuses = vi.fn(async () => {});
+    const batch = registerCareerBatch(
+      (k, fn) => f.handlers.set(k, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        generate: async () => ({}),
+        salary: async () => {},
+        sync: async () => {},
+        generationStatuses: statuses,
+      },
+    );
+    f.handlers.get("career:batch:start")!(
+      "salary",
+      [f.profile.id],
+      [f.apps[0].id],
+    );
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    f.repo.saveApplication({
+      ...f.repo.application(f.profile.id, f.apps[0].id),
+      processingStatus: "Ready",
+      error: "",
+      title: "Edited in Sheets",
+      url: "https://example.com/changed",
+    });
+    statuses.mockClear();
+    f.handlers.get("career:batch:start")!(
+      "salary",
+      [f.profile.id],
+      [f.apps[1].id],
+    );
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(
+      statuses.mock.calls.every((call: any) =>
+        call[1].every((app: any) => app.id === f.apps[1].id),
+      ),
+    ).toBe(true);
+    expect(f.repo.application(f.profile.id, f.apps[0].id)).toMatchObject({
+      processingStatus: "Ready",
+      title: "Edited in Sheets",
+      url: "https://example.com/changed",
+    });
+  } finally {
+    f.close();
+  }
+});
+
+it("isolates a status row identity conflict while parallel salary and document jobs finish normally", async () => {
+  const f = fixture(2);
+  try {
+    const bad = f.apps[0].id,
+      good = f.apps[1].id;
+    const saved: string[] = [];
+    const statuses = vi.fn(async (_id: string, apps: typeof f.apps) => {
+      if (apps.some((app) => app.id === bad))
+        throw new CareerSheetIdentityError(
+          bad,
+          "This job moved or changed in Google Sheets. Refresh this date before saving.",
+        );
+      saved.push(
+        ...apps
+          .filter((app) => app.processingStatus === "Done")
+          .map((app) => app.id),
+      );
+    });
+    const salary = vi.fn(async () => {}),
+      generate = vi.fn(async () => ({}));
+    const batch = registerCareerBatch(
+      (k, fn) => f.handlers.set(k, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        generate,
+        salary,
+        sync: async () => {},
+        generationStatuses: statuses,
+        reconcile: async () => {},
+      },
+    );
+    f.handlers.get("career:batch:start")!("salary", [f.profile.id]);
+    f.handlers.get("career:batch:start")!("tailor", [f.profile.id]);
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    const tasks = f.handlers.get("career:batch:snapshot")!().tasks;
+    expect(
+      tasks
+        .filter((t: any) => t.applicationId === good)
+        .every((t: any) => t.state === "Done" && !t.error),
+    ).toBe(true);
+    expect(
+      tasks
+        .filter((t: any) => t.applicationId === bad)
+        .every(
+          (t: any) => t.state === "Error" && t.stage === "Status sync failed",
+        ),
+    ).toBe(true);
+    expect(saved).toContain(good);
+    expect(salary).toHaveBeenCalledTimes(2);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(
+      statuses.mock.calls.some(
+        (call) => call[1].length === 1 && call[1][0].id === good,
+      ),
+    ).toBe(true);
+  } finally {
+    f.close();
+  }
+});
+
+it("accepts prose-wrapped salary JSON with a long explanation without wasting retries", async () => {
+  const f = fixture();
+  try {
+    const explanation =
+      "Detailed salary calculation and final range reasoning. ".repeat(16);
+    const value = {
+      status: "Done",
+      data: {
+        found: true,
+        isEstimated: false,
+        isRange: true,
+        currency: "$",
+        minAnnualK: 210,
+        maxAnnualK: 260,
+        explanation,
+      },
+    };
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    "Salary result:\n" +
+                    JSON.stringify(value) +
+                    "\nCalculation complete.",
+                },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+        ),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    const result = await generateSalary("key", "model", f.profile, f.apps[0]);
+    expect(result).toMatchObject({ min: 210000, max: 260000, explanation });
+    f.repo.saveApplication({
+      ...f.apps[0],
+      salaryExplanation: result.explanation,
+    });
+    expect(
+      f.repo.application(f.profile.id, f.apps[0].id).salaryExplanation,
+    ).toBe(explanation);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally {
+    f.close();
+  }
+});
+
+it("extracts resume and cover JSON from provider prose while preserving the exact template contract", async () => {
+  const f = fixture();
+  try {
+    const value = {
+      status: "Done",
+      data: { summary: "Verified summary", coverText: "Verified cover" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content:
+                      "Your result:\n" +
+                      JSON.stringify(value) +
+                      "\nEnd of result.",
+                  },
+                  finish_reason: "stop",
+                },
+              ],
+            }),
+          ),
+      ),
+    );
+    const result = await generateCareer(
+      "key",
+      "model",
+      f.profile,
+      f.apps[0],
+      undefined,
+      {
+        resume: "<html>{{data.summary}}</html>",
+        cover: "<html>{{data.coverText}}</html>",
+      },
+    );
+    expect(result.data).toEqual(value.data);
+  } finally {
+    f.close();
+  }
+});
+
+it("syncs results once per profile and generation kind while other groups keep running", async () => {
+  const f = fixture(2);
+  const release: Record<string, () => void> = {};
+  try {
+    const second = f.repo.saveProfile(
+      profileSchema.parse({
+        id: randomUUID(),
+        name: "Second",
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    const other = f.repo.saveApplication({
+      ...f.apps[0],
+      id: randomUUID(),
+      profileId: second.id,
+    });
+    const gate = (id: string, kind: string) =>
+      new Promise<void>((resolve) => {
+        release[id + kind] = resolve;
+      });
+    const salaries = new Map([
+      [f.profile.id, gate(f.profile.id, "salary")],
+      [second.id, gate(second.id, "salary")],
+    ]);
+    const covers = gate(f.profile.id, "tailor");
+    const results = vi.fn(
+        async (_id: string, _kind: "salary" | "tailor", _keys: string[]) => {},
+      ),
+      statuses = vi.fn(async (_id: string, _apps: typeof f.apps) => {});
+    const batch = registerCareerBatch(
+      (k, fn) => f.handlers.set(k, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        sync: async () => {},
+        salary: async (id, key) => {
+          await salaries.get(id);
+          f.repo.saveApplication({
+            ...f.repo.application(id, key),
+            salaryMin: 120000,
+            salaryMax: 160000,
+          });
+        },
+        generate: async (id, key) => {
+          await covers;
+          f.repo.saveApplication({
+            ...f.repo.application(id, key),
+            resumeUrl: "https://example.com/resume",
+          });
+          return {};
+        },
+        generationResults: results,
+        generationStatuses: statuses,
+      },
+    );
+    f.handlers.get("career:batch:start")!("salary", [f.profile.id, second.id]);
+    f.handlers.get("career:batch:start")!("tailor", [f.profile.id]);
+    await vi.waitFor(() =>
+      expect(
+        f.repo.application(f.profile.id, f.apps[0].id).processingStatus,
+      ).toBe("Processing"),
+    );
+    expect(results).not.toHaveBeenCalled();
+    expect(statuses).not.toHaveBeenCalled();
+    release[f.profile.id + "salary"]();
+    await vi.waitFor(() => expect(results).toHaveBeenCalledTimes(1));
+    expect(results.mock.calls[0]).toEqual([
+      f.profile.id,
+      "salary",
+      expect.arrayContaining(f.apps.map((a) => a.id)),
+    ]);
+    expect(results.mock.calls[0][2]).toHaveLength(2);
+    expect(statuses).not.toHaveBeenCalled();
+    expect(batch.running()).toBe(true);
+    release[second.id + "salary"]();
+    await vi.waitFor(() => expect(statuses).toHaveBeenCalledTimes(1));
+    expect(results.mock.calls[1]).toEqual([second.id, "salary", [other.id]]);
+    expect(statuses.mock.calls[0][0]).toBe(second.id);
+    expect(batch.running()).toBe(true);
+    release[f.profile.id + "tailor"]();
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(results).toHaveBeenCalledTimes(3);
+    expect(results.mock.calls[2][1]).toBe("tailor");
+    expect(statuses).toHaveBeenCalledTimes(2);
+  } finally {
+    Object.values(release).forEach((fn) => fn());
+    f.close();
+  }
+});
+
+it("flushes completed results after cancellation without waiting for unstarted jobs", async () => {
+  const f = fixture(2);
+  try {
+    let started = 0;
+    const results = vi.fn(
+        async (_id: string, _kind: "salary" | "tailor", _keys: string[]) => {},
+      ),
+      statuses = vi.fn(async (_id: string, _apps: typeof f.apps) => {});
+    const batch = registerCareerBatch(
+      (k, fn) => f.handlers.set(k, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        sync: async () => {},
+        generate: async () => ({}),
+        salary: async (_id, key, signal) => {
+          started++;
+          if (key === f.apps[0].id) return;
+          await new Promise<void>((_, reject) =>
+            signal!.addEventListener("abort", () => reject(signal!.reason), {
+              once: true,
+            }),
+          );
+        },
+        generationResults: results,
+        generationStatuses: statuses,
+      },
+    );
+    f.handlers.get("career:batch:start")!("salary", [f.profile.id]);
+    await vi.waitFor(() => expect(started).toBe(2));
+    await vi.waitFor(() =>
+      expect(
+        f.handlers.get("career:batch:snapshot")!().tasks.some(
+          (t: any) => t.state === "Done",
+        ),
+      ).toBe(true),
+    );
+    expect(results).not.toHaveBeenCalled();
+    f.handlers.get("career:batch:cancel")!();
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(results).toHaveBeenCalledTimes(1);
+    expect(statuses).toHaveBeenCalledTimes(1);
   } finally {
     f.close();
   }

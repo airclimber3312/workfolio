@@ -7,6 +7,8 @@ import {
 import { normalizeTemplate } from "./templateImport";
 import { BrowserWindow } from "electron";
 import sanitize from "sanitize-html";
+import { Parser } from "htmlparser2";
+import { renderMarkdownValue, documentMarkdownStyles } from "./markdown";
 import { pageText } from "./jobs";
 import type {
   CareerProfile,
@@ -23,7 +25,7 @@ export const escapeHtml = (value: string) =>
   );
 export const documentCsp =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'";
-/** Templates are presentation only. All generated values are escaped. No template JS is executed. */
+/** Templates are presentation only. Generated Markdown is sanitized. No template JS is executed. */
 export function sanitizeDocument(html: string, extraAttributes: string[] = []) {
   return sanitize(html, {
     allowedTags: [
@@ -57,6 +59,9 @@ export function secureHtml(html: string) {
     '<!doctype html><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="' +
     documentCsp +
     '">' +
+    "<style>" +
+    documentMarkdownStyles +
+    "</style>" +
     sanitizeDocument(html)
   );
 }
@@ -75,7 +80,7 @@ export function renderDocument(
     );
   if (!r.data)
     throw new Error(
-      "This saved generation uses the old document format. Regenerate it using this template's text fields.",
+      "This saved generation uses the old document format. Regenerate it using this template's Markdown fields.",
     );
   const base = normalizeTemplate(template, kind);
   const local = profileTemplateValues(p, {
@@ -92,7 +97,45 @@ export function renderDocument(
       throw new Error("Template value must be text: data." + key);
     values[key] = item;
   }
-  // Walk only source tokens; inserted text is never interpreted as HTML or template syntax.
+  // Only text nodes may render generated Markdown. Attributes and local contact values stay escaped.
+  const ranges: { start: number; end: number; parent: string }[] = [],
+    stack: string[] = [];
+  const raw = new Set(["style", "script", "textarea", "title"]);
+  const parser = new Parser(
+    {
+      onopentag(name) {
+        stack.push(name);
+      },
+      onclosetag(name) {
+        const at = stack.lastIndexOf(name);
+        if (at >= 0) stack.splice(at);
+      },
+      ontext() {
+        if (!stack.some((name) => raw.has(name)))
+          ranges.push({
+            start: parser.startIndex,
+            end: parser.endIndex,
+            parent: stack.at(-1) || "body",
+          });
+      },
+    },
+    { decodeEntities: false },
+  );
+  parser.end(base);
+  const blocks = new Set([
+    "body",
+    "main",
+    "div",
+    "section",
+    "article",
+    "aside",
+    "td",
+    "th",
+    "blockquote",
+    "li",
+  ]);
+  let textRange = 0;
+  // Walk source tokens once. Inserted content is never reinterpreted as template syntax.
   const visible = [true];
   let output = "",
     cursor = 0;
@@ -105,7 +148,19 @@ export function renderDocument(
       if (visible.length === 1)
         throw new Error("Unexpected closing template conditional.");
       visible.pop();
-    } else if (visible.at(-1)) output += escapeHtml(values[token[2]]);
+    } else if (visible.at(-1)) {
+      while (ranges[textRange] && ranges[textRange].end < token.index!)
+        textRange++;
+      const range = ranges[textRange];
+      const text =
+        range &&
+        range.start <= token.index! &&
+        range.end >= token.index! + token[0].length - 1;
+      output +=
+        text && !Object.hasOwn(local, token[2])
+          ? renderMarkdownValue(values[token[2]], blocks.has(range.parent))
+          : escapeHtml(values[token[2]]);
+    }
     cursor = token.index! + token[0].length;
   }
   if (visible.length !== 1) throw new Error("Unclosed template conditional.");

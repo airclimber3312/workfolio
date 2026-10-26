@@ -440,10 +440,11 @@ export function SheetAI({
               value={JSON.stringify(contract.example, null, 2)}
             />
             <p>
-              Every document data value is plain text. No arrays or generated
-              HTML. Put markup and styling in the HTML template; use CSS
-              white-space: pre-line where multiline text should retain line
-              breaks.
+              Each data value is a Markdown string: **bold**, *italic*, lists
+              and paragraphs. Use {"<u>text</u>"} for underline. Attribute
+              values such as URLs stay plain text. The app renders the
+              formatting inside your HTML template; return no full HTML
+              documents or arrays.
             </p>
             {contract.localKeys.length > 0 && (
               <details open>

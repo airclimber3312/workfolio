@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowDownWideNarrow } from "lucide-react";
 import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
   applyStatuses,
@@ -11,6 +12,7 @@ import { displayDate, profileToday } from "../../../../shared/careerWorkbook";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
 import { importResultMessage } from "../../../../shared/careerImport";
 import type { Perform } from "./SheetSetup";
+const JOBS_PER_PAGE = 20;
 export function SheetJobs({
   profiles,
   applications,
@@ -62,6 +64,7 @@ export function SheetJobs({
         ? batchAutoWorkflowAfterCopy
         : !!profiles[0]?.autoWorkflowAfterCopy,
     );
+  const sortControlId = useId();
   const savedCopyPreference = batchMode
     ? batchAutoWorkflowAfterCopy
     : !!profiles[0]?.autoWorkflowAfterCopy;
@@ -116,7 +119,7 @@ export function SheetJobs({
           .toLowerCase()
           .includes(query.toLowerCase())),
   );
-  const visible = rows.slice(page * 75, (page + 1) * 75),
+  const visible = rows.slice(page * JOBS_PER_PAGE, (page + 1) * JOBS_PER_PAGE),
     days = [...new Set(visible.map((a) => a.date))].sort().reverse(),
     selectedRows = rows.filter((a) => selected.includes(a.id)),
     selection = selected.length
@@ -139,7 +142,10 @@ export function SheetJobs({
   }, [applications]);
   useEffect(() => {
     setPage((previous) =>
-      Math.min(previous, Math.max(0, Math.ceil(rows.length / 75) - 1)),
+      Math.min(
+        previous,
+        Math.max(0, Math.ceil(rows.length / JOBS_PER_PAGE) - 1),
+      ),
     );
   }, [rows.length]);
   const activeTasks = tasks.filter(
@@ -188,7 +194,10 @@ export function SheetJobs({
       if (!more) {
         setPage(0);
         setSelected([]);
-      } else setPage(Math.floor((previous?.applications.length || 0) / 75));
+      } else
+        setPage(
+          Math.floor((previous?.applications.length || 0) / JOBS_PER_PAGE),
+        );
       await refresh();
     } catch (error) {
       if (sequence === searchSequence.current)
@@ -205,7 +214,6 @@ export function SheetJobs({
   const missingTemplates = profiles.some(
     (p) => !p.defaultResumeTemplate || !p.defaultCoverTemplate,
   );
-  const batchLocked = batchMode && hasActive;
   const alreadyRunning = (action: "salary" | "tailor") =>
     activeTasks.some((t) => t.action === action || t.action === "workflow");
   const clearGenerated = (kind: "salary" | "documents" | "all") => {
@@ -404,7 +412,6 @@ export function SheetJobs({
             <button
               disabled={
                 busy ||
-                batchLocked ||
                 !selection.length ||
                 alreadyRunning("salary")
               }
@@ -415,7 +422,6 @@ export function SheetJobs({
             <button
               disabled={
                 busy ||
-                batchLocked ||
                 !selection.length ||
                 alreadyRunning("tailor") ||
                 missingTemplates
@@ -490,7 +496,7 @@ export function SheetJobs({
           </div>
         )}
         <div className="native-job-filters">
-          <label>
+          <label className="career-date-filter">
             Date
             <input
               type="date"
@@ -504,60 +510,70 @@ export function SheetJobs({
               }}
             />
           </label>
-          <label className="native-check">
-            <input
-              type="checkbox"
-              checked={searchAcrossDates}
-              disabled={busy}
-              onChange={(e) => {
-                setSearchAcrossDates(e.target.checked);
-                setPage(0);
-                setSelected([]);
-                setSearchError("");
-              }}
-            />
-            Search across all dates
-          </label>
-          <label>
-            Search jobs
-            <input
-              aria-label="Search Google Sheet jobs"
-              value={query}
-              disabled={busy}
-              maxLength={200}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && searchAcrossDates) {
-                  e.preventDefault();
-                  void searchJobs();
-                }
-              }}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(0);
-                setSelected([]);
-              }}
-              placeholder="Title, company, stack or link"
-            />
-          </label>
-          {searchAcrossDates && (
-            <button
-              disabled={busy || query.trim().length < 2 || !ids.length}
-              onClick={() => void searchJobs()}
-            >
-              {searchBusy ? "Searching Sheets..." : "Search Sheets"}
-            </button>
-          )}
-          <label className="native-check">
-            <input
-              type="checkbox"
-              checked={onlyFailed}
-              onChange={(e) => {
-                setOnlyFailed(e.target.checked);
-                setPage(0);
-              }}
-            />
-            Failed jobs only
-          </label>
+          <div className="career-search-field">
+            <label className="career-search-filter">
+              Search jobs
+              <input
+                aria-label="Search Google Sheet jobs"
+                value={query}
+                disabled={busy}
+                maxLength={200}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && searchAcrossDates) {
+                    e.preventDefault();
+                    void searchJobs();
+                  }
+                }}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(0);
+                  setSelected([]);
+                }}
+                placeholder="Title, company, stack or link"
+              />
+            </label>
+            {searchAcrossDates && (
+              <button
+                className="career-search-submit"
+                disabled={busy || query.trim().length < 2 || !ids.length}
+                onClick={() => void searchJobs()}
+              >
+                {searchBusy ? "Searching Sheets..." : "Search Sheets"}
+              </button>
+            )}
+          </div>
+          <div
+            className="career-job-filter-options"
+            role="group"
+            aria-label="Job search filters"
+          >
+            <label className="native-check career-filter-toggle">
+              <input
+                type="checkbox"
+                checked={searchAcrossDates}
+                disabled={busy}
+                onChange={(e) => {
+                  setSearchAcrossDates(e.target.checked);
+                  setPage(0);
+                  setSelected([]);
+                  setSearchError("");
+                }}
+              />
+              <span>Search across all dates</span>
+            </label>
+            <label className="native-check career-filter-toggle">
+              <input
+                type="checkbox"
+                checked={onlyFailed}
+                disabled={busy}
+                onChange={(e) => {
+                  setOnlyFailed(e.target.checked);
+                  setPage(0);
+                }}
+              />
+              <span>Failed jobs only</span>
+            </label>
+          </div>
         </div>
         {searchAcrossDates && (
           <p className="muted" role="status" aria-live="polite">
@@ -576,11 +592,11 @@ export function SheetJobs({
               ? `${selection.length} jobs on the selected date`
               : "Select jobs or choose a date to run an action."}
         </p>
-        <div className="native-section-heading">
+        <div className="native-section-heading career-jobs-toolbar">
           <span>
             {rows.length} jobs / {profiles.length} selected profiles
           </span>
-          <div className="button-row">
+          <div className="button-row career-job-actions">
             <button onClick={() => setSelected(rows.map((a) => a.id))}>
               Select all filtered jobs
             </button>
@@ -589,11 +605,25 @@ export function SheetJobs({
               className="career-stack-sort"
               role="group"
               aria-label="Sort jobs within selected date"
+              title={
+                searchAcrossDates
+                  ? "Switch to the date view to sort jobs."
+                  : "Sort only jobs on the selected date."
+              }
             >
-              <label>
+              <label htmlFor={sortControlId}>Sort by tech stack</label>
+              <div className="career-stack-sort-controls">
                 <select
+                  id={sortControlId}
                   aria-label="Tech stack sort direction"
                   value={sortDirection}
+                  disabled={
+                    busy ||
+                    hasActive ||
+                    !date ||
+                    !ids.length ||
+                    searchAcrossDates
+                  }
                   onChange={(e) =>
                     setSortDirection(e.target.value as "asc" | "desc")
                   }
@@ -601,27 +631,33 @@ export function SheetJobs({
                   <option value="asc">A to Z</option>
                   <option value="desc">Z to A</option>
                 </select>
-              </label>
-              <button
-                disabled={
-                  busy || hasActive || !date || !ids.length || searchAcrossDates
-                }
-                onClick={() =>
-                  void perform(
-                    "Selected date sorted by tech stack.",
-                    async () => {
-                      await window.desktop.careerSortByStack(
-                        ids,
-                        date,
-                        sortDirection,
-                      );
-                      await refresh();
-                    },
-                  )
-                }
-              >
-                Sort by tech stack
-              </button>
+                <button
+                  aria-label="Sort by tech stack"
+                  disabled={
+                    busy ||
+                    hasActive ||
+                    !date ||
+                    !ids.length ||
+                    searchAcrossDates
+                  }
+                  onClick={() =>
+                    void perform(
+                      "Selected date sorted by tech stack.",
+                      async () => {
+                        await window.desktop.careerSortByStack(
+                          ids,
+                          date,
+                          sortDirection,
+                        );
+                        await refresh();
+                      },
+                    )
+                  }
+                >
+                  <ArrowDownWideNarrow size={16} aria-hidden="true" />
+                  Sort
+                </button>
+              </div>
             </div>
             <button
               disabled={busy || hasActive || !selection.length}
@@ -966,16 +1002,16 @@ export function SheetJobs({
             </div>
           </div>
         ))}
-        {rows.length > 75 && (
+        {rows.length > JOBS_PER_PAGE && (
           <div className="button-row">
             <button disabled={!page} onClick={() => setPage((p) => p - 1)}>
               Previous
             </button>
             <span>
-              Page {page + 1} of {Math.ceil(rows.length / 75)}
+              Page {page + 1} of {Math.ceil(rows.length / JOBS_PER_PAGE)}
             </span>
             <button
-              disabled={(page + 1) * 75 >= rows.length}
+              disabled={(page + 1) * JOBS_PER_PAGE >= rows.length}
               onClick={() => setPage((p) => p + 1)}
             >
               Next

@@ -99,15 +99,102 @@
   background: transparent;
 }
 .native-job-filters {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: end;
+  gap: 14px 20px;
+  margin: 16px 0;
+}
+.career-search-field {
   display: flex;
   align-items: end;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
+  gap: 10px;
+  min-width: 0;
 }
-.native-job-filters > label:nth-child(3) {
+.career-search-filter {
   flex: 1;
-  min-width: 220px;
+  min-width: 0;
+}
+.career-search-submit {
+  min-height: 40px;
+}
+.career-job-filter-options {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.native-career .career-filter-toggle {
+  min-height: 40px;
+  padding: 9px 12px;
+  gap: 10px !important;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--text);
+  cursor: pointer;
+  line-height: 1.4;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.career-filter-toggle:hover:not(:has(input:disabled)) {
+  border-color: var(--muted);
+  background: var(--hover);
+}
+.career-filter-toggle:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--input));
+}
+.career-filter-toggle:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.native-career .career-filter-toggle input[type="checkbox"] {
+  appearance: none;
+  display: grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1.5px solid var(--muted);
+  border-radius: 4px;
+  background: var(--input);
+  cursor: inherit;
+}
+.career-filter-toggle input[type="checkbox"]::before {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--bg);
+  border-bottom: 2px solid var(--bg);
+  transform: translateY(-1px) rotate(-45deg);
+  opacity: 0;
+}
+.native-career .career-filter-toggle input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.career-filter-toggle input:checked::before {
+  opacity: 1;
+}
+.career-filter-toggle:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.native-career .career-filter-toggle input:focus {
+  box-shadow: none;
+}
+@media (max-width: 700px) {
+  .native-job-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .career-date-filter {
+    max-width: 190px;
+  }
+  .career-search-field {
+    flex-wrap: wrap;
+  }
 }
 .native-career label,
 .native-profile-dialog label {
@@ -760,25 +847,51 @@
   }
 }
 
-/* Keep the stack sort selector and action together, aligned with other toolbar actions. */
+/* Give sort a visible label and one compact, aligned control. */
 .career-stack-sort {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: start;
+  gap: 7px;
 }
 .native-career .career-stack-sort label {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
   margin: 0;
 }
+.career-stack-sort-controls {
+  display: inline-flex;
+  align-items: stretch;
+}
 .native-career .career-stack-sort select {
-  width: auto;
-  min-width: 100px;
+  width: 110px;
+  min-height: 40px;
+  border-radius: 7px 0 0 7px;
   margin: 0;
+}
+.career-stack-sort-controls button {
+  min-height: 40px;
+  border-radius: 0 7px 7px 0;
+  border-left: 0;
+  background: var(--hover);
+}
+.career-stack-sort-controls select:focus-visible,
+.career-stack-sort-controls button:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+.career-jobs-toolbar {
+  align-items: end;
+  margin-top: 20px;
+}
+.career-jobs-toolbar > span {
+  line-height: 40px;
+}
+.native-career .career-job-actions {
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 0;
+}
+.career-job-actions > button {
+  min-height: 40px;
 }

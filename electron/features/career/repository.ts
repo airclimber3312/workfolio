@@ -83,38 +83,78 @@ export class CareerRepository {
         ]),
       );
   }
+  commonTemporaryBlacklist(): string[] | undefined {
+    const row = this.db.connection
+      .prepare(
+        "SELECT data FROM career_settings WHERE key='common_temporary_blacklist'",
+      )
+      .get();
+    return row ? JSON.parse(String(row.data)) : undefined;
+  }
+  setCommonTemporaryBlacklist(values: string[]) {
+    this.db.connection
+      .prepare(
+        "INSERT INTO career_settings(key,data) VALUES('common_temporary_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+      )
+      .run(
+        JSON.stringify([
+          ...new Set(values.map((value) => value.trim()).filter(Boolean)),
+        ]),
+      );
+  }
+  private withSharedBlacklists(profile: CareerProfile): CareerProfile {
+    const temporary = this.commonTemporaryBlacklist();
+    return {
+      ...profile,
+      globalBlacklist: this.globalBlacklist(),
+      blacklist:
+        temporary === undefined
+          ? profile.blacklist
+          : [
+              ...profile.blacklist.filter(
+                (block) => block.scope !== "temporary",
+              ),
+              ...temporary.map((company) => ({
+                company,
+                until: "",
+                reason: "Common temporary blacklist",
+                scope: "temporary" as const,
+              })),
+            ],
+    };
+  }
   profiles(): CareerProfile[] {
     return this.db.connection
       .prepare(
         "SELECT data FROM career_profiles ORDER BY json_extract(data,'$.updatedAt') DESC",
       )
       .all()
-      .map((r) => ({
-        ...profileSchema.parse(
-          ((raw) => ({
-            ...raw,
-            bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
-            salaryPrompt: salaryPromptForEditing(raw.salaryPrompt),
-          }))(JSON.parse(String(r.data))),
+      .map((r) =>
+        this.withSharedBlacklists(
+          profileSchema.parse(
+            ((raw) => ({
+              ...raw,
+              bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
+              salaryPrompt: salaryPromptForEditing(raw.salaryPrompt),
+            }))(JSON.parse(String(r.data))),
+          ),
         ),
-        globalBlacklist: this.globalBlacklist(),
-      }));
+      );
   }
   profile(id: string) {
     const row = this.db.connection
       .prepare("SELECT data FROM career_profiles WHERE id=?")
       .get(id);
     if (!row) throw new Error("Profile not found.");
-    return {
-      ...profileSchema.parse(
+    return this.withSharedBlacklists(
+      profileSchema.parse(
         ((raw) => ({
           ...raw,
           bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
           salaryPrompt: salaryPromptForEditing(raw.salaryPrompt),
         }))(JSON.parse(String(row.data))),
       ),
-      globalBlacklist: this.globalBlacklist(),
-    };
+    );
   }
   saveProfile(input: CareerProfile, privateData?: PrivateProfile) {
     return this.prepareProfileSave(input, privateData)();
@@ -123,6 +163,8 @@ export class CareerRepository {
   prepareProfileSave(input: CareerProfile, privateData?: PrivateProfile) {
     const p = profileSchema.parse({ ...input, updatedAt: Date.now() });
     p.globalBlacklist = [];
+    if (this.commonTemporaryBlacklist() !== undefined)
+      p.blacklist = p.blacklist.filter((block) => block.scope !== "temporary");
     if (privateData)
       p.ssnLast4 = privateSchema.parse(privateData).ssn.slice(-4);
     const old = this.db.connection

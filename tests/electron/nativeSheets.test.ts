@@ -2278,8 +2278,15 @@ it("relocates a moved row for a status edit without downloading descriptions, fo
     true,
   );
   expect(
-    f.request.mock.calls.some((c) => c[1].includes("includeGridData")),
-  ).toBe(false);
+    f.request.mock.calls
+      .filter((c) => c[1].includes("includeGridData"))
+      .every(
+        (c) =>
+          !(new URL(c[1]).searchParams.get("fields") || "").includes(
+            "effectiveFormat",
+          ),
+      ),
+  ).toBe(true);
   const writes = f.request.mock.calls.filter((c) =>
     c[1].includes("/values:batchUpdate"),
   );
@@ -2451,4 +2458,163 @@ it("keeps search input literal, returns no match without job downloads and clean
       title.startsWith("_Workfolio_Search_"),
     ),
   ).toBe(false);
+});
+
+it("uses actual hyperlink destinations consistently for generation writes, readback, clear and removal", async () => {
+  const f = fixture(),
+    tab = f.names[2],
+    display = "https://example.com/displayed-url",
+    target = "https://example.com/actual-destination";
+  f.tables[tab][3][4] = display;
+  f.request.mockImplementation(async (...args) => {
+    const result = await f.transport.request(...args);
+    if (new URL(args[1]).searchParams.has("includeGridData")) {
+      const sourceRow =
+        f.tables[tab].findIndex((row) => row[4] === display) + 1;
+      for (const sheet of result.sheets || [])
+        if (sheet.properties?.title === tab)
+          for (const block of sheet.data || []) {
+            const cell =
+              block.rowData?.[sourceRow - 1 - (block.startRow || 0)]?.values?.[
+                4 - (block.startColumn || 0)
+              ];
+            if (cell) cell.hyperlink = target;
+          }
+    }
+    return result;
+  });
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  expect(app.url).toBe(target);
+  f.request.mockClear();
+  expect((await f.service.readApplication(f.p.id, app.id)).url).toBe(target);
+  expect(
+    f.request.mock.calls.some((c) =>
+      decodeURIComponent(c[1]).includes("!B1:B"),
+    ),
+  ).toBe(false);
+  await f.service.updateApplications(
+    f.p.id,
+    [
+      {
+        ...app,
+        salaryMin: 150000,
+        salaryMax: 170000,
+        salarySource: "Job description",
+      },
+    ],
+    [7],
+  );
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, resumeUrl: "https://drive.google.com/file/d/resume" }],
+    [10],
+  );
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, processingStatus: "Done", lastRunAt: Date.now(), error: "" }],
+    [12, 13, 14],
+  );
+  expect(f.repo.application(f.p.id, app.id)).toMatchObject({
+    url: target,
+    salaryMin: 150000,
+    resumeUrl: "https://drive.google.com/file/d/resume",
+    processingStatus: "Done",
+  });
+  expect(f.tables[tab][3][4]).toBe(display);
+  await f.service.clearGenerationResults(f.p.id, [app.id], "salary");
+  expect(f.repo.application(f.p.id, app.id).salaryMin).toBe(0);
+  await f.service.remove(f.p.id, [app.id]);
+  expect(f.tables[tab].some((row) => row[4] === display)).toBe(false);
+});
+
+it("keeps shared A/B blacklists app-owned across all Sheet reads and profile refreshes", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  expect(f.repo.globalBlacklist()).toEqual([]);
+  expect(
+    f.repo.profile(f.p.id).blacklist.some((b) => b.company === "Profile Co"),
+  ).toBe(false);
+  f.repo.setGlobalBlacklist(["App common"]);
+  f.repo.setCommonTemporaryBlacklist(["App temporary"]);
+  f.transport.mutate("native-sheet", (tables: any) => {
+    tables[f.names[1]][2] = [
+      "Sheet common",
+      "Sheet temporary",
+      "Profile-only change",
+      "",
+      "React",
+    ];
+  });
+  await f.service.refreshTab(f.p.id, "Blacklist");
+  expect(f.repo.globalBlacklist()).toEqual(["App common"]);
+  expect(f.repo.commonTemporaryBlacklist()).toEqual(["App temporary"]);
+  expect(f.repo.profile(f.p.id).blacklist).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ company: "App temporary", scope: "temporary" }),
+      expect.objectContaining({
+        company: "Profile-only change",
+        scope: "profile",
+      }),
+    ]),
+  );
+  expect(f.repo.profile(f.p.id).allowedStacks).toEqual(["React"]);
+  f.repo.setGlobalBlacklist([]);
+  f.repo.setCommonTemporaryBlacklist([]);
+  await f.service.pull(f.p.id, true);
+  expect(f.repo.globalBlacklist()).toEqual([]);
+  expect(
+    f.repo.profile(f.p.id).blacklist.some((b) => b.scope === "temporary"),
+  ).toBe(false);
+});
+
+it("retains shared edits locally when exporting to a Sheet fails", async () => {
+  const f = fixture();
+  f.request.mockImplementation(async (...args) => {
+    if (args[1].includes("/values:batchUpdate"))
+      throw new Error("Export failed");
+    return f.transport.request(...args);
+  });
+  await expect(
+    f.service.writeCommon(f.p.id, ["Local shared"], ["Local temporary"]),
+  ).rejects.toThrow("Export failed");
+  expect(f.repo.globalBlacklist()).toEqual(["Local shared"]);
+  expect(f.repo.commonTemporaryBlacklist()).toEqual(["Local temporary"]);
+  expect(f.tables[f.names[1]][2][0]).toBe("Shared Co");
+});
+
+it("batch-syncs only generation columns and verifies them without per-job or full-date reads", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const apps = f.service.applications(f.p.id);
+  const salaries = apps.map((a) => ({
+    ...a,
+    salaryMin: 120000,
+    salaryMax: 160000,
+    salarySource: "AI estimate" as const,
+  }));
+  f.request.mockClear();
+  await f.service.updateApplications(f.p.id, salaries, [7], undefined, true);
+  const calls = f.request.mock.calls;
+  const reads = calls.filter((c) =>
+    new URL(c[1]).pathname.includes("values:batchGet"),
+  );
+  expect(reads).toHaveLength(2);
+  const identityRanges = new URL(reads[0][1]).searchParams.getAll("ranges");
+  expect(identityRanges).toHaveLength(apps.length);
+  expect(identityRanges.every((range) => /!B\d+:E\d+$/.test(range))).toBe(true);
+  expect(
+    new URL(reads[1][1]).searchParams
+      .getAll("ranges")
+      .every((range) => /!H\d+$/.test(range)),
+  ).toBe(true);
+  expect(calls.some((c) => new URL(c[1]).pathname.includes("/values/"))).toBe(
+    false,
+  );
+  expect(
+    f.service
+      .applications(f.p.id)
+      .every((a) => a.salaryMin === 120000 && a.salaryMax === 160000),
+  ).toBe(true);
+  expect(f.tables[f.names[2]][2][8]).toBe("Applied");
 });

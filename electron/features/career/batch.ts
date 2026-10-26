@@ -53,6 +53,11 @@ export function registerCareerBatch(
       id: string,
       apps: CareerApplication[],
     ) => Promise<void>;
+    generationResults?: (
+      id: string,
+      kind: "salary" | "tailor",
+      keys: string[],
+    ) => Promise<void>;
     validateDocuments?: (id: string) => void;
     reconcile?: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
@@ -111,7 +116,26 @@ export function registerCareerBatch(
       task.state = "Error";
       task.error =
         "Interrupted by app shutdown. Select Retry failed to continue.";
+      task.stage = "Interrupted";
+      if (task.applicationId && ["salary", "tailor"].includes(task.action)) {
+        try {
+          const app = repo.application(task.profileId, task.applicationId);
+          if (app.processingStatus !== "Not Valid")
+            repo.saveApplication({
+              ...app,
+              processingStatus: "Failed",
+              error: task.error,
+            });
+        } catch {
+          /* An interrupted task may reference a removed row. */
+        }
+      }
     }
+  for (const task of tasks)
+    if (task.state === "Error" && task.error.startsWith("Status sync failed:"))
+      task.stage = "Status sync failed";
+  const currentJobs = new Set<string>();
+  const syncingGroups = new Set<string>();
   const pendingStatus = new Map<string, Set<string>>();
   const published = new Map<string, string>();
   const desiredStatuses = new Map<
@@ -119,11 +143,20 @@ export function registerCareerBatch(
     Pick<CareerApplication, "processingStatus" | "error" | "lastRunAt">
   >();
   let statusFlush = Promise.resolve();
-  let statusScheduled = false;
-  const flushStatuses = () => {
-    statusScheduled = false;
-    const changes = [...pendingStatus];
-    pendingStatus.clear();
+  const flushStatuses = (profileId?: string) => {
+    // Progress is local only. Publish final statuses once this profile is idle.
+    const changes = [...pendingStatus].filter(
+      ([id]) =>
+        (!profileId || id === profileId) &&
+        !tasks.some(
+          (t) =>
+            t.profileId === id &&
+            ["salary", "tailor"].includes(t.action) &&
+            ["Queued", "Running"].includes(t.state),
+        ) &&
+        ![...syncingGroups].some((key) => key.startsWith(id + ":")),
+    );
+    for (const [id] of changes) pendingStatus.delete(id);
     statusFlush = statusFlush.then(async () => {
       for (const [id, keys] of changes) {
         const apps = [...keys].flatMap((key) => {
@@ -136,34 +169,57 @@ export function registerCareerBatch(
           }
         });
         if (!apps.length || !ops.generationStatuses) continue;
-        try {
-          await generationControl.run(
-            { signal: new AbortController().signal },
-            () =>
-              retryGenerationOperation(() => ops.generationStatuses!(id, apps)),
-          );
-          for (const app of apps) {
-            try {
-              repo.saveApplication({
-                ...repo.application(id, app.id),
-                ...desiredStatuses.get(id + ":" + app.id),
-              });
-            } catch {
-              /* Deleted during cleanup. */
-            }
-          }
-        } catch (error) {
-          for (const app of apps) {
-            const task = tasks.find(
-              (t) =>
-                t.profileId === id &&
-                t.applicationId === app.id &&
-                t.state === "Done",
+        let remaining = apps;
+        while (remaining.length) {
+          try {
+            await generationControl.run(
+              { signal: new AbortController().signal },
+              () =>
+                retryGenerationOperation(() =>
+                  ops.generationStatuses!(id, remaining),
+                ),
             );
-            if (task) {
-              task.state = "Error";
-              task.error = "Status sync failed: " + (error as Error).message;
+            for (const app of remaining) {
+              try {
+                repo.saveApplication({
+                  ...repo.application(id, app.id),
+                  ...desiredStatuses.get(id + ":" + app.id),
+                });
+              } catch {
+                /* Deleted during cleanup. */
+              }
             }
+            break;
+          } catch (error) {
+            const identityError = error as {
+              code?: string;
+              applicationId?: string;
+            };
+            const affected =
+              identityError.code === "SHEET_JOB_IDENTITY" &&
+              remaining.some((app) => app.id === identityError.applicationId)
+                ? remaining.filter(
+                    (app) => app.id === identityError.applicationId,
+                  )
+                : remaining;
+            for (const app of affected) {
+              for (const task of tasks.filter(
+                (t) =>
+                  t.profileId === id &&
+                  t.applicationId === app.id &&
+                  t.state === "Done",
+              )) {
+                task.state = "Error";
+                task.stage = "Status sync failed";
+                task.error = "Status sync failed: " + (error as Error).message;
+              }
+            }
+            // A row conflict is local to that job. Its peers have not been written yet.
+            // Retry the remaining status rows without regenerating any AI content.
+            if (affected === remaining) break;
+            remaining = remaining.filter(
+              (app) => app.id !== identityError.applicationId,
+            );
           }
         }
       }
@@ -173,7 +229,11 @@ export function registerCareerBatch(
   const publishStatuses = () => {
     const grouped = new Map<string, CareerBatchTask[]>();
     for (const task of tasks)
-      if (task.applicationId && ["salary", "tailor"].includes(task.action)) {
+      if (
+        task.applicationId &&
+        currentJobs.has(task.profileId + ":" + task.applicationId) &&
+        ["salary", "tailor"].includes(task.action)
+      ) {
         const key = task.profileId + ":" + task.applicationId;
         grouped.set(key, [...(grouped.get(key) || []), task]);
       }
@@ -230,10 +290,6 @@ export function registerCareerBatch(
       } catch {
         /* A workflow may have removed this row. */
       }
-    }
-    if (pendingStatus.size && !statusScheduled) {
-      statusScheduled = true;
-      setTimeout(() => void flushStatuses(), 0);
     }
   };
   const persist = () => {
@@ -302,6 +358,87 @@ export function registerCareerBatch(
     stopReason = "";
     controller = new AbortController();
     const touched = new Set<CareerBatchTask>();
+    const syncedTasks = new Set<string>();
+    const finishGenerationGroup = async (
+      id: string,
+      kind: "salary" | "tailor",
+    ) => {
+      const key = id + ":" + kind;
+      if (
+        syncingGroups.has(key) ||
+        tasks.some(
+          (t) =>
+            t.profileId === id &&
+            t.action === kind &&
+            ["Queued", "Running"].includes(t.state),
+        )
+      )
+        return;
+      const completed = [...touched].filter(
+        (t) =>
+          t.profileId === id && t.action === kind && !syncedTasks.has(t.id),
+      );
+      if (!completed.length) return;
+      syncingGroups.add(key);
+      const savedStages = new Map(completed.map((t) => [t.id, t.stage]));
+      const savedStates = new Map(completed.map((t) => [t.id, t.state]));
+      for (const t of completed) {
+        if (t.state === "Done") t.state = "Running";
+        t.stage =
+          kind === "salary"
+            ? "Syncing profile salary results to Google Sheets"
+            : "Syncing profile resume and cover-letter results to Google Sheets";
+      }
+      persist();
+      try {
+        // Use an independent signal: cancellation must still save completed/partial results.
+        let remaining = completed;
+        while (remaining.length) {
+          try {
+            await retryGenerationOperation(
+              () =>
+                ops.generationResults?.(id, kind, [
+                  ...new Set(remaining.map((t) => t.applicationId)),
+                ]) || Promise.resolve(),
+            );
+            for (const t of remaining) {
+              t.state = savedStates.get(t.id)!;
+              t.stage = savedStages.get(t.id);
+            }
+            break;
+          } catch (error) {
+            const identity = error as { code?: string; applicationId?: string };
+            const affected =
+              identity.code === "SHEET_JOB_IDENTITY" &&
+              remaining.some((t) => t.applicationId === identity.applicationId)
+                ? remaining.filter(
+                    (t) => t.applicationId === identity.applicationId,
+                  )
+                : remaining;
+            for (const t of affected) {
+              t.state =
+                savedStates.get(t.id) === "Done"
+                  ? "Error"
+                  : savedStates.get(t.id)!;
+              t.stage = "Results sync failed";
+              if (t.state !== "Not Valid")
+                t.error =
+                  "Results saved locally; Google Sheets sync failed: " +
+                  (error as Error).message;
+            }
+            if (affected === remaining) break;
+            remaining = remaining.filter(
+              (t) => t.applicationId !== identity.applicationId,
+            );
+          }
+        }
+      } finally {
+        for (const t of completed) syncedTasks.add(t.id);
+        syncingGroups.delete(key);
+        persist();
+        await flushStatuses(id);
+      }
+    };
     let active = 0;
     const waiters = new Set<() => void>();
     wakeWorkers = () => {
@@ -470,6 +607,8 @@ export function registerCareerBatch(
                           ),
                       );
                       for (const app of fresh)
+                        currentJobs.add(t.profileId + ":" + app.id);
+                      for (const app of fresh)
                         for (const action of ["salary", "tailor"] as const)
                           tasks.push({
                             id: randomUUID(),
@@ -595,6 +734,11 @@ export function registerCareerBatch(
               }
             }
             persist();
+            if (["salary", "tailor"].includes(t.action))
+              await finishGenerationGroup(
+                t.profileId,
+                t.action as "salary" | "tailor",
+              );
             active--;
             wakeWorkers();
           }
@@ -637,6 +781,7 @@ export function registerCareerBatch(
         const seen = new Set<string>();
         for (const t of completed) {
           if (cancelled) break;
+          if (t.state !== "Done") continue;
           const context = contextFor(t.profileId, t.applicationId);
           const key = t.profileId + ":" + t.applicationId;
           if (seen.has(key)) continue;
@@ -650,7 +795,8 @@ export function registerCareerBatch(
                 context.signal,
               ),
             );
-            t.stage = "Verified";
+            // A queued status flush can fail while this readback is awaiting Google.
+            if (t.state === "Done") t.stage = "Verified";
           } catch (error) {
             t.state = "Error";
             t.error =
@@ -663,6 +809,18 @@ export function registerCareerBatch(
     } finally {
       await flushStatuses();
       running = false;
+      // Completed history stays visible, but must not republish over a later Sheet refresh.
+      const stillActive = new Set(
+        tasks
+          .filter((t) => ["Queued", "Running"].includes(t.state))
+          .map((t) => t.profileId + ":" + t.applicationId),
+      );
+      for (const key of currentJobs)
+        if (!stillActive.has(key)) {
+          currentJobs.delete(key);
+          published.delete(key);
+          desiredStatuses.delete(key);
+        }
       persist();
       // A new request may have arrived during final verification.
       if (tasks.some((t) => t.state === "Queued")) void run();
@@ -684,6 +842,18 @@ export function registerCareerBatch(
         "Cancellation is finishing. Wait before starting another batch.",
       );
     const targets = profiles(value, false);
+    if (
+      [...syncingGroups].some((key) =>
+        targets.some((id) =>
+          ["salary", "tailor"].includes(String(kind))
+            ? key === id + ":" + kind
+            : key.startsWith(id + ":"),
+        ),
+      )
+    )
+      throw new Error(
+        "This profile is syncing generated results to Google Sheets. Wait for that sync to finish.",
+      );
     const selected =
       selection === undefined
         ? undefined
@@ -799,6 +969,9 @@ export function registerCareerBatch(
           "These job operations are already queued or running, or no job rows are selected.",
         );
     }
+    for (const task of pending)
+      if (task.applicationId && ["salary", "tailor"].includes(task.action))
+        currentJobs.add(task.profileId + ":" + task.applicationId);
     tasks = [
       ...tasks.filter((t) => ["Queued", "Running"].includes(t.state)),
       ...tasks
@@ -944,6 +1117,7 @@ export function registerCareerBatch(
       );
       for (const applicationId of selected) {
         const key = id + ":" + applicationId;
+        currentJobs.delete(key);
         published.delete(key);
         desiredStatuses.delete(key);
         pendingStatus.get(id)?.delete(applicationId);

@@ -337,7 +337,7 @@ export const applicationSchema = z.preprocess(
     salarySource: z
       .enum(["Not set", "Job description", "AI estimate", "Manual"])
       .default("Not set"),
-    salaryExplanation: short.default(""),
+    salaryExplanation: text.default(""),
     resumeUrl: linkText.default(""),
     coverUrl: linkText.default(""),
     validity: z
@@ -356,7 +356,7 @@ export const salaryEstimateSchema = z
     max: z.number().positive(),
     period: z.enum(["Annual", "Hourly"]),
     source: z.enum(["Job description", "AI estimate"]),
-    explanation: short,
+    explanation: text,
   })
   .refine(
     (s) => s.max >= s.min,
