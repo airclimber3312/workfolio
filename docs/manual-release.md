@@ -7,6 +7,7 @@ Run these commands from the repository root. The current source version is **1.7
 ```powershell
 .\scripts\build-backend.ps1
 npm run package:win
+node scripts/packaged-career-smoke.cjs
 node scripts/verify-local-release.cjs
 ```
 
