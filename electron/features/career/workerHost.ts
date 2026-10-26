@@ -1,11 +1,8 @@
 import { isMainThread, parentPort } from "node:worker_threads";
-import {
-  dialog,
-  clipboard,
-  shell,
-  type BrowserWindow,
-  type OpenDialogOptions,
-  type MessageBoxOptions,
+import type {
+  BrowserWindow,
+  OpenDialogOptions,
+  MessageBoxOptions,
 } from "electron";
 
 let sequence = 0;
@@ -54,24 +51,35 @@ export function hostCipher(method: "seal" | "open", value: string): string {
 export const careerDialog = {
   showOpenDialog: (window: BrowserWindow, options: OpenDialogOptions) =>
     isMainThread
-      ? dialog.showOpenDialog(window, options)
+      ? (
+          require("electron") as typeof import("electron")
+        ).dialog.showOpenDialog(window, options)
       : hostCall("openDialog", options),
   showMessageBox: (window: BrowserWindow, options: MessageBoxOptions) =>
     isMainThread
-      ? dialog.showMessageBox(window, options)
+      ? (
+          require("electron") as typeof import("electron")
+        ).dialog.showMessageBox(window, options)
       : hostCall("messageBox", options),
 };
 export const careerShell = {
   openPath: (file: string) =>
-    isMainThread ? shell.openPath(file) : hostCall("openPath", file),
+    isMainThread
+      ? (require("electron") as typeof import("electron")).shell.openPath(file)
+      : hostCall("openPath", file),
   openExternal: (url: string) =>
-    isMainThread ? shell.openExternal(url) : hostCall("openExternal", url),
+    isMainThread
+      ? (require("electron") as typeof import("electron")).shell.openExternal(
+          url,
+        )
+      : hostCall("openExternal", url),
 };
 export async function readCareerClipboard(): Promise<{
   text: string;
   html: string;
 }> {
   if (!isMainThread) return hostCall("readClipboard");
+  const { clipboard } = require("electron") as typeof import("electron");
   const text = await clipboard.readText(),
     items = await clipboard.read();
   const item = items.find((item) => item.types.includes("text/html"));
@@ -81,7 +89,10 @@ export async function readCareerClipboard(): Promise<{
   };
 }
 export async function writeCareerClipboard(text: string) {
-  if (isMainThread) clipboard.writeText(text);
+  if (isMainThread)
+    (require("electron") as typeof import("electron")).clipboard.writeText(
+      text,
+    );
   else await hostCall("writeClipboard", text);
 }
 

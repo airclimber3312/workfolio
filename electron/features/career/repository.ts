@@ -2,7 +2,6 @@ import { isMainThread } from "node:worker_threads";
 import { hostCipher } from "./workerHost";
 import { normalizeTemplate } from "./templateImport";
 import { salaryPromptForEditing } from "../../../shared/careerSalaryPrompt";
-import { safeStorage } from "electron";
 import { randomInt } from "node:crypto";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 import {
@@ -25,6 +24,7 @@ export interface Cipher {
 export const osCipher: Cipher = {
   seal(value) {
     if (!isMainThread) return hostCipher("seal", value);
+    const { safeStorage } = require("electron") as typeof import("electron");
     if (
       !safeStorage.isEncryptionAvailable() ||
       (process.platform === "linux" &&
@@ -37,6 +37,7 @@ export const osCipher: Cipher = {
   },
   open(value) {
     if (!isMainThread) return hostCipher("open", value);
+    const { safeStorage } = require("electron") as typeof import("electron");
     if (!safeStorage.isEncryptionAvailable())
       throw new Error("OS secure storage is unavailable.");
     try {

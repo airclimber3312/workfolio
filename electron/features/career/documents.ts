@@ -5,7 +5,7 @@ import {
   templateDataKeys,
 } from "../../../shared/careerTemplateData";
 import { normalizeTemplate } from "./templateImport";
-import { BrowserWindow } from "electron";
+import type { BrowserWindow } from "electron";
 import sanitize from "sanitize-html";
 import { Parser } from "htmlparser2";
 import { renderMarkdownValue, documentMarkdownStyles } from "./markdown";
@@ -173,6 +173,7 @@ async function isolatedDocument<T>(
   run: (w: BrowserWindow) => Promise<T>,
   prepared = false,
 ) {
+  const { BrowserWindow } = require("electron") as typeof import("electron");
   const w = new BrowserWindow({
     show: false,
     skipTaskbar: true,

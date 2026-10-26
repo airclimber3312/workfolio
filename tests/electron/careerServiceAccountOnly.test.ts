@@ -14,7 +14,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
-import { CareerRepository } from "../../electron/features/career/repository";
+import {
+  CareerRepository,
+  osCipher,
+} from "../../electron/features/career/repository";
 import { NativeCareerSheets } from "../../electron/features/career/nativeSheets";
 import { profileSchema } from "../../shared/career";
 import { randomUUID } from "node:crypto";
@@ -24,6 +27,12 @@ it("removes legacy Google-user configuration and credentials on startup while pr
     db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db),
     handlers = new Map<string, Function>();
+  const seal = vi
+    .spyOn(osCipher, "seal")
+    .mockImplementation((s) => Buffer.from(s).toString("base64"));
+  const open = vi
+    .spyOn(osCipher, "open")
+    .mockImplementation((s) => Buffer.from(s, "base64").toString());
   try {
     db.connection
       .prepare("INSERT INTO career_settings(key,data) VALUES('config',?)")
@@ -94,6 +103,8 @@ it("removes legacy Google-user configuration and credentials on startup while pr
     );
     expect(repo.secret("poe")).toBe("retained-poe-key");
   } finally {
+    seal.mockRestore();
+    open.mockRestore();
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
