@@ -1,6 +1,6 @@
 # Build and publish Workfolio manually
 
-Run these commands from `F:\Apps\workfolio`. The current source version is **1.7.0**. Build the unpacked app with `npm run package:dir`; publish binaries only when requested. Use the commands below to build Setup when needed. Packaging does not upload files or push Git commits; the explicit release:publish command uploads verified assets and publishes the release.
+Run these commands from the repository root. The current source version is **1.7.0**. Build the unpacked app with `npm run package:dir`; publish binaries only when requested. Use the commands below to build Setup when needed. Packaging does not upload files or push Git commits; the explicit release:publish command uploads verified assets and publishes the release.
 
 ## Build Setup and the extracted app
 
@@ -48,8 +48,8 @@ Review changes first:
 ```powershell
 git diff
 git status --short
-git add .
-git commit -m "Prepare Workfolio 1.7.0 with bulk transcript deletion, note tags and persistent drafts"
+git add README.md backend/runtime/gpu.py backend/runtime/system_check.py renderer/src/features/diagnostics/System.tsx tests/backend/test_portability.py package.json package-lock.json docs/manual-release.md docs/releases/1.6.1.md
+git commit -m "v1.7.0 Adapt GPU diagnostics to installed runtimes"
 git push origin main
 ```
 
