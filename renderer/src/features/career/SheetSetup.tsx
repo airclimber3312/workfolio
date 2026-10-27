@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { careerSheetTemplateUrl } from "../../../../shared/careerSheetTemplate";
 import {
   blankProfile,
   type CareerConfig,
@@ -7,7 +8,7 @@ import {
 export type Perform = (
   message: string,
   action: () => Promise<unknown>,
-  viewKey?:string,
+  viewKey?: string,
 ) => Promise<void>;
 export function SheetSetup({
   profile,
@@ -43,6 +44,20 @@ export function SheetSetup({
         }}
       >
         <h2>{profile ? "Edit Google Sheet connection" : "Link a profile"}</h2>
+        {!profile && (
+          <p>
+            <a
+              href={careerSheetTemplateUrl}
+              onClick={(e) => {
+                e.preventDefault();
+                void window.desktop.careerOpenSheetTemplate();
+              }}
+            >
+              Open template sheet
+            </a>
+            . Make a copy in Google Sheets, then paste your copy's URL below.
+          </p>
+        )}
         <p>
           Each profile uses its own Google Sheet and a local PDF folder synced
           by Google Drive for desktop. The sheet must have Overview, Blacklist,

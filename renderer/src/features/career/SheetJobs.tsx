@@ -701,6 +701,38 @@ export function SheetJobs({
             </div>
             <button
               disabled={busy || hasActive || !selection.length}
+              title="Use the saved rules in Shared lists / URL cleaning rules"
+              onClick={() =>
+                void perform("", async () => {
+                  const results = await window.desktop.careerCleanUrls(
+                    ids,
+                    selection,
+                  );
+                  await refresh();
+                  const message = results
+                    .map(
+                      (result) =>
+                        (profiles.find(
+                          (profile) => profile.id === result.profileId,
+                        )?.preferredName ||
+                          profiles.find(
+                            (profile) => profile.id === result.profileId,
+                          )?.name ||
+                          result.profileId) +
+                        ": " +
+                        result.message,
+                    )
+                    .join("\n");
+                  if (results.some((result) => result.error))
+                    throw new Error(message);
+                  return message;
+                })
+              }
+            >
+              Clean URLs
+            </button>
+            <button
+              disabled={busy || hasActive || !selection.length}
               onClick={() => {
                 if (
                   window.confirm(

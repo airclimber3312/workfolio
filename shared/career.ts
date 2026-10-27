@@ -477,6 +477,17 @@ export interface CareerSnapshot {
   config: CareerConfig;
 }
 export interface CareerAPI {
+  careerOpenSheetTemplate(): Promise<void>;
+  careerUrlCleanerRules(): Promise<
+    import("./careerUrlCleaner").UrlCleanerRules
+  >;
+  careerSaveUrlCleanerRules(
+    rules: import("./careerUrlCleaner").UrlCleanerRules,
+  ): Promise<void>;
+  careerCleanUrls(
+    profiles: string[],
+    applications: string[],
+  ): Promise<SheetActionResult[]>;
   careerSaveDateSyncPreference(enabled: boolean): Promise<boolean>;
   careerGeneratePassword(): Promise<string>;
   careerReadClipboard(): Promise<{ text: string; html: string }>;

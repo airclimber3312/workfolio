@@ -136,6 +136,8 @@ const { defaults } = require("../dist-electron/shared/schema.js");
           "Python",
         ]);
         tables[name + " - Links - old"] = [[...visibleLogHeaders]];
+        tables[name + " - Links"][2][4] +=
+          "?utm_source=test&custom_tracking=demo";
         transport.add(name, tables, { [name + " - Links"]: [4] });
       }
       CareerGoogle.prototype.connected = () => true;
@@ -176,6 +178,25 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       await page
         .getByRole("button", { name: "Link profile", exact: true })
         .click();
+      const templateLink = page.getByRole("link", {
+        name: "Open template sheet",
+        exact: true,
+      });
+      await expect(templateLink).toHaveAttribute(
+        "href",
+        "https://docs.google.com/spreadsheets/d/1XUcrSv1H889637VFYorTQKKOjtCvUN9d2C8keqttEeg",
+      );
+      await app.evaluate(({ shell }) => {
+        shell.openExternal = async (url) => {
+          globalThis.openedSheetTemplate = url;
+        };
+      });
+      await templateLink.click();
+      await expect
+        .poll(() => app.evaluate(() => globalThis.openedSheetTemplate))
+        .toBe(
+          "https://docs.google.com/spreadsheets/d/1XUcrSv1H889637VFYorTQKKOjtCvUN9d2C8keqttEeg",
+        );
       await page.getByLabel("Profile label", { exact: true }).fill(name);
       await page
         .getByLabel("Google Sheet URL or ID", { exact: true })
@@ -333,6 +354,103 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       path: path.join(root, "tech-stack-sort.png"),
     });
 
+    await page
+      .getByRole("button", { name: "Shared lists", exact: true })
+      .click();
+    const sharedTabs = page.getByRole("navigation", {
+      name: "Shared settings tabs",
+      exact: true,
+    });
+    await expect(sharedTabs.getByRole("button")).toHaveCount(3);
+    await expect(
+      page.getByLabel("Shared resume types", { exact: true }),
+    ).toHaveCount(0);
+    await sharedTabs
+      .getByRole("button", { name: "URL cleaning rules", exact: true })
+      .click();
+    await expect(
+      page.getByLabel("Common blacklist companies", { exact: true }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Remove URL parameter utm_*", exact: true })
+      .click();
+    await page
+      .getByLabel("URL parameter rule", { exact: true })
+      .fill("custom_tracking");
+    await page
+      .getByRole("button", { name: "Add parameter", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Save URL rules", exact: true })
+      .click();
+    await expect
+      .poll(() =>
+        page.evaluate(async () =>
+          (await window.desktop.careerUrlCleanerRules()).parameters.includes(
+            "custom_tracking",
+          ),
+        ),
+      )
+      .toBe(true);
+    await sharedTabs
+      .getByRole("button", { name: "Common company restrictions", exact: true })
+      .click();
+    await expect(
+      page.getByLabel("Enable shared blacklist editing", { exact: true }),
+    ).not.toBeChecked();
+    await sharedTabs
+      .getByRole("button", { name: "URL cleaning rules", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", {
+        name: "Remove URL parameter utm_*",
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", {
+        name: "Remove URL parameter custom_tracking",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.getByLabel("URL parameter rule", { exact: true }).fill("utm_*");
+    await page
+      .getByRole("button", { name: "Add parameter", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Save URL rules", exact: true })
+      .click();
+    await expect
+      .poll(() =>
+        page.evaluate(async () =>
+          (await window.desktop.careerUrlCleanerRules()).parameters.includes(
+            "utm_*",
+          ),
+        ),
+      )
+      .toBe(true);
+    await page
+      .getByRole("region", { name: "URL cleaner settings", exact: true })
+      .screenshot({ path: path.join(root, "url-cleaner.png") });
+    await page
+      .getByRole("button", { name: "Batch workspace", exact: true })
+      .click();
+    await page.getByLabel("Batch date", { exact: true }).fill("2026-10-24");
+    await page.getByRole("button", { name: "Clean URLs", exact: true }).click();
+    await expect
+      .poll(() =>
+        app.evaluate(() =>
+          ["Alpha", "Beta"].every(
+            (name) =>
+              globalThis.sheetFixture.tables[name][name + " - Links"][2][4] ===
+              "https://example.com/" + name,
+          ),
+        ),
+      )
+      .toBe(true);
+    await expect(
+      page.getByLabel("URL parameter rule", { exact: true }),
+    ).toHaveCount(0);
     await expect(
       page.getByRole("button", {
         name: "Remove red rows from Sheets",
@@ -1534,9 +1652,16 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page
       .getByRole("button", { name: "Shared lists", exact: true })
       .click();
-    const types = page.getByLabel("Shared resume types", { exact: true });
     await page
-      .getByLabel("Enable shared blacklist editing", { exact: true })
+      .getByRole("navigation", { name: "Shared settings tabs", exact: true })
+      .getByRole("button", { name: "Shared choice catalogs", exact: true })
+      .click();
+    const types = page.getByLabel("Shared resume types", { exact: true });
+    await expect(
+      page.getByLabel("Common blacklist companies", { exact: true }),
+    ).toHaveCount(0);
+    await page
+      .getByLabel("Enable shared catalog editing", { exact: true })
       .check();
     await types.fill((await types.inputValue()) + "\nRust");
     const statuses = page.getByLabel("Shared apply statuses", { exact: true });

@@ -1,4 +1,9 @@
 import { careerResponseLogger } from "./responseLog";
+import {
+  defaultUrlCleanerRules,
+  cleanJobUrl,
+} from "../../../shared/careerUrlCleaner";
+import { careerSheetTemplateUrl } from "../../../shared/careerSheetTemplate";
 import { uniqueCompanies } from "../../../shared/careerCompanies";
 import { emitCareerLog } from "./workerHost";
 import { profileTemplateValues } from "../../../shared/careerTemplateData";
@@ -251,6 +256,9 @@ export function registerCareer(
   handle("career:clipboard:read", async () => {
     return readCareerClipboard();
   });
+  handle("career:sheet-template:open", () =>
+    shell.openExternal(careerSheetTemplateUrl),
+  );
   handle("career:date-sync:save", (value) => {
     const enabled = z.boolean().parse(value);
     db.connection
@@ -1265,6 +1273,78 @@ export function registerCareer(
       repo.saveApplication({ ...repo.application(id, key), ...patch });
       deferResult(id, "salary", key);
     },
+  });
+  const cleanerSchema = z.object({
+    parameters: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .refine(
+            (value) => !/[&=#\s]/.test(value),
+            "Use a parameter name or wildcard, without &, =, # or spaces.",
+          ),
+      )
+      .max(200),
+    removeTrailingSlash: z.boolean(),
+  });
+  const cleanerRules = () => {
+    const row = db.connection
+      .prepare("SELECT data FROM career_settings WHERE key='url-cleaner:rules'")
+      .get();
+    return row
+      ? cleanerSchema.parse(JSON.parse(String(row.data)))
+      : defaultUrlCleanerRules;
+  };
+  handle("career:urls:rules", cleanerRules);
+  handle("career:urls:rules:save", (value) => {
+    const parsed = cleanerSchema.parse(value);
+    const rules = { ...parsed, parameters: uniqueCompanies(parsed.parameters) };
+    db.connection
+      .prepare(
+        "INSERT INTO career_settings(key,data) VALUES('url-cleaner:rules',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+      )
+      .run(JSON.stringify(rules));
+  });
+  handle("career:urls:clean", async (values, selections) => {
+    const targets = [...new Set(ids.parse(values))],
+      selected = new Set(z.array(uuid).min(1).max(50000).parse(selections)),
+      rules = cleanerRules();
+    for (const id of targets)
+      if (
+        batch.active(id) ||
+        [...directGenerations].some((key) => key.startsWith(id + ":"))
+      )
+        throw new Error(
+          "Wait for this profile's generation to finish before cleaning URLs.",
+        );
+    return Promise.all(
+      targets.map((id) =>
+        locked(id, async () => {
+          try {
+            const originals = sheets
+              .applications(id)
+              .filter((app) => selected.has(app.id));
+            const changes = originals
+              .map((app) => ({ ...app, url: cleanJobUrl(app.url, rules) }))
+              .filter(
+                (app) =>
+                  app.url !== originals.find((old) => old.id === app.id)!.url,
+              );
+            await sheets.updateApplications(id, changes, [4], originals, true);
+            return {
+              profileId: id,
+              message: `${changes.length} URL(s) cleaned; ${originals.length - changes.length} unchanged or invalid.`,
+            };
+          } catch (error) {
+            const message = (error as Error).message;
+            return { profileId: id, message, error: message };
+          }
+        }),
+      ),
+    );
   });
   return {
     busy: () => !!busy.size || batch.running(),
