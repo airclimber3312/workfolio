@@ -2,6 +2,13 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
+  careerOpenSheetTemplate: () =>
+    ipcRenderer.invoke("career:sheet-template:open"),
+  careerUrlCleanerRules: () => ipcRenderer.invoke("career:urls:rules"),
+  careerSaveUrlCleanerRules: (rules) =>
+    ipcRenderer.invoke("career:urls:rules:save", rules),
+  careerCleanUrls: (profiles, applications) =>
+    ipcRenderer.invoke("career:urls:clean", profiles, applications),
   careerSaveDateSyncPreference: (enabled) =>
     ipcRenderer.invoke("career:date-sync:save", enabled),
   careerGeneratePassword: () => ipcRenderer.invoke("career:password"),

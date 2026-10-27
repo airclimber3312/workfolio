@@ -2296,7 +2296,9 @@ export class NativeCareerSheets {
     // is not a reason to download the entire date before writing one field.
     const context = await this.tabs(id);
     context.revision = await this.version(id);
-    const identityOnly = !expected && fields.every((column) => column >= 6);
+    const urlOnly = fields.length === 1 && fields[0] === 4;
+    const identityOnly =
+      (!expected && fields.every((column) => column >= 6)) || urlOnly;
     const identities = new Map<string, string[]>();
     const positionKey = (app: CareerApplication) =>
       app.sheetTab + ":" + app.sheetRow;
@@ -2407,7 +2409,50 @@ export class NativeCareerSheets {
         });
       }
     }
-    await this.write(id, data);
+    if (urlOnly && verifyBatch && data.length) {
+      const revision = context.revision;
+      for (let offset = 0; offset < data.length; offset += 100) {
+        const requests = data.slice(offset, offset + 100).map((cell) => {
+          const match = /^'((?:[^']|'')+)'!E(\d+)$/.exec(cell.range)!;
+          return {
+            updateCells: {
+              start: {
+                sheetId: this.property(id, match[1].replace(/''/g, "'"))
+                  .sheetId,
+                rowIndex: Number(match[2]) - 1,
+                columnIndex: 4,
+              },
+              rows: [
+                {
+                  values: [
+                    {
+                      userEnteredValue: {
+                        stringValue: String(cell.values[0][0]),
+                      },
+                      textFormatRuns: [],
+                      userEnteredFormat: {
+                        textFormat: {
+                          link: { uri: String(cell.values[0][0]) },
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+              fields:
+                "userEnteredValue,textFormatRuns,userEnteredFormat.textFormat.link",
+            },
+          };
+        });
+        await this.google.request(id, this.url(id) + ":batchUpdate", "POST", {
+          requests,
+        });
+      }
+      this.cache.invalidate(id, this.sheet(id), [
+        ...new Set(apps.map((app) => app.sheetTab)),
+      ]);
+      await this.changed(id, revision);
+    } else await this.write(id, data);
     if (verifyBatch && data.length) {
       const actual = await this.applicationRanges(
         id,

@@ -191,3 +191,11 @@ Common, common temporary and profile-specific company blacklists use list editor
 
 
 Each blacklist company list includes a local, case-insensitive substring search with matching/total counts and an empty-results message. Search remains available while editing is locked, makes no Sheets requests, and only filters the displayed entries. Adding, removing and saving still operate on the complete underlying list; removing a filtered result preserves nonmatching entries.
+
+
+Clean URLs applies the saved workspace rules to selected jobs, or the filtered selected date when none are checked. URL rules are edited in Shared lists / URL cleaning rules. The default parameter names match the supplied Apps Script, including utm_*, ft_*, rx_*, iisn* and encoded ?mode keys. Rules can be added/removed, saved workspace-wide or restored to defaults; trailing-slash removal is optional. Matching ignores parameter-name case and retains unrelated query parameters, duplicates and fragments without corrupting query separators. Cleaned links write only column E in bounded groups with identity checks and explicit hyperlink targets, then update cached URLs without a date/full-sheet reload. Existing job rows are never deduplicated. Invalid/non-HTTP values are left unchanged. Profiles run independently and generation must finish before cleaning that profile's links.
+
+New-profile setup links to the supplied Google Sheets template. Open it in the default browser, make a copy, and paste the copy's URL into setup. The template is a reference; it is not used as the new profile's own connected sheet automatically.
+
+
+Shared lists has separate Common company restrictions, Shared choice catalogs and URL cleaning rules tabs. Only the selected section is displayed. Changing tabs locks editing and confirms discarding unsaved changes. URL rule editing lives only in its shared tab; the Links and batch Clean URLs button runs the saved rules directly without opening a settings panel.

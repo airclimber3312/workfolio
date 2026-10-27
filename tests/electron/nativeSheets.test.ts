@@ -2746,3 +2746,39 @@ it("deduplicates company names ignoring case while preserving internal spaces", 
   expect(f.tables[f.names[1]][2][1]).toBe("Temporary");
   expect(f.tables[f.names[1]][3][1]).toBe("");
 });
+
+it("cleans only selected application links using bounded identity checks and hyperlink-target writes", async () => {
+  const f = fixture(),
+    tab = f.names[2];
+  f.tables[tab][2][4] = "https://example.com/one?utm_source=test&job=42";
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  f.request.mockClear();
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, url: "https://example.com/one?job=42" }],
+    [4],
+    [app],
+    true,
+  );
+  expect(f.tables[tab][2][4]).toBe("https://example.com/one?job=42");
+  expect(f.repo.application(f.p.id, app.id).url).toBe(
+    "https://example.com/one?job=42",
+  );
+  expect(f.tables[tab][3][4]).toBe("https://example.com/two");
+  expect(f.tables[tab][2][5]).toBe("Job text");
+  const writes = f.request.mock.calls
+    .flatMap((c) => c[3]?.requests || [])
+    .filter((r: any) => r.updateCells);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].updateCells.start.columnIndex).toBe(4);
+  expect(
+    writes[0].updateCells.rows[0].values[0].userEnteredFormat.textFormat.link
+      .uri,
+  ).toBe("https://example.com/one?job=42");
+  expect(
+    f.request.mock.calls.some((c) =>
+      new URL(c[1]).pathname.includes("/values/"),
+    ),
+  ).toBe(false);
+});
