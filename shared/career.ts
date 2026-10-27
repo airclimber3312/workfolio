@@ -439,6 +439,7 @@ export interface CareerImportMatch {
   sheetRow: number;
 }
 export interface CareerConfig {
+  syncOnDateChange?: boolean;
   batchAutoWorkflowAfterCopy?: boolean;
   choices?: CareerChoices;
   serviceAccountEmail?: string;
@@ -476,6 +477,8 @@ export interface CareerSnapshot {
   config: CareerConfig;
 }
 export interface CareerAPI {
+  careerSaveDateSyncPreference(enabled: boolean): Promise<boolean>;
+  careerGeneratePassword(): Promise<string>;
   careerReadClipboard(): Promise<{ text: string; html: string }>;
   careerSnapshot(
     profile?: string,
@@ -487,7 +490,11 @@ export interface CareerAPI {
     profile: string,
     tab: "Overview" | "Blacklist" | "Info" | "Links",
   ): Promise<number | NativeSheetSummary>;
-  careerSyncDate(profile: string, date: string): Promise<number>;
+  careerSyncDate(
+    profile: string,
+    date: string,
+    options?: { ifChanged?: boolean },
+  ): Promise<number>;
   careerSearchJobs(
     profile: string,
     query: string,

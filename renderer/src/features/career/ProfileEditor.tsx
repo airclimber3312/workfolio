@@ -6,6 +6,7 @@ import {
 } from "../../../../shared/careerIdentity";
 import { ProfileDocumentsView } from "./ProfileDocumentsView";
 import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   type CareerProfile,
   type PrivateProfile,
@@ -29,14 +30,14 @@ export function ProfileEditor({
   perform,
   refresh,
   choices,
-  initialSection="Contact",
+  initialSection = "Contact",
 }: {
   profile: CareerProfile;
   busy: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
   choices?: CareerChoices;
-  initialSection?:string;
+  initialSection?: string;
 }) {
   const [draft, setDraft] = useState(profile),
     [secret, setSecret] = useState<PrivateProfile>(),
@@ -311,7 +312,49 @@ export function ProfileEditor({
                   </label>
                   {privateField("dlState", "License state")}
                   {privateField("emailPassword", "Email password")}
-                  {privateField("applicationPassword", "Application password")}
+                  <div className="career-password-field">
+                    <label htmlFor={"application-password-" + profile.id}>
+                      Application password
+                    </label>
+                    <div className="career-password-control">
+                      <input
+                        id={"application-password-" + profile.id}
+                        type={reveal ? "text" : "password"}
+                        autoComplete="off"
+                        value={secret.applicationPassword}
+                        onChange={(e) => {
+                          setSecret({
+                            ...secret,
+                            applicationPassword: e.target.value,
+                          });
+                          setDirty(true);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label="Regenerate application password"
+                        title="Generate a strong random application password"
+                        onClick={() =>
+                          void perform("", async () => {
+                            const password =
+                              await window.desktop.careerGeneratePassword();
+                            setSecret((previous) => ({
+                              ...previous!,
+                              applicationPassword: password,
+                            }));
+                            setDirty(true);
+                          })
+                        }
+                      >
+                        <RefreshCw size={18} aria-hidden="true" />
+                      </button>
+                    </div>
+                    <small>
+                      Generate 24 random characters with uppercase, lowercase,
+                      numbers and symbols. Save profile to apply.
+                    </small>
+                  </div>
                   {privateField("mvr", "MVR information", true)}
                 </>
               )}

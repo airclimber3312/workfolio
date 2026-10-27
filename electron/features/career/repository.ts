@@ -1,4 +1,5 @@
 import { isMainThread } from "node:worker_threads";
+import { uniqueCompanies } from "../../../shared/careerCompanies";
 import { hostCipher } from "./workerHost";
 import { normalizeTemplate } from "./templateImport";
 import { salaryPromptForEditing } from "../../../shared/careerSalaryPrompt";
@@ -78,11 +79,7 @@ export class CareerRepository {
       .prepare(
         "INSERT INTO career_settings(key,data) VALUES('global_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
       )
-      .run(
-        JSON.stringify([
-          ...new Set(values.map((v) => v.trim()).filter(Boolean)),
-        ]),
-      );
+      .run(JSON.stringify(uniqueCompanies(values)));
   }
   commonTemporaryBlacklist(): string[] | undefined {
     const row = this.db.connection
@@ -97,11 +94,7 @@ export class CareerRepository {
       .prepare(
         "INSERT INTO career_settings(key,data) VALUES('common_temporary_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
       )
-      .run(
-        JSON.stringify([
-          ...new Set(values.map((value) => value.trim()).filter(Boolean)),
-        ]),
-      );
+      .run(JSON.stringify(uniqueCompanies(values)));
   }
   private withSharedBlacklists(profile: CareerProfile): CareerProfile {
     const temporary = this.commonTemporaryBlacklist();
