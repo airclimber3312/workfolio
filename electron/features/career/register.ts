@@ -42,7 +42,7 @@ import {
   type CareerApplication,
   type SheetActionResult,
 } from "../../../shared/career";
-import { jobRuleReasons } from "../../../shared/careerRules";
+import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
 import { CareerRepository, strongPassword } from "./repository";
 import { CareerGoogle } from "./google";
 import { NativeCareerSheets } from "./nativeSheets";
@@ -1102,6 +1102,7 @@ export function registerCareer(
     const v = z
       .object({
         model: z.string().trim().max(200),
+        generationConcurrency: z.number().int().min(1).max(50).optional(),
         poeKey: z.string().trim().min(10).max(3000).optional(),
         removePoe: z.boolean().optional(),
       })
@@ -1112,7 +1113,11 @@ export function registerCareer(
     db.transaction(() => {
       saveKey?.();
       if (v.removePoe) repo.removeSecret("poe");
-      repo.saveConfig({ model: v.model });
+      repo.saveConfig({
+        model: v.model,
+        generationConcurrency:
+          v.generationConcurrency ?? repo.config().generationConcurrency,
+      });
     });
     return config();
   });
@@ -1328,15 +1333,16 @@ export function registerCareer(
               .applications(id)
               .filter((app) => selected.has(app.id));
             const changes = originals
-              .map((app) => ({ ...app, url: cleanJobUrl(app.url, rules) }))
-              .filter(
-                (app) =>
-                  app.url !== originals.find((old) => old.id === app.id)!.url,
-              );
+              .filter((app) => isHttpsJobLink(app.url))
+              .map((app) => ({ ...app, url: cleanJobUrl(app.url, rules) }));
+            const oldUrls = new Map(originals.map((app) => [app.id, app.url]));
+            const cleanedCount = changes.filter(
+              (app) => app.url !== oldUrls.get(app.id),
+            ).length;
             await sheets.updateApplications(id, changes, [4], originals, true);
             return {
               profileId: id,
-              message: `${changes.length} URL(s) cleaned; ${originals.length - changes.length} unchanged or invalid.`,
+              message: `${cleanedCount} URL(s) cleaned; ${changes.length} clickable hyperlink(s) set; ${originals.length - changes.length} invalid links skipped.`,
             };
           } catch (error) {
             const message = (error as Error).message;

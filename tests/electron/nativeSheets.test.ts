@@ -2773,12 +2773,84 @@ it("cleans only selected application links using bounded identity checks and hyp
   expect(writes).toHaveLength(1);
   expect(writes[0].updateCells.start.columnIndex).toBe(4);
   expect(
-    writes[0].updateCells.rows[0].values[0].userEnteredFormat.textFormat.link
-      .uri,
-  ).toBe("https://example.com/one?job=42");
+    writes[0].updateCells.rows[0].values[0].userEnteredFormat
+      .hyperlinkDisplayType,
+  ).toBe("LINKED");
+  expect(writes[0].updateCells.fields).toContain(
+    "userEnteredFormat.hyperlinkDisplayType",
+  );
+  expect(writes[0].updateCells.fields).not.toContain("backgroundColor");
+
+  expect(
+    writes[0].updateCells.rows[0].values[0].userEnteredValue.formulaValue,
+  ).toBe('=HYPERLINK("https://example.com/one?job=42")');
   expect(
     f.request.mock.calls.some((c) =>
       new URL(c[1]).pathname.includes("/values/"),
     ),
   ).toBe(false);
+});
+
+it("repairs plain-text hyperlink display even when URL text is already clean", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  // Model a Sheets cell that retains a target but suppresses clickable hyperlink display.
+  let displayType = "PLAIN_TEXT",
+    target = app.url;
+  const request = f.request.getMockImplementation()!;
+  f.request.mockImplementation(async (...args) => {
+    for (const request of args[3]?.requests || []) {
+      const update = request.updateCells,
+        format = update?.rows?.[0]?.values?.[0]?.userEnteredFormat;
+      if (
+        update?.start.columnIndex === 4 &&
+        update.fields.includes("userEnteredFormat.hyperlinkDisplayType")
+      ) {
+        displayType = format.hyperlinkDisplayType;
+        target = update.rows[0].values[0].userEnteredValue.formulaValue;
+      }
+    }
+    return request(...args);
+  });
+  await f.service.updateApplications(f.p.id, [app], [4], [app], true);
+  expect(displayType).toBe("LINKED");
+  expect(target).toBe(`=HYPERLINK("${app.url}")`);
+  expect(f.tables[f.names[2]][2][4]).toBe(app.url);
+  expect(f.tables[f.names[2]][2][5]).toBe(app.description);
+});
+
+it("rejects a successful URL write when Sheets does not return a clickable target", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  const original = f.request.getMockImplementation()!;
+  f.request.mockImplementation(async (...args) => {
+    const result = await original(...args);
+    if (args[1].includes("effectiveValue.errorValue"))
+      for (const sheet of result.sheets || [])
+        for (const block of sheet.data || [])
+          for (const row of block.rowData || [])
+            for (const cell of row.values || []) delete cell.hyperlink;
+    return result;
+  });
+  await expect(
+    f.service.updateApplications(f.p.id, [app], [4], [app], true),
+  ).rejects.toThrow("did not confirm clickable");
+});
+
+it("quotes URL text safely inside HYPERLINK formulas", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  const url = 'https://example.com/job?q="engineer"&id=42';
+  await f.service.updateApplications(
+    f.p.id,
+    [{ ...app, url }],
+    [4],
+    [app],
+    true,
+  );
+  expect(f.tables[f.names[2]][2][4]).toBe(url);
+  expect(f.repo.application(f.p.id, app.id).url).toBe(url);
 });

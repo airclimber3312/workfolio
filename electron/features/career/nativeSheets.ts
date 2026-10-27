@@ -2390,7 +2390,12 @@ export class NativeCareerSheets {
           : undefined;
       for (const column of fields) {
         const equivalent = column === 8 ? sameChoice : equal;
-        if (oldValues && equal(values[column], oldValues[column])) continue;
+        if (
+          oldValues &&
+          equal(values[column], oldValues[column]) &&
+          !(urlOnly && verifyBatch)
+        )
+          continue;
         if (
           oldValues &&
           !equivalent(row[column], oldValues[column]) &&
@@ -2427,20 +2432,19 @@ export class NativeCareerSheets {
                   values: [
                     {
                       userEnteredValue: {
-                        stringValue: String(cell.values[0][0]),
+                        formulaValue: `=HYPERLINK("${String(cell.values[0][0]).replace(/"/g, '""')}")`,
                       },
                       textFormatRuns: [],
                       userEnteredFormat: {
-                        textFormat: {
-                          link: { uri: String(cell.values[0][0]) },
-                        },
+                        hyperlinkDisplayType: "LINKED",
+                        textFormat: {},
                       },
                     },
                   ],
                 },
               ],
               fields:
-                "userEnteredValue,textFormatRuns,userEnteredFormat.textFormat.link",
+                "userEnteredValue,textFormatRuns,userEnteredFormat.textFormat.link,userEnteredFormat.hyperlinkDisplayType",
             },
           };
         });
@@ -2453,7 +2457,37 @@ export class NativeCareerSheets {
       ]);
       await this.changed(id, revision);
     } else await this.write(id, data);
-    if (verifyBatch && data.length) {
+    if (urlOnly && verifyBatch && data.length) {
+      for (let offset = 0; offset < data.length; offset += 50) {
+        const batch = data.slice(offset, offset + 50);
+        const result = await this.google.request(
+          id,
+          this.url(id) +
+            "?includeGridData=true&" +
+            batch
+              .map((cell) => "ranges=" + encodeURIComponent(cell.range))
+              .join("&") +
+            "&fields=sheets(properties.title,data(startRow,rowData.values(hyperlink,effectiveValue.errorValue)))",
+        );
+        const targets = new Map<string, string>();
+        for (const sheet of result.sheets || [])
+          for (const block of sheet.data || [])
+            for (const [index, row] of (block.rowData || []).entries()) {
+              const cell = row.values?.[0];
+              if (cell?.hyperlink && !cell.effectiveValue?.errorValue)
+                targets.set(
+                  quotedTab(sheet.properties.title) +
+                    "!E" +
+                    ((block.startRow || 0) + index + 1),
+                  cell.hyperlink,
+                );
+            }
+        if (batch.some((cell) => targets.get(cell.range) !== cell.values[0][0]))
+          throw new Error(
+            "Google Sheets did not confirm clickable application links. Run Clean URLs again to repair them.",
+          );
+      }
+    } else if (verifyBatch && data.length) {
       const actual = await this.applicationRanges(
         id,
         data.map((cell) => cell.range),

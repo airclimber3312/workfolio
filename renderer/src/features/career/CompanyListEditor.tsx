@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { uniqueCompanies } from "../../../../shared/careerCompanies";
 
@@ -23,7 +23,9 @@ export function CompanyListEditor({
       a.localeCompare(b, "en", { sensitivity: "base", numeric: true }),
     );
   };
-  const items = companies(value);
+  const items = useMemo(() => companies(value), [value]);
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [query, value]);
   const matches = items
     .map((company, index) => ({ company, index }))
     .filter(({ company }) =>
@@ -82,25 +84,50 @@ export function CompanyListEditor({
         </button>
       </div>
       <ul aria-label={name + " entries"}>
-        {matches.map(({ company, index }) => (
-          <li key={company + ":" + index}>
-            <span>{company}</span>
-            <button
-              type="button"
-              disabled={disabled}
-              aria-label={"Remove " + company + " from " + name}
-              title={"Remove " + company}
-              onClick={() =>
-                onChange(
-                  items.filter((_, position) => position !== index).join("\n"),
-                )
-              }
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          </li>
-        ))}
+        {matches
+          .slice(page * 100, (page + 1) * 100)
+          .map(({ company, index }) => (
+            <li key={company + ":" + index}>
+              <span>{company}</span>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label={"Remove " + company + " from " + name}
+                title={"Remove " + company}
+                onClick={() =>
+                  onChange(
+                    items
+                      .filter((_, position) => position !== index)
+                      .join("\n"),
+                  )
+                }
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
       </ul>
+      {matches.length > 100 && (
+        <div className="button-row">
+          <button
+            type="button"
+            disabled={!page}
+            onClick={() => setPage((p) => p - 1)}
+          >
+            Previous companies
+          </button>
+          <span>
+            Page {page + 1} of {Math.ceil(matches.length / 100)}
+          </span>
+          <button
+            type="button"
+            disabled={(page + 1) * 100 >= matches.length}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next companies
+          </button>
+        </div>
+      )}
       {!items.length && <p className="muted">No companies added.</p>}
       {!!items.length && !matches.length && (
         <p className="muted" role="status">

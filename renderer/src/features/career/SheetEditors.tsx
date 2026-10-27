@@ -82,7 +82,16 @@ export function SheetBlacklists({
     .flatMap((row) => (row[4] || "").split(/[,;\n]/).map((v) => v.trim()))
     .filter(Boolean);
   return (
-    <section className="card">
+    <section className="card career-sheet-surface" aria-busy={!rows && !error}>
+      {!rows && !error && (
+        <div className="career-sheet-loading" role="status" aria-live="polite">
+          <div className="career-loading-message">
+            <span className="career-spinner" />
+            <strong>Loading blacklist...</strong>
+            <p>You can view another tab or profile.</p>
+          </div>
+        </div>
+      )}
       <div className="native-section-heading">
         <div>
           <h2>Profile blacklist</h2>
@@ -120,7 +129,6 @@ export function SheetBlacklists({
         Enable editing
       </label>
       {error && <p role="alert">{error}</p>}
-      {!rows && !error && <p>Loading blacklist...</p>}
       <div className="career-edit-lock">
         {rows && (
           <>

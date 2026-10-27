@@ -500,56 +500,62 @@ it("cancels active requests without including cancelled tasks in Retry failed", 
   }
 });
 
-it("runs up to fifty generation tasks concurrently and drains the rest without exceeding the limit", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-fifty-"));
-  const db = new WorkspaceDatabase(root),
-    repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
-  const handlers = new Map<string, Function>();
-  try {
-    const p = repo.saveProfile(profile());
-    for (let i = 0; i < 60; i++) repo.saveApplication(job(p.id, i));
-    let release!: () => void,
-      active = 0,
-      peak = 0;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const salary = vi.fn(async () => {
-      active++;
-      peak = Math.max(peak, active);
-      await gate;
-      active--;
-    });
-    registerCareerBatch(
-      (k, fn) => handlers.set(k, fn),
-      repo,
-      () => null as any,
-      {
-        unlocked: () => {},
-        locked: async (_, fn) => fn(),
-        salary,
-        generate: async () => ({}),
-        sync: async () => {},
-      },
-    );
-    handlers.get("career:batch:start")!("salary", [p.id]);
-    expect(salary).toHaveBeenCalledTimes(50);
-    expect(
-      handlers.get("career:batch:snapshot")!().tasks.filter(
-        (t: any) => t.state === "Queued",
-      ),
-    ).toHaveLength(10);
-    release();
-    await vi.waitFor(() =>
-      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
-    );
-    expect(salary).toHaveBeenCalledTimes(60);
-    expect(peak).toBe(50);
-  } finally {
-    db.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
+it.each([undefined, 5, 50])(
+  "uses configured generation concurrency %s (default 30) and drains queued tasks",
+  async (configured) => {
+    const limit = configured ?? 30;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-fifty-"));
+    const db = new WorkspaceDatabase(root),
+      repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
+    const handlers = new Map<string, Function>();
+    try {
+      if (configured !== undefined)
+        repo.saveConfig({ model: "test", generationConcurrency: configured });
+      const p = repo.saveProfile(profile());
+      for (let i = 0; i < 60; i++) repo.saveApplication(job(p.id, i));
+      let release!: () => void,
+        active = 0,
+        peak = 0;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const salary = vi.fn(async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await gate;
+        active--;
+      });
+      registerCareerBatch(
+        (k, fn) => handlers.set(k, fn),
+        repo,
+        () => null as any,
+        {
+          unlocked: () => {},
+          locked: async (_, fn) => fn(),
+          salary,
+          generate: async () => ({}),
+          sync: async () => {},
+        },
+      );
+      handlers.get("career:batch:start")!("salary", [p.id]);
+      expect(salary).toHaveBeenCalledTimes(limit);
+      expect(
+        handlers.get("career:batch:snapshot")!().tasks.filter(
+          (t: any) => t.state === "Queued",
+        ),
+      ).toHaveLength(60 - limit);
+      release();
+      await vi.waitFor(() =>
+        expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+      );
+      expect(salary).toHaveBeenCalledTimes(60);
+      expect(peak).toBe(limit);
+    } finally {
+      db.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 it("retries failed salary and document operations three times after the initial attempt", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-auto-retry-"));
   const db = new WorkspaceDatabase(root),

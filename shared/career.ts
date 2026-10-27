@@ -439,6 +439,7 @@ export interface CareerImportMatch {
   sheetRow: number;
 }
 export interface CareerConfig {
+  generationConcurrency?: number;
   syncOnDateChange?: boolean;
   batchAutoWorkflowAfterCopy?: boolean;
   choices?: CareerChoices;
@@ -539,6 +540,7 @@ export interface CareerAPI {
   careerDeleteProfile(profile: string): Promise<boolean>;
   careerConfig(value: {
     model: string;
+    generationConcurrency?: number;
     poeKey?: string;
     removePoe?: boolean;
   }): Promise<CareerConfig>;
@@ -592,7 +594,13 @@ export interface CareerAPI {
     action: "prepare" | "salary" | "tailor" | "sync" | "workflow" | "retry",
     profiles: string[],
     applications?: string[],
-    scope?: { date?: string; allForDate?: boolean },
+    scope?: {
+      date?: string;
+      allForDate?: boolean;
+      aggressive?: boolean;
+      onlyMissingOrFailed?: boolean;
+      removeNotValid?: boolean;
+    },
   ): Promise<void>;
   careerSortByStack(
     profiles: string[],
@@ -640,6 +648,12 @@ export interface CareerAPI {
   careerOpenUrl(url: string): Promise<void>;
 }
 export interface CareerBatchTask {
+  aggressive?: boolean;
+  onlyMissingOrFailed?: boolean;
+  removeNotValid?: boolean;
+  retryCycle?: number;
+  retryableFailure?: boolean;
+  retryAfterMs?: number;
   reuseGenerated?: boolean;
   workflowScope?: { date?: string; applicationIds?: string[] };
   attempt?: number;

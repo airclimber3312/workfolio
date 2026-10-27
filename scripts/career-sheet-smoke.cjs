@@ -1847,13 +1847,17 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         { key: "fullName", value: "Custom display name" },
         { key: "letterHeading", value: "Profile-specific letter heading" },
       ]);
+    await expect(page.getByRole("navigation", { name: "Profile details", exact: true })).toHaveCount(0);
+    await page.getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Profile", exact: true }).click();
+    await expect(page.getByRole("navigation", { name: "Profile details", exact: true })
+      .getByRole("button", { name: "Template fields", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Contact", exact: true }).click();
     await expect(
       page.getByLabel("Enable profile editing", { exact: true }),
     ).not.toBeChecked();
-    await page
-      .getByRole("button", { name: "Template fields", exact: true })
-      .click();
+    await page.getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Template fields for this profile", exact: true }).click();
     await expect(
       page.getByLabel("Template field value 2", { exact: true }),
     ).toHaveValue("Profile-specific letter heading");
@@ -1896,6 +1900,8 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         filePaths: [html, pdf],
       });
     });
+    await page.getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Profile", exact: true }).click();
     await page.getByRole("button", { name: "Documents", exact: true }).click();
     await page.getByLabel("Enable profile editing", { exact: true }).check();
     await page
@@ -2697,6 +2703,28 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.locator(".native-job-table")).toHaveCount(0);
     await globalSearch.uncheck();
     await expect(page.getByLabel("Job date", { exact: true })).toBeEnabled();
+    const invalidRemoval = page.getByRole("checkbox", {name: "Remove Not Valid jobs", exact: true});
+    await expect(invalidRemoval).toBeChecked();
+    await invalidRemoval.uncheck();
+    await expect(invalidRemoval).not.toBeChecked();
+    await invalidRemoval.check();
+    for (const name of ["Aggressive mode", "Generate only empty / failed results"]) {
+      const option = page.getByRole("checkbox", {name, exact: true});
+      await expect(option).not.toBeChecked();
+      await option.check();
+      await expect(option).toBeChecked();
+      await option.uncheck();
+    }
+    await page.getByRole("navigation").getByRole("button", {name: "Settings", exact: true}).click();
+    await page.getByRole("navigation", {name: "Settings sections"}).getByRole("button", {name: "AI", exact: true}).click();
+    const concurrency = page.getByRole("combobox", {name: "Concurrent career generation tasks", exact: true});
+    await expect(concurrency).toHaveValue("30");
+    await concurrency.selectOption("10");
+    await page.getByRole("button", {name: "Save Poe settings", exact: true}).click();
+    await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(10);
+    await concurrency.selectOption("30");
+    await page.getByRole("button", {name: "Save Poe settings", exact: true}).click();
+    await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(30);
     expect(errors).toEqual([]);
     console.log(
       "PASS: native Sheets IPC/UI with simulated Google transport: two profiles, direct append, common blacklist, stack checkboxes, Info cell edits, date-scoped red deletion, preserved layout. " +
