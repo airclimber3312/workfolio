@@ -39,6 +39,7 @@ export function ProfileEditor({
   choices?: CareerChoices;
   initialSection?: string;
 }) {
+  const fieldsOnly = initialSection === "Template fields";
   const [draft, setDraft] = useState(profile),
     [secret, setSecret] = useState<PrivateProfile>(),
     [section, setSection] = useState(initialSection),
@@ -160,7 +161,10 @@ export function ProfileEditor({
   return (
     <section className="card">
       <div className="native-section-heading">
-        <h2>{profile.preferredName || profile.name} / Profile</h2>
+        <h2>
+          {profile.preferredName || profile.name} /{" "}
+          {fieldsOnly ? "Template fields" : "Profile"}
+        </h2>
         <div className="career-profile-actions">
           <label className="native-check career-edit-toggle">
             <input
@@ -199,28 +203,29 @@ export function ProfileEditor({
           </button>
         </div>
       </div>
-      <nav className="native-profile-tabs">
-        {[
-          "Contact",
-          "Identity",
-          "Experience",
-          "References & history",
-          "Template fields",
-          "Documents",
-          "Options",
-        ].map((v) => (
-          <button
-            key={v}
-            className={section === v ? "active" : ""}
-            onClick={() => {
-              setEditingEnabled(false);
-              setSection(v);
-            }}
-          >
-            {v}
-          </button>
-        ))}
-      </nav>
+      {!fieldsOnly && (
+        <nav className="native-profile-tabs" aria-label="Profile details">
+          {[
+            "Contact",
+            "Identity",
+            "Experience",
+            "References & history",
+            "Documents",
+            "Options",
+          ].map((v) => (
+            <button
+              key={v}
+              className={section === v ? "active" : ""}
+              onClick={() => {
+                setEditingEnabled(false);
+                setSection(v);
+              }}
+            >
+              {v}
+            </button>
+          ))}
+        </nav>
+      )}
 
       <p className="muted">
         Existing Info fields sync to Google Sheets when saved. Additional

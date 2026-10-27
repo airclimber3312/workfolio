@@ -1,5 +1,12 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   CareerBatchSnapshot,
   CareerSnapshot,
@@ -50,6 +57,39 @@ export function CareerWorkspace({
       }),
     );
   const viewKey = mode + ":" + current + ":" + section;
+  const [mountedView, setMountedView] = useState("");
+  const contentReady = mountedView === viewKey;
+  useEffect(() => {
+    // Paint the selected tab and loading state before mounting its editor/table.
+    let timer: ReturnType<typeof setTimeout>;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(
+        () => startTransition(() => setMountedView(viewKey)),
+        0,
+      );
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [viewKey]);
+  const targets = useMemo(
+    () => snapshot?.profiles.filter((p) => selected.includes(p.id)) || [],
+    [snapshot?.profiles, selected],
+  );
+  const currentProfiles = useMemo(
+    () => snapshot?.profiles.filter((p) => p.id === current) || [],
+    [snapshot?.profiles, current],
+  );
+  const targetJobs = useMemo(
+    () =>
+      (batch?.applications || []).filter((a) => selected.includes(a.profileId)),
+    [batch?.applications, selected],
+  );
+  const currentJobs = useMemo(
+    () => (batch?.applications || []).filter((a) => a.profileId === current),
+    [batch?.applications, current],
+  );
   const busy = !!busyViews[viewKey],
     busyView = viewKey,
     loading = busyViews[viewKey] || "",
@@ -197,7 +237,6 @@ export function CareerWorkspace({
   if (!visible) return null;
   if (!snapshot) return <section className="card">Loading profiles...</section>;
   const profile = snapshot.profiles.find((p) => p.id === current),
-    targets = snapshot.profiles.filter((p) => selected.includes(p.id)),
     disabled =
       busy ||
       !!batch?.tasks.some(
@@ -217,10 +256,21 @@ export function CareerWorkspace({
       setCurrent(id);
       const p = snapshot.profiles.find((p) => p.id === id);
       if (p) setLinksDate(profileToday(p));
-      void refresh(
-        nextMode === "batch" || (nextMode === "profile" && section === "links"),
-      );
-    } else void refresh(nextMode === "batch");
+    }
+    const key = nextMode + ":" + (id || currentRef.current) + ":" + section;
+    operationLabels.current.set(
+      key,
+      "Loading " + (nextMode === "profile" ? section : nextMode),
+    );
+    void perform(
+      "",
+      () =>
+        refresh(
+          nextMode === "batch" ||
+            (nextMode === "profile" && section === "links"),
+        ),
+      key,
+    );
   };
   const freshOverview = (id: string) => {
     const key = "profile:" + id + ":overview";
@@ -320,7 +370,7 @@ export function CareerWorkspace({
         className="career-sheet-surface"
         aria-busy={busy && busyView === viewKey}
       >
-        {busy && busyView === viewKey && (
+        {((busy && busyView === viewKey) || !contentReady) && (
           <div
             className="career-sheet-loading"
             role="status"
@@ -328,13 +378,17 @@ export function CareerWorkspace({
           >
             <div className="career-loading-message">
               <span className="career-spinner" />
-              <strong>{loading || "Saving changes..."}</strong>
+              <strong>
+                {!contentReady
+                  ? "Loading tab..."
+                  : loading || "Saving changes..."}
+              </strong>
               <p>This sheet is busy. You can view another tab or profile.</p>
             </div>
           </div>
         )}
         <fieldset className="career-content-lock">
-          {mode === "batch" && (
+          {mode === "batch" && contentReady && (
             <>
               <section className="card">
                 <h3>Profiles included in batch actions</h3>
@@ -387,9 +441,7 @@ export function CareerWorkspace({
               <BatchWorkspace
                 syncOnDateChange={snapshot.config.syncOnDateChange}
                 profiles={targets}
-                applications={(batch?.applications || []).filter((a) =>
-                  selected.includes(a.profileId),
-                )}
+                applications={targetJobs}
                 tasks={batch?.tasks || []}
                 busy={busy}
                 perform={perform}
@@ -400,7 +452,7 @@ export function CareerWorkspace({
               />
             </>
           )}
-          {mode === "shared" && (
+          {mode === "shared" && contentReady && (
             <SharedLists
               profiles={snapshot.profiles}
               choices={choices}
@@ -471,7 +523,11 @@ export function CareerWorkspace({
                     onClick={() => {
                       if (leaveSheetEditor()) {
                         setSection(id);
-                        if (id === "links") void refresh(true);
+                        if (id === "links") {
+                          const key = "profile:" + profile.id + ":links";
+                          operationLabels.current.set(key, "Loading Links");
+                          void perform("", () => refresh(true), key);
+                        }
                       }
                     }}
                   >
@@ -480,24 +536,22 @@ export function CareerWorkspace({
                 ))}
               </nav>
               {profile.syncError && <p role="alert">{profile.syncError}</p>}
-              {section === "links" && (
+              {contentReady && section === "links" && (
                 <SheetJobs
                   syncOnDateChange={snapshot.config.syncOnDateChange}
                   key={profile.id}
                   batchMode={false}
                   selectedDate={linksDate}
                   onDateChange={setLinksDate}
-                  profiles={[profile]}
-                  applications={(batch?.applications || []).filter(
-                    (a) => a.profileId === profile.id,
-                  )}
+                  profiles={currentProfiles}
+                  applications={currentJobs}
                   tasks={batch?.tasks || []}
                   busy={busy}
                   perform={perform}
                   refresh={refresh}
                 />
               )}
-              {section === "overview" && (
+              {contentReady && section === "overview" && (
                 <section className="card">
                   <h3>Overview</h3>
                   {overviewRows[profile.id]?.length ? (
@@ -519,7 +573,7 @@ export function CareerWorkspace({
                   )}
                 </section>
               )}
-              {section === "blacklist" && (
+              {contentReady && section === "blacklist" && (
                 <SheetBlacklists
                   key={profile.id + ":" + editorEpoch}
                   profile={profile}
@@ -529,20 +583,21 @@ export function CareerWorkspace({
                   refresh={refresh}
                 />
               )}
-              {(section === "profile" || section === "fields") && (
-                <ProfileEditor
-                  key={profile.id + ":" + section + ":" + editorEpoch}
-                  profile={profile}
-                  initialSection={
-                    section === "fields" ? "Template fields" : "Contact"
-                  }
-                  choices={choices}
-                  busy={disabled}
-                  perform={perform}
-                  refresh={refresh}
-                />
-              )}
-              {section === "ai" && (
+              {contentReady &&
+                (section === "profile" || section === "fields") && (
+                  <ProfileEditor
+                    key={profile.id + ":" + section + ":" + editorEpoch}
+                    profile={profile}
+                    initialSection={
+                      section === "fields" ? "Template fields" : "Contact"
+                    }
+                    choices={choices}
+                    busy={disabled}
+                    perform={perform}
+                    refresh={refresh}
+                  />
+                )}
+              {contentReady && section === "ai" && (
                 <SheetAI
                   key={profile.id + ":" + editorEpoch}
                   profile={profile}
@@ -552,7 +607,7 @@ export function CareerWorkspace({
                   refresh={refresh}
                 />
               )}
-              {section === "profile" && (
+              {contentReady && section === "profile" && (
                 <button
                   className="native-unlink"
                   disabled={disabled}
@@ -634,6 +689,7 @@ export function CareerWorkspace({
                       {" / "}
                       {t.stage || t.state} ({t.state})
                       {t.attempt ? ` - attempt ${t.attempt}/4` : ""}
+                      {t.retryCycle ? ` - aggressive pass ${t.retryCycle}` : ""}
                     </span>
                     {t.error && <small>{t.error}</small>}
                   </div>

@@ -57,6 +57,24 @@ const {defaults}=require('../dist-electron/shared/schema');
   await expect.poll(()=>page.evaluate(async()=>(await window.desktop.bootstrap()).settings.recordingLiveCaptions)).toBe(true);
   await captions.uncheck();
   await expect.poll(()=>page.evaluate(async()=>(await window.desktop.bootstrap()).settings.recordingLiveCaptions)).toBe(false);
+  const rulesWorkerFile=fs.readdirSync(path.resolve('dist/assets')).find(name=>name.startsWith('jobRules.worker-'));
+  expect(rulesWorkerFile).toBeTruthy();
+  const rulesResult=await page.evaluate(async ({file,count})=>{
+    const worker=new Worker(new URL('./assets/'+file,location.href),{type:'module'});
+    let ticks=0;const timer=setInterval(()=>ticks++,1);
+    try{
+      const result=await new Promise((resolve,reject)=>{
+        worker.onmessage=event=>resolve(event.data);
+        worker.onerror=event=>reject(new Error(event.message));
+        worker.postMessage({profiles:[{id:'rules-load',timezone:'UTC',globalBlacklist:Array.from({length:4000},(_,i)=>'Blocked '+i),blacklist:[],allowedStacks:['React'],stacksConfigured:true}],applications:Array.from({length:count},(_,i)=>({id:'job-'+i,profileId:'rules-load',title:'Engineer '+i,company:i===0?'Blocked 0':'Company '+i,url:'https://example.com/'+i,stack:'React',createdAt:i}))});
+      });
+      return {rows:result.length,first:result[0][1],ticks};
+    }finally{clearInterval(timer);worker.terminate();}
+  },{file:rulesWorkerFile,count:25000});
+  expect(rulesResult.rows).toBe(25000);
+  expect(rulesResult.first).toContain('Blacklisted company');
+  expect(rulesResult.ticks).toBeGreaterThan(0);
+  console.log(`PASS: production browser worker checked ${rulesResult.rows} jobs with 4,000 company restrictions while the renderer timer advanced ${rulesResult.ticks} times.`);
   console.log(`PASS: production career worker read ${count} cached jobs three times in ${Date.now()-start}ms; main-thread maximum heartbeat gap ${Math.round(heartbeat.max)}ms. OS encryption bridge and recording caption disable passed.`);
  }finally{await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -83,6 +83,16 @@ class NativeSheetsFixture {
             values: Array.from(
               { length: range.last - range.first + 1 },
               (_, column) => ({
+                ...(file.tables[range.title][i + range.start]?.__links?.[
+                  range.first + column
+                ]
+                  ? {
+                      hyperlink:
+                        file.tables[range.title][i + range.start].__links[
+                          range.first + column
+                        ],
+                    }
+                  : {}),
                 effectiveFormat:
                   range.first + column === 4 &&
                   file.red[range.title]?.has(i + range.start + 1)
@@ -180,9 +190,26 @@ class NativeSheetsFixture {
               file.tables[title][r.start.rowIndex + i] ??= [];
               row.values.forEach((cell, j) => {
                 const v = cell.userEnteredValue;
+                const formula =
+                  /^=HYPERLINK\("((?:""|[^"])*)"(?:,"((?:""|[^"])*)")?\)$/i.exec(
+                    v?.formulaValue || "",
+                  );
+                const targetRow = file.tables[title][r.start.rowIndex + i];
+                const column = (r.start.columnIndex || 0) + j;
+                if (targetRow.__links) delete targetRow.__links[column];
+                if (formula) {
+                  if (!targetRow.__links)
+                    Object.defineProperty(targetRow, "__links", {
+                      value: {},
+                      configurable: true,
+                    });
+                  targetRow.__links[column] = formula[1].replace(/""/g, '"');
+                }
                 file.tables[title][r.start.rowIndex + i][
                   (r.start.columnIndex || 0) + j
-                ] = v?.numberValue ?? v?.stringValue ?? v?.formulaValue ?? "";
+                ] = formula
+                  ? (formula[2] ?? formula[1]).replace(/""/g, '"')
+                  : (v?.numberValue ?? v?.stringValue ?? v?.formulaValue ?? "");
               });
             });
           } else if (request.repeatCell) {

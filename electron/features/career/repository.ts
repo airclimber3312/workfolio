@@ -467,14 +467,22 @@ export class CareerRepository {
     const r = this.db.connection
       .prepare("SELECT data FROM career_settings WHERE key='config'")
       .get();
-    return { model: r ? String(JSON.parse(String(r.data)).model || "") : "" };
+    const value = r ? JSON.parse(String(r.data)) : {};
+    const concurrency = Number(value.generationConcurrency);
+    return {
+      model: String(value.model || ""),
+      generationConcurrency:
+        Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 50
+          ? concurrency
+          : 30,
+    };
   }
-  saveConfig(value: { model: string }) {
+  saveConfig(value: { model: string; generationConcurrency?: number }) {
     this.db.connection
       .prepare(
         "INSERT INTO career_settings(key,data) VALUES('config',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
       )
-      .run(JSON.stringify(value));
+      .run(JSON.stringify({ ...this.config(), ...value }));
   }
 }
 export function strongPassword() {

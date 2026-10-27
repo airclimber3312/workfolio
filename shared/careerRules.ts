@@ -32,7 +32,10 @@ export function normalizedJobUrl(raw: string) {
 /** Same six rejection rules as the supplied Apps Script, evaluated without spreadsheet recalculation. */
 export function jobRuleReasons(
   profile: CareerProfile,
-  applications: CareerApplication[],
+  applications: Pick<
+    CareerApplication,
+    "id" | "company" | "url" | "title" | "stack" | "excluded" | "createdAt"
+  >[],
 ): Map<string, string[]> {
   const reasons = new Map<string, string[]>(),
     urls = new Set<string>(),
@@ -41,6 +44,13 @@ export function jobRuleReasons(
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: profile.timezone,
   }).format(new Date());
+  const blockedCompanies = new Set([
+    ...profile.globalBlacklist.map(companyKey),
+    ...profile.blacklist
+      .filter((v) => !v.until || v.until >= today)
+      .map((v) => companyKey(v.company)),
+  ]);
+  const allowedStacks = profile.allowedStacks.map((v) => v.toLowerCase());
   for (const a of [...applications].sort(
     (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
   )) {
@@ -55,22 +65,13 @@ export function jobRuleReasons(
     if (url && urls.has(url)) why.push("Duplicate application link");
     if (a.title && a.company && pairs.has(pair))
       why.push("Duplicate job title and company");
-    if (
-      profile.globalBlacklist.some((v) => companyKey(v) === company) ||
-      profile.blacklist.some(
-        (v) =>
-          companyKey(v.company) === company && (!v.until || v.until >= today),
-      )
-    )
-      why.push("Blacklisted company");
+    if (blockedCompanies.has(company)) why.push("Blacklisted company");
     if (company && count > 3)
       why.push("More than three jobs from this company");
     if (
       a.stack &&
       (profile.stacksConfigured || profile.allowedStacks.length) &&
-      !profile.allowedStacks.some((v) =>
-        a.stack.toLowerCase().startsWith(v.toLowerCase()),
-      )
+      !allowedStacks.some((v) => a.stack.toLowerCase().startsWith(v))
     )
       why.push("Resume type is not allowed");
     reasons.set(a.id, why);

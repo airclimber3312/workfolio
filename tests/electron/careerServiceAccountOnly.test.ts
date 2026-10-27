@@ -92,7 +92,7 @@ it("removes legacy Google-user configuration and credentials on startup while pr
             .get()!.data,
         ),
       ),
-    ).toEqual({ model: "fixture-model" });
+    ).toEqual({ model: "fixture-model", generationConcurrency: 30 });
     expect(handlers.get("career:snapshot")!().config).toMatchObject({
       model: "fixture-model",
       poeConfigured: true,
@@ -102,6 +102,24 @@ it("removes legacy Google-user configuration and credentials on startup while pr
       "new-model",
     );
     expect(repo.secret("poe")).toBe("retained-poe-key");
+    expect(
+      handlers.get("career:config")!({
+        model: "new-model",
+        generationConcurrency: 10,
+      }).generationConcurrency,
+    ).toBe(10);
+    expect(
+      handlers.get("career:config")!({ model: "updated-model" })
+        .generationConcurrency,
+    ).toBe(10);
+    expect(new CareerRepository(db).config().generationConcurrency).toBe(10);
+    for (const generationConcurrency of [0, 51, 1.5, "30"])
+      expect(() =>
+        handlers.get("career:config")!({
+          model: "new-model",
+          generationConcurrency,
+        }),
+      ).toThrow();
   } finally {
     seal.mockRestore();
     open.mockRestore();

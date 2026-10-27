@@ -11,11 +11,13 @@ export function PoeSettings({
   const [config, setConfig] = useState<CareerConfig>(),
     [key, setKey] = useState(""),
     [model, setModel] = useState(""),
+    [concurrency, setConcurrency] = useState(30),
     [models, setModels] = useState<string[]>([]);
   useEffect(() => {
     void window.desktop.careerSnapshot().then((s) => {
       setConfig(s.config);
       setModel(s.config.model);
+      setConcurrency(s.config.generationConcurrency ?? 30);
     });
   }, []);
   const save = (remove = false) => {
@@ -23,6 +25,7 @@ export function PoeSettings({
     void run(async () => {
       const next = await window.desktop.careerConfig({
         model,
+        generationConcurrency: concurrency,
         ...(key ? { poeKey: key } : {}),
         removePoe: remove,
       });
@@ -63,6 +66,26 @@ export function PoeSettings({
             onChange={setModel}
             placeholder="Select a text model"
           />
+        </label>
+        <label>
+          Concurrent career generation tasks
+          <select
+            aria-label="Concurrent career generation tasks"
+            value={concurrency}
+            onChange={(e) => setConcurrency(Number(e.target.value))}
+          >
+            {[...new Set([1, 5, 10, 15, 20, 25, 30, 40, 50, concurrency])]
+              .sort((a, b) => a - b)
+              .map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+          </select>
+          <small>
+            Shared across profiles, salary and resume/cover-letter tasks.
+            Default: 30. Applies to the next batch.
+          </small>
         </label>
       </div>
       <div className="button-row">

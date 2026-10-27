@@ -81,6 +81,30 @@ export function registerCareerBatch(
   const applicationsFor = (id: string, omitDescription = false) =>
     ops.applications?.(id, omitDescription) ||
     repo.applications(id, omitDescription);
+  const needsGeneration = (
+    id: string,
+    app: CareerApplication,
+    kind: "salary" | "tailor",
+  ) => {
+    if (app.processingStatus === "Not Valid") return false;
+    const previous = [...tasks]
+      .reverse()
+      .find(
+        (task) =>
+          task.profileId === id &&
+          task.applicationId === app.id &&
+          task.action === kind,
+      );
+    const missing =
+      kind === "salary"
+        ? !(app.salaryText.trim() || app.salaryMin || app.salaryMax)
+        : !app.resumeUrl.trim() || !app.coverUrl.trim();
+    return (
+      missing ||
+      previous?.state === "Error" ||
+      (app.processingStatus === "Failed" && previous?.state !== "Done")
+    );
+  };
   const saveChecked = async (id: string, app: CareerApplication) => {
     await ops.prepared?.(id, app);
     const located = ops.prepared ? repo.application(id, app.id) : app;
@@ -211,6 +235,10 @@ export function registerCareerBatch(
               )) {
                 task.state = "Error";
                 task.stage = "Status sync failed";
+                task.retryableFailure = canRetryGeneration(error);
+                task.retryAfterMs = (
+                  error as { retryAfterMs?: number }
+                ).retryAfterMs;
                 task.error = "Status sync failed: " + (error as Error).message;
               }
             }
@@ -359,6 +387,8 @@ export function registerCareerBatch(
     controller = new AbortController();
     const touched = new Set<CareerBatchTask>();
     const syncedTasks = new Set<string>();
+    // Keep successfully prepared workflow scopes independently of mutable task states.
+    const preparedWorkflows = new Map<string, CareerBatchTask>();
     const finishGenerationGroup = async (
       id: string,
       kind: "salary" | "tailor",
@@ -421,6 +451,7 @@ export function registerCareerBatch(
                   ? "Error"
                   : savedStates.get(t.id)!;
               t.stage = "Results sync failed";
+              t.retryableFailure = canRetryGeneration(error);
               if (t.state !== "Not Valid")
                 t.error =
                   "Results saved locally; Google Sheets sync failed: " +
@@ -466,91 +497,140 @@ export function registerCareerBatch(
     try {
       // A worker claims a task synchronously before awaiting. Salary and documents
       // are independent tasks, including when they belong to the same job.
-      await Promise.all(
-        Array.from({ length: 50 }, async () => {
-          while (true) {
-            const t = tasks.find((item) => item.state === "Queued");
-            if (!t) {
-              if (!active) return;
-              await new Promise<void>((resolve) => waiters.add(resolve));
-              continue;
-            }
-            if (cancelled) {
-              t.state = "Cancelled";
-              persist();
-              continue;
-            }
-            t.state = "Running";
-            touched.add(t);
-            active++;
-            const progress = (stage: string) => {
-              t.stage = stage;
-              persist();
-            };
-            progress(
-              t.action === "salary"
-                ? "Generating salary"
-                : "Starting " + t.action,
-            );
-            const context = contextFor(t.profileId, t.applicationId);
-            try {
-              const retryable = ["salary", "tailor", "workflow"].includes(
-                t.action,
-              );
-              for (let attempt = 1; attempt <= (retryable ? 4 : 1); attempt++) {
-                t.attempt = attempt;
-                persist();
+      while (true) {
+        await Promise.all(
+          Array.from(
+            { length: repo.config().generationConcurrency },
+            async () => {
+              while (true) {
+                const t = tasks.find((item) => item.state === "Queued");
+                if (!t) {
+                  if (!active) return;
+                  await new Promise<void>((resolve) => waiters.add(resolve));
+                  continue;
+                }
+                if (cancelled) {
+                  t.state = "Cancelled";
+                  persist();
+                  continue;
+                }
+                t.state = "Running";
+                touched.add(t);
+                active++;
+                const progress = (stage: string) => {
+                  t.stage = stage;
+                  persist();
+                };
+                progress(
+                  t.action === "salary"
+                    ? "Generating salary"
+                    : "Starting " + t.action,
+                );
+                const context = contextFor(t.profileId, t.applicationId);
                 try {
-                  context.logResponse = (body, status) =>
-                    ops.responseLogger?.(
-                      t.profileId,
-                      t.applicationId,
-                      t.action === "salary" ? "salary" : "documents",
-                      attempt,
-                      body,
-                      status,
-                    ) || Promise.resolve();
-                  await generationControl.run(context, async () => {
-                    const signal = context.signal;
-                    signal.throwIfAborted();
-                    if (
-                      t.applicationId &&
-                      ["salary", "tailor"].includes(t.action)
-                    ) {
-                      const app = repo.application(
-                        t.profileId,
-                        t.applicationId,
-                        true,
-                      );
-                      if (app.processingStatus === "Not Valid")
-                        throw new CareerNotValidError(app.error || undefined);
-                    }
-                    if (t.action === "workflow") {
-                      progress("Refreshing Links before generation");
-                      const scope = t.workflowScope || {};
-                      const originals = applicationsFor(
-                        t.profileId,
-                        true,
-                      ).filter(
-                        (a) =>
-                          !scope.applicationIds ||
-                          scope.applicationIds.includes(a.id),
-                      );
-                      const dates = scope.date
-                        ? [scope.date]
-                        : [...new Set(originals.map((a) => a.date))];
-                      await ops.locked(t.profileId, async () => {
+                  const retryable = ["salary", "tailor", "workflow"].includes(
+                    t.action,
+                  );
+                  for (
+                    let attempt = 1;
+                    attempt <= (retryable ? 4 : 1);
+                    attempt++
+                  ) {
+                    t.attempt = attempt;
+                    persist();
+                    try {
+                      context.logResponse = (body, status) =>
+                        ops.responseLogger?.(
+                          t.profileId,
+                          t.applicationId,
+                          t.action === "salary" ? "salary" : "documents",
+                          attempt,
+                          body,
+                          status,
+                        ) || Promise.resolve();
+                      await generationControl.run(context, async () => {
+                        const signal = context.signal;
                         signal.throwIfAborted();
-                        if (ops.syncDate && dates.length)
-                          for (const date of dates) {
+                        if (
+                          t.applicationId &&
+                          ["salary", "tailor"].includes(t.action)
+                        ) {
+                          const app = repo.application(
+                            t.profileId,
+                            t.applicationId,
+                            true,
+                          );
+                          if (app.processingStatus === "Not Valid")
+                            throw new CareerNotValidError(
+                              app.error || undefined,
+                            );
+                        }
+                        if (t.action === "workflow") {
+                          progress("Refreshing Links before generation");
+                          const scope = t.workflowScope || {};
+                          const originals = applicationsFor(
+                            t.profileId,
+                            true,
+                          ).filter(
+                            (a) =>
+                              !scope.applicationIds ||
+                              scope.applicationIds.includes(a.id),
+                          );
+                          const dates = scope.date
+                            ? [scope.date]
+                            : [...new Set(originals.map((a) => a.date))];
+                          await ops.locked(t.profileId, async () => {
                             signal.throwIfAborted();
-                            await ops.syncDate(t.profileId, date);
-                          }
-                        else await ops.sync(t.profileId);
-                        signal.throwIfAborted();
-                        if (ops.removeRed) {
-                          progress("Removing red rows before generation");
-                          const candidates = applicationsFor(
+                            if (ops.syncDate && dates.length)
+                              for (const date of dates) {
+                                signal.throwIfAborted();
+                                await ops.syncDate(t.profileId, date);
+                              }
+                            else await ops.sync(t.profileId);
+                            signal.throwIfAborted();
+                            if (ops.removeRed) {
+                              progress("Removing red rows before generation");
+                              const candidates = applicationsFor(
+                                t.profileId,
+                                true,
+                              ).filter(
+                                (a) =>
+                                  (!scope.date || a.date === scope.date) &&
+                                  (!scope.applicationIds ||
+                                    scope.applicationIds.includes(a.id)),
+                              );
+                              await ops.removeRed(
+                                t.profileId,
+                                candidates.map((a) => a.id),
+                                progress,
+                              );
+                            }
+                            const invalid = applicationsFor(
+                              t.profileId,
+                              true,
+                            ).filter(
+                              (a) =>
+                                a.processingStatus === "Not Valid" &&
+                                (!scope.date || a.date === scope.date) &&
+                                (!scope.applicationIds ||
+                                  scope.applicationIds.includes(a.id)),
+                            );
+                            if (
+                              invalid.length &&
+                              ops.remove &&
+                              t.removeNotValid !== false
+                            ) {
+                              progress(
+                                "Removing Not Valid jobs before generation",
+                              );
+                              await ops.remove(
+                                t.profileId,
+                                invalid.map((a) => a.id),
+                              );
+                            }
+                          });
+                          signal.throwIfAborted();
+                          const fresh = applicationsFor(
                             t.profileId,
                             true,
                           ).filter(
@@ -559,220 +639,234 @@ export function registerCareerBatch(
                               (!scope.applicationIds ||
                                 scope.applicationIds.includes(a.id)),
                           );
-                          await ops.removeRed(
+                          preparedWorkflows.set(t.id, t);
+                          if (!fresh.length) {
+                            progress(
+                              "No jobs remain after refreshing Links and removing red rows",
+                            );
+                            return;
+                          }
+                          const planned = fresh
+                            .filter(
+                              (app) => app.processingStatus !== "Not Valid",
+                            )
+                            .flatMap((app) =>
+                              (["salary", "tailor"] as const)
+                                .filter(
+                                  (kind) =>
+                                    !t.onlyMissingOrFailed ||
+                                    needsGeneration(t.profileId, app, kind),
+                                )
+                                .map((action) => ({ app, action })),
+                            );
+                          const keys = new Set(fresh.map((a) => a.id));
+                          tasks = tasks.filter(
+                            (other) =>
+                              !(
+                                other.profileId === t.profileId &&
+                                keys.has(other.applicationId) &&
+                                ["salary", "tailor"].includes(other.action) &&
+                                !["Queued", "Running"].includes(other.state)
+                              ),
+                          );
+                          for (const app of fresh)
+                            currentJobs.add(t.profileId + ":" + app.id);
+                          for (const { app, action } of planned)
+                            tasks.push({
+                              id: randomUUID(),
+                              profileId: t.profileId,
+                              applicationId: app.id,
+                              action,
+                              aggressive: t.aggressive,
+                              state: "Queued",
+                              error: "",
+                            });
+                          persist();
+                          wakeWorkers();
+                        } else if (t.action === "salary")
+                          await ops.salary(
                             t.profileId,
-                            candidates.map((a) => a.id),
+                            t.applicationId,
+                            signal,
                             progress,
                           );
-                        }
-                        const invalid = applicationsFor(
-                          t.profileId,
-                          true,
-                        ).filter(
-                          (a) =>
-                            a.processingStatus === "Not Valid" &&
-                            (!scope.date || a.date === scope.date) &&
-                            (!scope.applicationIds ||
-                              scope.applicationIds.includes(a.id)),
-                        );
-                        if (invalid.length && ops.remove) {
-                          progress("Removing Not Valid jobs before generation");
-                          await ops.remove(
+                        else if (t.action === "tailor") {
+                          const result = await ops.generate(
                             t.profileId,
-                            invalid.map((a) => a.id),
+                            t.applicationId,
+                            signal,
+                            progress,
+                            (t.attempt || 1) > 1 || t.reuseGenerated,
                           );
-                        }
-                      });
-                      signal.throwIfAborted();
-                      const fresh = applicationsFor(t.profileId, true).filter(
-                        (a) =>
-                          (!scope.date || a.date === scope.date) &&
-                          (!scope.applicationIds ||
-                            scope.applicationIds.includes(a.id)),
-                      );
-                      if (!fresh.length) {
-                        progress(
-                          "No jobs remain after refreshing Links and removing red rows",
-                        );
-                        return;
-                      }
-                      const keys = new Set(fresh.map((a) => a.id));
-                      tasks = tasks.filter(
-                        (other) =>
-                          !(
-                            other.profileId === t.profileId &&
-                            keys.has(other.applicationId) &&
-                            ["salary", "tailor"].includes(other.action) &&
-                            !["Queued", "Running"].includes(other.state)
-                          ),
-                      );
-                      for (const app of fresh)
-                        currentJobs.add(t.profileId + ":" + app.id);
-                      for (const app of fresh)
-                        for (const action of ["salary", "tailor"] as const)
-                          tasks.push({
-                            id: randomUUID(),
-                            profileId: t.profileId,
-                            applicationId: app.id,
-                            action,
-                            state: "Queued",
-                            error: "",
+                          if (result.syncError)
+                            throw new Error(
+                              "Documents saved; " + result.syncError,
+                            );
+                        } else if (t.action === "prepare")
+                          await ops.locked(t.profileId, async () => {
+                            const result = await validateApplication(
+                              repo.profile(t.profileId),
+                              repo.application(t.profileId, t.applicationId),
+                            );
+                            signal.throwIfAborted();
+                            await saveChecked(t.profileId, result);
+                            if (result.validity !== "Valid")
+                              throw new Error(result.validityReason);
                           });
-                      persist();
-                      wakeWorkers();
-                    } else if (t.action === "salary")
-                      await ops.salary(
-                        t.profileId,
-                        t.applicationId,
-                        signal,
-                        progress,
-                      );
-                    else if (t.action === "tailor") {
-                      const result = await ops.generate(
-                        t.profileId,
-                        t.applicationId,
-                        signal,
-                        progress,
-                        (t.attempt || 1) > 1 || t.reuseGenerated,
-                      );
-                      if (result.syncError)
-                        throw new Error("Documents saved; " + result.syncError);
-                    } else if (t.action === "prepare")
-                      await ops.locked(t.profileId, async () => {
-                        const result = await validateApplication(
-                          repo.profile(t.profileId),
-                          repo.application(t.profileId, t.applicationId),
-                        );
-                        signal.throwIfAborted();
-                        await saveChecked(t.profileId, result);
-                        if (result.validity !== "Valid")
-                          throw new Error(result.validityReason);
+                        else
+                          await ops.locked(t.profileId, () =>
+                            ops.sync(t.profileId),
+                          );
                       });
-                    else
-                      await ops.locked(t.profileId, () =>
-                        ops.sync(t.profileId),
+                      break;
+                    } catch (error) {
+                      if (
+                        cancelled ||
+                        context.signal.aborted ||
+                        !canRetryGeneration(error) ||
+                        !retryable ||
+                        attempt === 4
+                      )
+                        throw error;
+                      progress(
+                        "Retry " +
+                          attempt +
+                          "/3 after: " +
+                          (error as Error).message.slice(0, 180),
                       );
-                  });
-                  break;
+                      await waitGenerationRetry(error, attempt, context.signal);
+                    }
+                  }
+                  // A parallel task may have invalidated this job while an operation ignored cancellation.
+                  context.signal.throwIfAborted();
+                  if (
+                    t.applicationId &&
+                    ["salary", "tailor"].includes(t.action)
+                  ) {
+                    const live = repo.application(
+                      t.profileId,
+                      t.applicationId,
+                      true,
+                    );
+                    if (live.processingStatus === "Not Valid")
+                      throw new CareerNotValidError(live.error || undefined);
+                  }
+                  t.state =
+                    t.action === "workflow" && preparedWorkflows.has(t.id)
+                      ? "Running"
+                      : "Done";
+                  t.retryableFailure = false;
+                  t.error = "";
+                  t.stage =
+                    t.action === "workflow"
+                      ? t.stage?.startsWith("No jobs")
+                        ? t.stage
+                        : "Links refreshed; generating and syncing results"
+                      : "Saved";
                 } catch (error) {
                   if (
-                    cancelled ||
-                    context.signal.aborted ||
-                    !canRetryGeneration(error) ||
-                    !retryable ||
-                    attempt === 4
-                  )
-                    throw error;
-                  progress(
-                    "Retry " +
-                      attempt +
-                      "/3 after: " +
-                      (error as Error).message.slice(0, 180),
-                  );
-                  await waitGenerationRetry(error, attempt, context.signal);
-                }
-              }
-              // A parallel task may have invalidated this job while an operation ignored cancellation.
-              context.signal.throwIfAborted();
-              if (t.applicationId && ["salary", "tailor"].includes(t.action)) {
-                const live = repo.application(
-                  t.profileId,
-                  t.applicationId,
-                  true,
-                );
-                if (live.processingStatus === "Not Valid")
-                  throw new CareerNotValidError(live.error || undefined);
-              }
-              t.state = "Done";
-              t.error = "";
-              t.stage =
-                t.action === "workflow"
-                  ? t.stage?.startsWith("No jobs")
-                    ? t.stage
-                    : "Links refreshed; red and Not Valid rows removed"
-                  : "Saved";
-            } catch (error) {
-              if (
-                isCareerNotValid(error) ||
-                isCareerNotValid(context.signal.reason)
-              ) {
-                t.state = "Not Valid";
-                t.error = (
-                  (isCareerNotValid(context.signal.reason)
-                    ? context.signal.reason
-                    : error) as Error
-                ).message;
-                t.stage = "Not Valid";
-                jobControllers
-                  .get(t.profileId + ":" + t.applicationId)
-                  ?.abort(error);
-                for (const other of tasks)
-                  if (
-                    other !== t &&
-                    other.profileId === t.profileId &&
-                    other.applicationId === t.applicationId &&
-                    ["Queued", "Done", "Error", "Cancelled"].includes(
-                      other.state,
-                    )
+                    isCareerNotValid(error) ||
+                    isCareerNotValid(context.signal.reason)
                   ) {
-                    other.state = "Not Valid";
-                    other.error = t.error;
-                    other.stage = "Not Valid";
+                    t.state = "Not Valid";
+                    t.error = (
+                      (isCareerNotValid(context.signal.reason)
+                        ? context.signal.reason
+                        : error) as Error
+                    ).message;
+                    t.stage = "Not Valid";
+                    jobControllers
+                      .get(t.profileId + ":" + t.applicationId)
+                      ?.abort(error);
+                    for (const other of tasks)
+                      if (
+                        other !== t &&
+                        other.profileId === t.profileId &&
+                        other.applicationId === t.applicationId &&
+                        ["Queued", "Done", "Error", "Cancelled"].includes(
+                          other.state,
+                        )
+                      ) {
+                        other.state = "Not Valid";
+                        other.error = t.error;
+                        other.stage = "Not Valid";
+                      }
+                  } else {
+                    t.retryableFailure = canRetryGeneration(error);
+                    t.retryAfterMs = (
+                      error as { retryAfterMs?: number }
+                    ).retryAfterMs;
+                    t.state =
+                      cancelled ||
+                      context.signal.aborted ||
+                      (error as Error).name === "AbortError"
+                        ? "Cancelled"
+                        : "Error";
+                    t.error =
+                      t.state === "Cancelled"
+                        ? stopReason || "Cancelled"
+                        : (error as Error).message.slice(0, 2000);
+                    t.stage = t.state;
                   }
-              } else {
-                t.state =
-                  cancelled ||
-                  context.signal.aborted ||
-                  (error as Error).name === "AbortError"
-                    ? "Cancelled"
-                    : "Error";
-                t.error =
-                  t.state === "Cancelled"
-                    ? stopReason || "Cancelled"
-                    : (error as Error).message.slice(0, 2000);
-                t.stage = t.state;
+                }
+                persist();
+                if (["salary", "tailor"].includes(t.action))
+                  await finishGenerationGroup(
+                    t.profileId,
+                    t.action as "salary" | "tailor",
+                  );
+                active--;
+                wakeWorkers();
               }
-            }
-            persist();
-            if (["salary", "tailor"].includes(t.action))
-              await finishGenerationGroup(
-                t.profileId,
-                t.action as "salary" | "tailor",
-              );
-            active--;
-            wakeWorkers();
-          }
-        }),
-      );
-      await flushStatuses();
-      for (const workflow of [...touched].filter(
-        (t) => t.action === "workflow" && t.state === "Done",
-      )) {
-        const scope = workflow.workflowScope || {};
-        const invalid = applicationsFor(workflow.profileId, true).filter(
-          (a) =>
-            a.processingStatus === "Not Valid" &&
-            (!scope.date || a.date === scope.date) &&
-            (!scope.applicationIds || scope.applicationIds.includes(a.id)),
+            },
+          ),
         );
-        if (invalid.length && ops.remove && !cancelled) {
-          try {
-            workflow.stage = "Removing Not Valid results";
-            persist();
-            await ops.locked(workflow.profileId, () =>
-              ops.remove!(
-                workflow.profileId,
-                invalid.map((a) => a.id),
-              ),
-            );
-            workflow.stage = "Links refreshed; red and Not Valid rows removed";
-          } catch (error) {
-            workflow.state = "Error";
-            workflow.error =
-              "Not Valid cleanup failed: " + (error as Error).message;
-          }
+        await flushStatuses();
+        const repeat = tasks.filter(
+          (task) =>
+            task.aggressive &&
+            task.retryableFailure &&
+            task.state === "Error" &&
+            ["salary", "tailor"].includes(task.action),
+        );
+        if (cancelled || !repeat.length) break;
+        for (const task of repeat) {
+          task.retryCycle = (task.retryCycle || 0) + 1;
+          task.state = "Queued";
+          task.stage = "Waiting for aggressive retry pass " + task.retryCycle;
         }
+        persist();
+        try {
+          await waitGenerationRetry(
+            {
+              retryAfterMs: Math.max(
+                ...repeat.map((task) =>
+                  Math.max(
+                    task.retryAfterMs || 0,
+                    Math.min(
+                      30000,
+                      1000 * 2 ** Math.min((task.retryCycle || 1) - 1, 5),
+                    ),
+                  ),
+                ),
+              ),
+            },
+            1,
+            controller.signal,
+          );
+        } catch (error) {
+          if (cancelled || controller.signal.aborted) break;
+          throw error;
+        }
+        for (const task of repeat) {
+          if (task.state !== "Queued") continue;
+          task.error = "";
+          task.reuseGenerated = true;
+          syncedTasks.delete(task.id);
+        }
+        persist();
       }
+      await flushStatuses();
       // Verify only the touched rows, after all their independent writes finish.
       if (!cancelled && ops.reconcile) {
         const completed = [...touched].filter(
@@ -806,6 +900,87 @@ export function registerCareerBatch(
           persist();
         }
       }
+      // Cleanup is the final workflow step, after BOTH result groups and readbacks.
+      // Task outcomes remain authoritative if a sheet readback contained an older status.
+      await flushStatuses();
+      for (const workflow of preparedWorkflows.values()) {
+        if (cancelled) {
+          workflow.state = "Cancelled";
+          workflow.stage = "Cancelled";
+          persist();
+          continue;
+        }
+        if (!ops.remove || workflow.removeNotValid === false) {
+          workflow.state = "Done";
+          workflow.stage =
+            workflow.removeNotValid === false
+              ? "Workflow complete; Not Valid rows retained"
+              : "Workflow complete";
+          persist();
+          continue;
+        }
+        const scope = workflow.workflowScope || {};
+        const rejected = new Set(
+          tasks
+            .filter(
+              (task) =>
+                task.profileId === workflow.profileId &&
+                task.state === "Not Valid",
+            )
+            .map((task) => task.applicationId),
+        );
+        const invalid = applicationsFor(workflow.profileId, true).filter(
+          (app) =>
+            (app.processingStatus === "Not Valid" ||
+              rejected.has(app.id) ||
+              desiredStatuses.get(workflow.profileId + ":" + app.id)
+                ?.processingStatus === "Not Valid") &&
+            (!scope.date || app.date === scope.date) &&
+            (!scope.applicationIds || scope.applicationIds.includes(app.id)),
+        );
+        if (!invalid.length) {
+          workflow.state = "Done";
+          workflow.stage = "Workflow complete";
+          persist();
+          continue;
+        }
+        workflow.stage = "Removing Not Valid results";
+        persist();
+        try {
+          await retryGenerationOperation(
+            () =>
+              ops.locked(workflow.profileId, async () => {
+                const keys = invalid.map((app) => app.id);
+                const live = new Set(
+                  applicationsFor(workflow.profileId, true).map(
+                    (app) => app.id,
+                  ),
+                );
+                const remaining = keys.filter((key) => live.has(key));
+                if (remaining.length)
+                  await ops.remove!(workflow.profileId, remaining);
+                const after = new Set(
+                  applicationsFor(workflow.profileId, true).map(
+                    (app) => app.id,
+                  ),
+                );
+                if (keys.some((key) => after.has(key)))
+                  throw new Error(
+                    "Not Valid rows were not removed from Google Sheets. Refresh this date and retry the workflow.",
+                  );
+              }),
+            controller.signal,
+          );
+          workflow.state = "Done";
+          workflow.stage = "Workflow complete; Not Valid results removed";
+        } catch (error) {
+          workflow.state = "Error";
+          workflow.stage = "Not Valid cleanup failed";
+          workflow.error =
+            "Not Valid cleanup failed: " + (error as Error).message;
+        }
+        persist();
+      }
     } finally {
       await flushStatuses();
       running = false;
@@ -834,6 +1009,9 @@ export function registerCareerBatch(
           .regex(/^\d{4}-\d{2}-\d{2}$/)
           .optional(),
         allForDate: z.boolean().optional(),
+        aggressive: z.boolean().optional(),
+        onlyMissingOrFailed: z.boolean().optional(),
+        removeNotValid: z.boolean().optional(),
       })
       .optional()
       .parse(scopeValue);
@@ -884,7 +1062,19 @@ export function registerCareerBatch(
             "Not Valid"
         )
           continue;
+        if (
+          scope?.onlyMissingOrFailed &&
+          applicationId &&
+          ["salary", "tailor"].includes(operation) &&
+          !needsGeneration(
+            profileId,
+            repo.application(profileId, applicationId, true),
+            operation as "salary" | "tailor",
+          )
+        )
+          continue;
         pending.push({
+          aggressive: scope?.aggressive,
           id: randomUUID(),
           profileId,
           applicationId,
@@ -948,6 +1138,9 @@ export function registerCareerBatch(
             profileId: id,
             applicationId: "",
             action: "workflow",
+            aggressive: scope?.aggressive,
+            onlyMissingOrFailed: scope?.onlyMissingOrFailed,
+            removeNotValid: scope?.removeNotValid,
             state: "Queued",
             error: "",
             workflowScope: {
@@ -966,7 +1159,7 @@ export function registerCareerBatch(
             add(id, app.id, mode);
       if (!pending.length)
         throw new Error(
-          "These job operations are already queued or running, or no job rows are selected.",
+          "No eligible empty/failed jobs remain, or these operations are already queued or running.",
         );
     }
     for (const task of pending)

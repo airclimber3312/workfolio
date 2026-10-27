@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useJobRules } from "./useJobRules";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDownWideNarrow } from "lucide-react";
 import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
@@ -7,7 +8,7 @@ import {
   type CareerBatchTask,
   type CareerProfile,
 } from "../../../../shared/career";
-import { isHttpsJobLink, jobRuleReasons } from "../../../../shared/careerRules";
+import { isHttpsJobLink } from "../../../../shared/careerRules";
 import { displayDate, profileToday } from "../../../../shared/careerWorkbook";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
 import { importResultMessage } from "../../../../shared/careerImport";
@@ -60,6 +61,9 @@ export function SheetJobs({
     [editing, setEditing] = useState<CareerApplication>(),
     [editingOriginal, setEditingOriginal] = useState<CareerApplication>(),
     [onlyFailed, setOnlyFailed] = useState(false),
+    [aggressive, setAggressive] = useState(false),
+    [removeNotValid, setRemoveNotValid] = useState(true),
+    [onlyMissingOrFailed, setOnlyMissingOrFailed] = useState(false),
     [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc"),
     [page, setPage] = useState(0),
     [importErrors, setImportErrors] = useState<string[]>([]),
@@ -88,19 +92,8 @@ export function SheetJobs({
     setLocalDate(value);
     onDateChange?.(value);
   };
-  const ids = profiles.map((p) => p.id),
-    rules = useMemo(
-      () =>
-        new Map(
-          profiles.flatMap((p) => [
-            ...jobRuleReasons(
-              p,
-              applications.filter((a) => a.profileId === p.id),
-            ),
-          ]),
-        ),
-      [profiles, applications],
-    );
+  const ids = profiles.map((p) => p.id);
+  const rules = useJobRules(profiles, applications);
   const searchKey = ids.join("|") + "\n" + query.trim().toLowerCase();
   const currentSearch =
     searchResult?.key === searchKey ? searchResult : undefined;
@@ -262,12 +255,17 @@ export function SheetJobs({
         failed ? "retry" : action,
         ids,
         [...new Set(targets)],
-        action === "workflow" && !failed
-          ? {
-              date: searchAcrossDates ? undefined : date || undefined,
-              allForDate: !searchAcrossDates && !selected.length && !!date,
-            }
-          : undefined,
+        {
+          aggressive,
+          removeNotValid,
+          onlyMissingOrFailed: failed ? false : onlyMissingOrFailed,
+          ...(action === "workflow" && !failed
+            ? {
+                date: searchAcrossDates ? undefined : date || undefined,
+                allForDate: !searchAcrossDates && !selected.length && !!date,
+              }
+            : {}),
+        },
       );
       await refresh();
     });
@@ -297,7 +295,12 @@ export function SheetJobs({
           "workflow",
           targets,
           result.applications,
-          { date: date || undefined },
+          {
+            date: date || undefined,
+            aggressive,
+            onlyMissingOrFailed,
+            removeNotValid,
+          },
         );
     }
     await refresh();
@@ -411,6 +414,38 @@ export function SheetJobs({
                 Cancel generation
               </button>
             </div>
+          )}
+          <div className="button-row">
+            <label className="native-check">
+              <input
+                type="checkbox"
+                checked={aggressive}
+                onChange={(e) => setAggressive(e.target.checked)}
+              />
+              Aggressive mode
+            </label>
+            <label className="native-check">
+              <input
+                type="checkbox"
+                checked={removeNotValid}
+                onChange={(e) => setRemoveNotValid(e.target.checked)}
+              />
+              Remove Not Valid jobs
+            </label>
+            <label className="native-check">
+              <input
+                type="checkbox"
+                checked={onlyMissingOrFailed}
+                onChange={(e) => setOnlyMissingOrFailed(e.target.checked)}
+              />
+              Generate only empty / failed results
+            </label>
+          </div>
+          {aggressive && (
+            <p className="muted">
+              Repeats failed recoverable jobs after each pass until they succeed
+              or you cancel. Not Valid and permanent errors are excluded.
+            </p>
           )}
           <div className="button-row">
             <button
