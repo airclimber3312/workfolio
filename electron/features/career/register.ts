@@ -331,6 +331,33 @@ export function registerCareer(
       sheet: id ? sheets.summary(id) : undefined,
     };
   });
+  const sharedSetupKey = (id: string) => "shared-lists:pending:" + id;
+  const syncSharedLists = async (id: string) => {
+    const pending = db.connection
+      .prepare("SELECT 1 FROM career_settings WHERE key=?")
+      .get(sharedSetupKey(id));
+    await sheets.writeCommon(
+      id,
+      repo.globalBlacklist(),
+      repo.commonTemporaryBlacklist() ?? [],
+    );
+    db.connection
+      .prepare("DELETE FROM career_settings WHERE key=?")
+      .run(sharedSetupKey(id));
+    if (pending) repo.saveProfile({ ...repo.profile(id), syncError: "" });
+  };
+  handle("career:shared-lists:sync", (value) => {
+    const id = uuid.parse(value);
+    repo.profile(id);
+    if (
+      batch.active(id) ||
+      [...directGenerations].some((key) => key.startsWith(id + ":"))
+    )
+      throw new Error(
+        "Wait for this profile's generation to finish before syncing shared lists.",
+      );
+    return locked(id, () => syncSharedLists(id));
+  });
   handle("career:profile:save", async (value, privateValue) => {
     const secret =
       privateValue === undefined
@@ -382,6 +409,7 @@ export function registerCareer(
         };
         const keys = Object.keys(fields).filter(
           (k) =>
+            k === "ethnicity" ||
             JSON.stringify(p[fields[k]]) !== JSON.stringify(old[fields[k]]),
         );
         const previousSecret = repo.privateProfile(p.id);
@@ -391,7 +419,7 @@ export function registerCareer(
             JSON.stringify(secret) !== JSON.stringify(previousSecret)) ||
           p.birthdaySyncFormat !== old.birthdaySyncFormat
         ) {
-          const expected = await sheets.readInfo(p.id),
+          const expected = await sheets.readInfo(p.id, true),
             rows = expected.map((row) => [...row]);
           for (const row of rows) {
             const label = (row[0] || "")
@@ -437,9 +465,30 @@ export function registerCareer(
         }
       }
       repo.saveProfile(p, secret);
+      const connecting = !old || old.sheetId !== p.sheetId;
+      if (connecting)
+        db.connection
+          .prepare(
+            "INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+          )
+          .run(sharedSetupKey(p.id), JSON.stringify(p.sheetId));
+      const pendingShared = db.connection
+        .prepare("SELECT data FROM career_settings WHERE key=?")
+        .get(sharedSetupKey(p.id));
       try {
-        if (!old || old.sheetId !== p.sheetId)
+        if (connecting || pendingShared) {
+          await syncSharedLists(p.id);
+          const info = await sheets.readInfo(p.id, true);
+          const rows = info.map((row) =>
+            (row[0] || "").toLowerCase().replace(/[^a-z0-9]/g, "") ===
+            "ethnicity"
+              ? [row[0], p.ethnicity]
+              : [...row],
+          );
+          if (JSON.stringify(rows) !== JSON.stringify(info))
+            await sheets.writeInfo(p.id, rows, info, p.birthdaySyncFormat);
           await sheets.syncDate(p.id, profileToday(p));
+        }
       } catch (error) {
         repo.saveProfile({
           ...repo.profile(p.id),

@@ -122,6 +122,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
             ["Custom field:", "Keep this value"],
             ["SSN:", "0059"],
             ["DOB:", "09/11"],
+            ["Ethnicity:", ""],
           ],
         };
       for (const name of ["Alpha", "Beta"]) {
@@ -174,6 +175,13 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         exact: true,
       }),
     ).toHaveCount(0);
+      await app.evaluate(({app}) => {
+      const require=process.mainModule.require.bind(process.mainModule), path=require("node:path");
+      const {WorkspaceDatabase}=require(path.join(app.getAppPath(),"dist-electron/electron/infrastructure/database"));
+      const {CareerRepository}=require(path.join(app.getAppPath(),"dist-electron/electron/features/career/repository"));
+      const db=new WorkspaceDatabase(app.getPath("userData")), repo=new CareerRepository(db);
+      repo.setGlobalBlacklist(["Saved common"]); repo.setCommonTemporaryBlacklist(["Saved temporary"]); db.close();
+    });
     for (const name of ["Alpha", "Beta"]) {
       await page
         .getByRole("button", { name: "Link profile", exact: true })
@@ -217,6 +225,18 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         .click();
       await expect(page.locator(".native-profile-dialog")).toHaveCount(0);
     }
+    expect(await app.evaluate(() => ["Alpha","Beta"].map(name => globalThis.sheetFixture.tables[name][name+" - Blacklist"][2].slice(0,5)))).toEqual([
+      ["Saved common","Saved temporary","Temp Co","","Python"],
+      ["Saved common","Saved temporary","Temp Co","","Python"],
+    ]);
+    await app.evaluate(() => {globalThis.sheetFixture.transport.mutate("Alpha", tables => {tables["Alpha - Blacklist"][2][0]="Stale sheet company"; tables["Alpha - Blacklist"][2][1]="Stale temporary";});});
+    await page.getByRole("button",{name:"Open profile Alpha",exact:true}).click();
+    await page.getByRole("button",{name:"Sync shared lists to this profile",exact:true}).click();
+    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Alpha["Alpha - Blacklist"][2].slice(0,5))).toEqual(["Saved common","Saved temporary","Temp Co","","Python"]);
+    await page.evaluate(async () => {
+      const p=(await window.desktop.careerSnapshot()).profiles.find(p=>p.sheetId==="Alpha");
+      await window.desktop.careerWriteCommonBlacklist([p.id],[],[]);
+    });
     const emptyProfiles = await page.evaluate(() =>
       window.desktop.careerSnapshot(),
     );
@@ -890,7 +910,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await expect
       .poll(() =>
         app.evaluate(
@@ -1643,7 +1663,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     remote = await app.evaluate(() => globalThis.sheetFixture.tables);
     expect(remote.Beta["Beta - Info"][3][1]).toBe("profile@example.com");
     expect(remote.Beta["Beta - Info"].some((r) => r[0] === "Phone:")).toBe(
@@ -1684,7 +1704,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await page.getByRole("button", { name: "Identity", exact: true }).click();
     const regeneratePassword = page.getByRole("button", {
       name: "Regenerate application password",
@@ -1745,7 +1765,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     const privateSnapshot = await page.evaluate(async () => {
       const s = await window.desktop.careerSnapshot();
       const p = s.profiles.find((p) => p.sheetId === "Beta");
@@ -2703,6 +2723,14 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.locator(".native-job-table")).toHaveCount(0);
     await globalSearch.uncheck();
     await expect(page.getByLabel("Job date", { exact: true })).toBeEnabled();
+    await app.evaluate(() => globalThis.sheetFixture.transport.mutate("Beta", tables => {tables["Beta - Info"].find(row => row[0] === "Ethnicity:")[1] = "";}));
+    await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Profile",exact:true}).click();
+    await page.getByRole("button", {name:"Identity",exact:true}).click();
+    await page.getByLabel("Enable profile editing", {exact:true}).check();
+    await expect(page.getByRole("button", {name:"Save profile",exact:true})).toBeEnabled();
+    await page.getByRole("button", {name:"Save profile",exact:true}).click();
+    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row => row[0] === "Ethnicity:")[1])).toBe("Asian");
+    await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Links",exact:true}).click();
     const invalidRemoval = page.getByRole("checkbox", {name: "Remove Not Valid jobs", exact: true});
     await expect(invalidRemoval).toBeChecked();
     await invalidRemoval.uncheck();

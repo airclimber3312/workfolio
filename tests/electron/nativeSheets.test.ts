@@ -2854,3 +2854,14 @@ it("quotes URL text safely inside HYPERLINK formulas", async () => {
   expect(f.tables[f.names[2]][2][4]).toBe(url);
   expect(f.repo.application(f.p.id, app.id).url).toBe(url);
 });
+
+it("grows a new profile's blacklist grid for long shared lists while preserving its own columns", async () => {
+  const f = fixture();
+  const companies = Array.from({ length: 1100 }, (_, i) => "Common " + i);
+  await f.service.writeCommon(f.p.id, companies, ["Temporary"]);
+  expect(f.tables[f.names[1]][1101][0]).toBe("Common 1099");
+  expect(f.tables[f.names[1]][2][1]).toBe("Temporary");
+  expect(f.tables[f.names[1]][2][2]).toBe("Temp Co");
+  expect(f.tables[f.names[1]][2][4]).toBe("Python");
+  expect(f.transport.files["native-sheet"].rowCounts[f.names[1]]).toBe(1102);
+});
