@@ -478,6 +478,13 @@ export interface CareerSnapshot {
   config: CareerConfig;
 }
 export interface CareerAPI {
+  careerReadJobPreferences(
+    profile?: string,
+  ): Promise<import("./careerJobPreferences").CareerJobPreferences>;
+  careerSaveJobPreferences(
+    profile: string | undefined,
+    value: Partial<import("./careerJobPreferences").CareerJobPreferences>,
+  ): Promise<import("./careerJobPreferences").CareerJobPreferences>;
   careerOpenSheetTemplate(): Promise<void>;
   careerUrlCleanerRules(): Promise<
     import("./careerUrlCleaner").UrlCleanerRules

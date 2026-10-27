@@ -1,3 +1,4 @@
+import { useJobPreferences } from "./useJobPreferences";
 import { useJobRules } from "./useJobRules";
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDownWideNarrow } from "lucide-react";
@@ -39,6 +40,14 @@ export function SheetJobs({
   batchAutoWorkflowAfterCopy?: boolean;
   syncOnDateChange?: boolean;
 }) {
+  const jobOptions = useJobPreferences(batchMode ? undefined : profiles[0]?.id);
+  const {
+    aggressive,
+    removeNotValid,
+    onlyMissingOrFailed,
+    onlyFailed,
+    searchAcrossDates,
+  } = jobOptions.preferences;
   const [autoSync, setAutoSync] = useState(syncOnDateChange);
   useEffect(() => setAutoSync(syncOnDateChange), [syncOnDateChange]);
   const [localDate, setLocalDate] = useState(() =>
@@ -49,7 +58,6 @@ export function SheetJobs({
       ),
     ),
     [query, setQuery] = useState(""),
-    [searchAcrossDates, setSearchAcrossDates] = useState(false),
     [searchBusy, setSearchBusy] = useState(false),
     [searchError, setSearchError] = useState(""),
     [searchResult, setSearchResult] = useState<{
@@ -60,10 +68,6 @@ export function SheetJobs({
     [selected, setSelected] = useState<string[]>([]),
     [editing, setEditing] = useState<CareerApplication>(),
     [editingOriginal, setEditingOriginal] = useState<CareerApplication>(),
-    [onlyFailed, setOnlyFailed] = useState(false),
-    [aggressive, setAggressive] = useState(false),
-    [removeNotValid, setRemoveNotValid] = useState(true),
-    [onlyMissingOrFailed, setOnlyMissingOrFailed] = useState(false),
     [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc"),
     [page, setPage] = useState(0),
     [importErrors, setImportErrors] = useState<string[]>([]),
@@ -76,7 +80,7 @@ export function SheetJobs({
   const savedCopyPreference = batchMode
     ? batchAutoWorkflowAfterCopy
     : !!profiles[0]?.autoWorkflowAfterCopy;
-  const busy = externalBusy || searchBusy;
+  const busy = externalBusy || searchBusy || !jobOptions.ready;
   const searchSequence = useRef(0);
   useEffect(
     () => () => {
@@ -419,28 +423,38 @@ export function SheetJobs({
             <label className="native-check">
               <input
                 type="checkbox"
+                disabled={!jobOptions.ready}
                 checked={aggressive}
-                onChange={(e) => setAggressive(e.target.checked)}
+                onChange={(e) =>
+                  jobOptions.update("aggressive", e.target.checked)
+                }
               />
               Aggressive mode
             </label>
             <label className="native-check">
               <input
                 type="checkbox"
+                disabled={!jobOptions.ready}
                 checked={removeNotValid}
-                onChange={(e) => setRemoveNotValid(e.target.checked)}
+                onChange={(e) =>
+                  jobOptions.update("removeNotValid", e.target.checked)
+                }
               />
               Remove Not Valid jobs
             </label>
             <label className="native-check">
               <input
                 type="checkbox"
+                disabled={!jobOptions.ready}
                 checked={onlyMissingOrFailed}
-                onChange={(e) => setOnlyMissingOrFailed(e.target.checked)}
+                onChange={(e) =>
+                  jobOptions.update("onlyMissingOrFailed", e.target.checked)
+                }
               />
               Generate only empty / failed results
             </label>
           </div>
+          {jobOptions.error && <p role="alert">{jobOptions.error}</p>}
           {aggressive && (
             <p className="muted">
               Repeats failed recoverable jobs after each pass until they succeed
@@ -628,7 +642,7 @@ export function SheetJobs({
                 checked={searchAcrossDates}
                 disabled={busy}
                 onChange={(e) => {
-                  setSearchAcrossDates(e.target.checked);
+                  jobOptions.update("searchAcrossDates", e.target.checked);
                   setPage(0);
                   setSelected([]);
                   setSearchError("");
@@ -642,7 +656,7 @@ export function SheetJobs({
                 checked={onlyFailed}
                 disabled={busy}
                 onChange={(e) => {
-                  setOnlyFailed(e.target.checked);
+                  jobOptions.update("onlyFailed", e.target.checked);
                   setPage(0);
                 }}
               />

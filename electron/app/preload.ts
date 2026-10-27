@@ -9,6 +9,10 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:urls:rules:save", rules),
   careerCleanUrls: (profiles, applications) =>
     ipcRenderer.invoke("career:urls:clean", profiles, applications),
+  careerReadJobPreferences: (profile) =>
+    ipcRenderer.invoke("career:jobs:preferences", profile),
+  careerSaveJobPreferences: (profile, value) =>
+    ipcRenderer.invoke("career:jobs:preferences:save", profile, value),
   careerSaveDateSyncPreference: (enabled) =>
     ipcRenderer.invoke("career:date-sync:save", enabled),
   careerGeneratePassword: () => ipcRenderer.invoke("career:password"),
