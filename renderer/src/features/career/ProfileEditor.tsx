@@ -187,7 +187,7 @@ export function ProfileEditor({
           )}
           <button
             className="primary"
-            disabled={busy || !editingEnabled || !dirty || !secret}
+            disabled={busy || !editingEnabled || !secret}
             onClick={() =>
               void perform("Profile saved.", async () => {
                 await window.desktop.careerSaveProfile(

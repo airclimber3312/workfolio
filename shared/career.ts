@@ -478,6 +478,7 @@ export interface CareerSnapshot {
   config: CareerConfig;
 }
 export interface CareerAPI {
+  careerSyncSharedLists(profile: string): Promise<void>;
   careerReadJobPreferences(
     profile?: string,
   ): Promise<import("./careerJobPreferences").CareerJobPreferences>;

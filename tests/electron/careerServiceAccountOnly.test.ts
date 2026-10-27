@@ -229,3 +229,147 @@ it("coalesces duplicate reads while allowing cached Blacklist reads independentl
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("initializes common lists on profile creation/reconnection, offers scoped resync, and retries failed setup", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-shared-setup-")),
+    db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db),
+    handlers = new Map<string, Function>();
+  const events: string[] = [];
+  const common = vi
+    .spyOn(NativeCareerSheets.prototype, "writeCommon")
+    .mockImplementation(async (id) => {
+      events.push("common:" + id);
+    });
+  const date = vi
+    .spyOn(NativeCareerSheets.prototype, "syncDate")
+    .mockImplementation(async (id) => {
+      events.push("date:" + id);
+      return 0;
+    });
+  const info = vi
+    .spyOn(NativeCareerSheets.prototype, "readInfo")
+    .mockResolvedValue([["Ethnicity:", "Asian"]]);
+  try {
+    repo.setGlobalBlacklist(["Shared company"]);
+    repo.setCommonTemporaryBlacklist(["Shared temporary"]);
+    registerCareer(
+      (key, fn) => handlers.set(key, fn),
+      db,
+      () => null as any,
+    );
+    const p = profileSchema.parse({
+      id: randomUUID(),
+      name: "New",
+      sheetId: "sheet-one",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const saved = await handlers.get("career:profile:save")!(p);
+    expect(common).toHaveBeenCalledWith(
+      p.id,
+      ["Shared company"],
+      ["Shared temporary"],
+    );
+    expect(events).toEqual(["common:" + p.id, "date:" + p.id]);
+    expect(saved.globalBlacklist).toEqual(["Shared company"]);
+    common.mockClear();
+    date.mockClear();
+    await handlers.get("career:profile:save")!({ ...saved, outputFolder: "" });
+    expect(common).not.toHaveBeenCalled();
+    expect(date).not.toHaveBeenCalled();
+    repo.setGlobalBlacklist(["Updated shared"]);
+    await handlers.get("career:shared-lists:sync")!(p.id);
+    expect(common).toHaveBeenCalledWith(
+      p.id,
+      ["Updated shared"],
+      ["Shared temporary"],
+    );
+    expect(date).not.toHaveBeenCalled();
+    common.mockClear();
+    await handlers.get("career:profile:save")!({
+      ...repo.profile(p.id),
+      sheetId: "sheet-two",
+    });
+    expect(common).toHaveBeenCalledTimes(1);
+    expect(date).toHaveBeenCalledTimes(1);
+    const q = profileSchema.parse({
+      id: randomUUID(),
+      name: "Retry",
+      sheetId: "sheet-retry",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    common.mockRejectedValueOnce(new Error("HTTP 503"));
+    await expect(handlers.get("career:profile:save")!(q)).rejects.toThrow(
+      "HTTP 503",
+    );
+    expect(repo.profile(q.id).syncError).toContain("HTTP 503");
+    common.mockClear();
+    date.mockClear();
+    await handlers.get("career:profile:save")!(repo.profile(q.id));
+    expect(common).toHaveBeenCalledTimes(1);
+    expect(date).toHaveBeenCalledTimes(1);
+    expect(repo.profile(q.id).syncError).toBe("");
+    expect(repo.globalBlacklist()).toEqual(["Updated shared"]);
+  } finally {
+    info.mockRestore();
+    common.mockRestore();
+    date.mockRestore();
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("reconciles unchanged ethnicity on every explicit profile save without rewriting matching values", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-ethnicity-")),
+    db = new WorkspaceDatabase(root),
+    repo = new CareerRepository(db),
+    handlers = new Map<string, Function>();
+  let rows = [
+    ["Name:", "Name in Sheet"],
+    ["Ethnicity:", ""],
+  ];
+  const read = vi
+    .spyOn(NativeCareerSheets.prototype, "readInfo")
+    .mockImplementation(async () => rows.map((row) => [...row]));
+  const write = vi
+    .spyOn(NativeCareerSheets.prototype, "writeInfo")
+    .mockImplementation(async (_id, value) => {
+      rows = value.map((row) => [...row]);
+    });
+  try {
+    const p = repo.saveProfile(
+      profileSchema.parse({
+        id: randomUUID(),
+        name: "Example",
+        sheetId: "sheet",
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    registerCareer(
+      (key, fn) => handlers.set(key, fn),
+      db,
+      () => null as any,
+    );
+    await handlers.get("career:profile:save")!(p);
+    expect(read).toHaveBeenCalledWith(p.id, true);
+    expect(rows).toEqual([
+      ["Name:", "Name in Sheet"],
+      ["Ethnicity:", "Asian"],
+    ]);
+    expect(write).toHaveBeenCalledTimes(1);
+    await handlers.get("career:profile:save")!(repo.profile(p.id));
+    expect(write).toHaveBeenCalledTimes(1);
+    rows[1][1] = "Hispanic or Latino";
+    await handlers.get("career:profile:save")!(repo.profile(p.id));
+    expect(rows[1][1]).toBe("Asian");
+    expect(write).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+    write.mockRestore();
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

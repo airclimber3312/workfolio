@@ -62,7 +62,8 @@ export function SheetSetup({
           Each profile uses its own Google Sheet and a local PDF folder synced
           by Google Drive for desktop. The sheet must have Overview, Blacklist,
           Links and Info tabs. Links - old is created automatically for older
-          jobs.
+          jobs. Saved shared company lists are automatically copied to the
+          Blacklist tab when linking a new profile or changing its Google Sheet.
         </p>
         <label>
           Profile label

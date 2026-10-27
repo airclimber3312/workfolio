@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
+  careerSyncSharedLists: (profile) =>
+    ipcRenderer.invoke("career:shared-lists:sync", profile),
   careerOpenSheetTemplate: () =>
     ipcRenderer.invoke("career:sheet-template:open"),
   careerUrlCleanerRules: () => ipcRenderer.invoke("career:urls:rules"),

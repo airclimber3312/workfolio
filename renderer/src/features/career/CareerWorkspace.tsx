@@ -486,6 +486,28 @@ export function CareerWorkspace({
                   </button>
                   <button
                     disabled={disabled}
+                    title="Write saved common and temporary company lists to this profile's Google Sheet"
+                    onClick={() => {
+                      if (!leaveSheetEditor()) return;
+                      operationLabels.current.set(
+                        viewKey,
+                        "Syncing shared lists",
+                      );
+                      void perform(
+                        "Shared lists synced to this profile's Google Sheet.",
+                        async () => {
+                          await window.desktop.careerSyncSharedLists(
+                            profile.id,
+                          );
+                          await refresh(false);
+                        },
+                      );
+                    }}
+                  >
+                    Sync shared lists to this profile
+                  </button>
+                  <button
+                    disabled={disabled}
                     onClick={() => {
                       if (leaveSheetEditor()) setEditing(profile);
                     }}

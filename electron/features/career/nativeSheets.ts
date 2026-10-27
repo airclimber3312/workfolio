@@ -2979,7 +2979,14 @@ export class NativeCareerSheets {
     }
     return pending.length;
   }
-  async readInfo(id: string) {
+  async readInfo(id: string, fresh = false) {
+    if (fresh) {
+      const { names } = await this.editorContext(id);
+      return (await this.values(id, names.Info, "A:B")).map((row) => [
+        row[0] || "",
+        row[1] || "",
+      ]);
+    }
     const saved = this.cache.editor(id, this.sheet(id), "Info");
     if (saved) return saved.map((row) => [row[0] || "", row[1] || ""]);
     const summary = this.summary(id);
@@ -3123,6 +3130,22 @@ export class NativeCareerSheets {
       companies.length,
       temporary?.length || 0,
     );
+    const property = this.property(id, names.Blacklist);
+    const neededRows = count + 2;
+    if (neededRows > property.gridProperties.rowCount) {
+      await this.google.request(id, this.url(id) + ":batchUpdate", "POST", {
+        requests: [
+          {
+            appendDimension: {
+              sheetId: property.sheetId,
+              dimension: "ROWS",
+              length: neededRows - property.gridProperties.rowCount,
+            },
+          },
+        ],
+      });
+      property.gridProperties.rowCount = neededRows;
+    }
     const data: { range: string; values: unknown[][] }[] = [];
     if (count) {
       data.push({
