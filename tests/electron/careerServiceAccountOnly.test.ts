@@ -120,6 +120,45 @@ it("removes legacy Google-user configuration and credentials on startup while pr
           generationConcurrency,
         }),
       ).toThrow();
+    const read = handlers.get("career:jobs:preferences")!;
+    const save = handlers.get("career:jobs:preferences:save")!;
+    expect(read()).toEqual({
+      aggressive: false,
+      removeNotValid: true,
+      onlyMissingOrFailed: false,
+      onlyFailed: false,
+      searchAcrossDates: false,
+    });
+    save(undefined, {
+      aggressive: true,
+      removeNotValid: false,
+      onlyMissingOrFailed: true,
+      onlyFailed: true,
+      searchAcrossDates: true,
+    });
+    save(legacyProfile.id, { aggressive: false, removeNotValid: true });
+    expect(read().aggressive).toBe(true);
+    expect(read(legacyProfile.id).aggressive).toBe(false);
+    save(undefined, { onlyFailed: false });
+    expect(read()).toMatchObject({
+      aggressive: true,
+      removeNotValid: false,
+      onlyMissingOrFailed: true,
+      onlyFailed: false,
+      searchAcrossDates: true,
+    });
+    const reloaded = new Map<string, Function>();
+    registerCareer(
+      (key, fn) => reloaded.set(key, fn),
+      db,
+      () => null as any,
+    );
+    expect(reloaded.get("career:jobs:preferences")!()).toEqual(read());
+    expect(reloaded.get("career:jobs:preferences")!(legacyProfile.id)).toEqual(
+      read(legacyProfile.id),
+    );
+    expect(() => save(undefined, { aggressive: "yes" })).toThrow();
+    expect(() => save(undefined, { selectedJobIds: [] })).toThrow();
   } finally {
     seal.mockRestore();
     open.mockRestore();

@@ -1,3 +1,4 @@
+import { careerJobPreferencesSchema } from "../../../shared/careerJobPreferences";
 import { careerResponseLogger } from "./responseLog";
 import {
   defaultUrlCleanerRules,
@@ -1095,6 +1096,39 @@ export function registerCareer(
     )
       throw new Error("Use an HTTP or HTTPS URL without credentials.");
     await shell.openExternal(url);
+  });
+  const jobPreferencesKey = (value: unknown) => {
+    if (value === undefined) return "jobs:preferences:batch";
+    const id = uuid.parse(value);
+    repo.profile(id);
+    return "jobs:preferences:profile:" + id;
+  };
+  const readJobPreferences = (key: string) => {
+    const row = db.connection
+      .prepare("SELECT data FROM career_settings WHERE key=?")
+      .get(key);
+    return careerJobPreferencesSchema.parse(
+      row ? JSON.parse(String(row.data)) : {},
+    );
+  };
+  handle("career:jobs:preferences", (value) =>
+    readJobPreferences(jobPreferencesKey(value)),
+  );
+  handle("career:jobs:preferences:save", (value, input) => {
+    const key = jobPreferencesKey(value);
+    const patch = careerJobPreferencesSchema.partial().strict().parse(input);
+    return db.transaction(() => {
+      const next = careerJobPreferencesSchema.parse({
+        ...readJobPreferences(key),
+        ...patch,
+      });
+      db.connection
+        .prepare(
+          "INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+        )
+        .run(key, JSON.stringify(next));
+      return next;
+    });
   });
   handle("career:config", (input) => {
     if (busy.size || batch.running())
