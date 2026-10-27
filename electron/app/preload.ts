@@ -2,14 +2,17 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
+  careerSaveDateSyncPreference: (enabled) =>
+    ipcRenderer.invoke("career:date-sync:save", enabled),
+  careerGeneratePassword: () => ipcRenderer.invoke("career:password"),
   careerReadClipboard: () => ipcRenderer.invoke("career:clipboard:read"),
   careerSnapshot: (id, options) =>
     ipcRenderer.invoke("career:snapshot", id, options),
   careerReadOverview: (id) => ipcRenderer.invoke("career:overview:read", id),
   careerSaveChoices: (choices) =>
     ipcRenderer.invoke("career:choices:save", choices),
-  careerSyncDate: (id, date) =>
-    ipcRenderer.invoke("career:date:sync", id, date),
+  careerSyncDate: (id, date, options) =>
+    ipcRenderer.invoke("career:date:sync", id, date, options),
   careerSearchJobs: (id, query, offset) =>
     ipcRenderer.invoke("career:jobs:search", id, query, offset),
   careerRefreshTab: (id, tab) =>

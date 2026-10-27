@@ -895,3 +895,95 @@
 .career-job-actions > button {
   min-height: 40px;
 }
+.career-password-field {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.career-password-control {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.career-password-control input {
+  min-width: 0;
+  flex: 1;
+}
+.career-password-control button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  min-height: 40px;
+  min-width: 40px;
+  flex-shrink: 0;
+}
+.career-password-field small {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.career-company-list {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+.career-company-list-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.career-company-list-heading span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.career-company-add {
+  display: flex;
+  gap: 8px;
+}
+.career-company-add input {
+  flex: 1;
+  min-width: 0;
+}
+.career-company-add button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.career-company-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.career-company-list ul:empty {
+  display: none;
+}
+.career-company-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.career-company-list li:last-child {
+  border-bottom: 0;
+}
+.career-company-list li > span {
+  overflow-wrap: anywhere;
+}
+.career-company-list li button {
+  display: inline-flex;
+  padding: 5px;
+  flex-shrink: 0;
+}
+.career-company-list small {
+  color: var(--muted);
+  line-height: 1.5;
+}

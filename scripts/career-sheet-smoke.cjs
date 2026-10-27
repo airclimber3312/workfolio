@@ -29,7 +29,14 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("dialog", (d) => d.accept());
-    await app.evaluate(({ app, dialog }) => {
+    await app.evaluate(({ app, dialog, clipboard }) => {
+      // Keep clipboard fixtures isolated from other applications on this desktop.
+      globalThis.fixtureClipboardText = "";
+      clipboard.writeText = async (text) => {
+        globalThis.fixtureClipboardText = text;
+      };
+      clipboard.readText = async () => globalThis.fixtureClipboardText;
+      clipboard.read = async () => [];
       const require = process.mainModule.require.bind(process.mainModule);
       const fs = require("node:fs"),
         output = require("node:path").join(
@@ -264,7 +271,40 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         timeZone: "America/Los_Angeles",
       }).format(new Date()),
     );
+    const dateAutoSync = page.getByRole("checkbox", {
+      name: "Sync when changing date",
+      exact: true,
+    });
+    await expect(dateAutoSync).toBeChecked();
+    await dateAutoSync.uncheck();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () =>
+            (await window.desktop.careerSnapshot()).config.syncOnDateChange,
+        ),
+      )
+      .toBe(false);
+    const beforeLocalDateChange = await app.evaluate(
+      () => globalThis.sheetFixture.calls.length,
+    );
     await page.getByLabel("Batch date", { exact: true }).fill("2025-01-01");
+    await expect(page.getByLabel("Batch date", { exact: true })).toHaveValue(
+      "2025-01-01",
+    );
+    expect(await app.evaluate(() => globalThis.sheetFixture.calls.length)).toBe(
+      beforeLocalDateChange,
+    );
+    await dateAutoSync.check();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () =>
+            (await window.desktop.careerSnapshot()).config.syncOnDateChange,
+        ),
+      )
+      .toBe(true);
+
     await expect(
       page.getByRole("button", { name: "Run complete workflow", exact: true }),
     ).toBeDisabled();
@@ -311,6 +351,17 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         exact: true,
       })
       .click();
+    await expect
+      .poll(() =>
+        app.evaluate(() =>
+          ["Alpha", "Beta"].every((name) =>
+            globalThis.sheetFixture.tables[name][name + " - Links"].some(
+              (row) => row[4] === "https://example.com/new",
+            ),
+          ),
+        ),
+      )
+      .toBe(true);
     await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
     await app.evaluate(async ({ clipboard }) => {
       await clipboard.writeText("https://example.com/new");
@@ -322,6 +373,18 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       })
       .click();
     await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        app.evaluate(() =>
+          ["Alpha", "Beta"].every(
+            (name) =>
+              globalThis.sheetFixture.tables[name][name + " - Links"].filter(
+                (row) => row[4] === "https://example.com/new",
+              ).length === 2,
+          ),
+        ),
+      )
+      .toBe(true);
     let remote = await app.evaluate(() => globalThis.sheetFixture.tables);
     for (const name of ["Alpha", "Beta"])
       expect(
@@ -465,6 +528,12 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(
       page.getByLabel("Common temporary blacklist companies", { exact: true }),
     ).toBeDisabled();
+    await expect(
+      page.getByRole("searchbox", {
+        name: "Search Common blacklist companies",
+        exact: true,
+      }),
+    ).toBeEnabled();
     await page
       .getByLabel("Enable shared blacklist editing", { exact: true })
       .check();
@@ -472,8 +541,116 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByLabel("Common temporary blacklist companies", { exact: true })
       .fill("Temporary shared");
     await page
+      .getByLabel("Common temporary blacklist companies", { exact: true })
+      .press("Enter");
+    await page
       .getByLabel("Common blacklist companies", { exact: true })
-      .fill("Common One\nCommon Two");
+      .fill("Common Two");
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .press("Enter");
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .fill("Common One");
+    await page
+      .getByRole("button", {
+        name: "Add to Common blacklist companies",
+        exact: true,
+      })
+      .click();
+    const commonEntries = page.getByRole("list", {
+      name: "Common blacklist companies entries",
+      exact: true,
+    });
+    await expect(commonEntries.locator("li > span")).toHaveText([
+      "Common One",
+      "Common Two",
+    ]);
+    const companySearch = page.getByRole("searchbox", {
+      name: "Search Common blacklist companies",
+      exact: true,
+    });
+    const callsBeforeCompanySearch = await app.evaluate(
+      () => globalThis.sheetFixture.calls.length,
+    );
+    await companySearch.fill("tWo");
+    await expect(commonEntries.locator("li > span")).toHaveText(["Common Two"]);
+    await page
+      .getByRole("button", {
+        name: "Remove Common Two from Common blacklist companies",
+        exact: true,
+      })
+      .click();
+    await expect(
+      page.getByText("No matching companies.", { exact: true }),
+    ).toBeVisible();
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .fill("Common Two");
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .press("Enter");
+    await companySearch.fill("does-not-exist");
+    await expect(commonEntries.getByRole("listitem")).toHaveCount(0);
+    await companySearch.fill("");
+    await expect(commonEntries.locator("li > span")).toHaveText([
+      "Common One",
+      "Common Two",
+    ]);
+    expect(await app.evaluate(() => globalThis.sheetFixture.calls.length)).toBe(
+      callsBeforeCompanySearch,
+    );
+    await page
+      .getByRole("region", {
+        name: "Common blacklist companies list",
+        exact: true,
+      })
+      .screenshot({ path: path.join(root, "blacklist-search.png") });
+
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .fill("Common One");
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .press("Enter");
+    await expect(commonEntries.getByRole("listitem")).toHaveCount(2);
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .fill("COMMON ONE");
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .press("Enter");
+    await expect(commonEntries.getByRole("listitem")).toHaveCount(2);
+    for (const name of ["A C", "AC"]) {
+      await page
+        .getByLabel("Common blacklist companies", { exact: true })
+        .fill(name);
+      await page
+        .getByLabel("Common blacklist companies", { exact: true })
+        .press("Enter");
+    }
+    await expect(commonEntries.getByRole("listitem")).toHaveCount(4);
+    for (const name of ["A C", "AC"])
+      await page
+        .getByRole("button", {
+          name: "Remove " + name + " from Common blacklist companies",
+          exact: true,
+        })
+        .click();
+    await expect(commonEntries.getByRole("listitem")).toHaveCount(2);
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .fill("Remove test");
+    await page
+      .getByLabel("Common blacklist companies", { exact: true })
+      .press("Enter");
+    await page
+      .getByRole("button", {
+        name: "Remove Remove test from Common blacklist companies",
+        exact: true,
+      })
+      .click();
+    await expect(commonEntries.getByRole("listitem")).toHaveCount(2);
     await page
       .getByRole("button", {
         name: "Save common blacklists to all profiles",
@@ -538,8 +715,24 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     ).toBeDisabled();
     await page.getByLabel("Enable blacklist editing", { exact: true }).check();
     await page
+      .getByRole("button", {
+        name: "Remove Temp Co from Profile blacklist companies",
+        exact: true,
+      })
+      .click();
+    await page
       .getByLabel("Profile blacklist companies", { exact: true })
-      .fill("Beta Blocked\nNew profile company");
+      .fill("Beta Blocked");
+    await page
+      .getByLabel("Profile blacklist companies", { exact: true })
+      .press("Enter");
+
+    await page
+      .getByLabel("Profile blacklist companies", { exact: true })
+      .fill("New profile company");
+    await page
+      .getByLabel("Profile blacklist companies", { exact: true })
+      .press("Enter");
     await page.getByLabel("React", { exact: true }).check();
     await page
       .getByRole("button", {
@@ -1368,6 +1561,12 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       page.getByRole("button", { name: "Save profile", exact: true }),
     ).toBeDisabled();
     await page.getByRole("button", { name: "Identity", exact: true }).click();
+    const regeneratePassword = page.getByRole("button", {
+      name: "Regenerate application password",
+      exact: true,
+    });
+    await expect(regeneratePassword).toBeDisabled();
+
     await expect(page.getByLabel("Sex", { exact: true })).toHaveValue("Male");
     await expect(page.getByLabel("Ethnicity", { exact: true })).toHaveValue(
       "Asian",
@@ -1394,6 +1593,23 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       page.getByLabel("Enable profile editing", { exact: true }),
     ).not.toBeChecked();
     await page.getByLabel("Enable profile editing", { exact: true }).check();
+    await regeneratePassword.click();
+    const applicationPassword = page.getByLabel("Application password", {
+      exact: true,
+    });
+    await expect(applicationPassword).toHaveAttribute("type", "password");
+    await expect
+      .poll(() => applicationPassword.inputValue())
+      .toMatch(/^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%&*+\-=?]).{24}$/);
+    const firstPassword = await applicationPassword.inputValue();
+    await regeneratePassword.click();
+    await expect
+      .poll(() => applicationPassword.inputValue())
+      .not.toBe(firstPassword);
+    const generatedApplicationPassword = await applicationPassword.inputValue();
+    await page
+      .locator(".career-password-field")
+      .screenshot({ path: path.join(root, "application-password.png") });
     await page.getByLabel("Date of birth", { exact: true }).fill("1990-08-15");
     await page.getByLabel("SSN", { exact: true }).fill("123451234");
     await expect(
@@ -1412,6 +1628,9 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     });
     expect(privateSnapshot.ssn).toBe("123451234");
     expect(privateSnapshot.dob).toBe("1990-08-15");
+    expect(privateSnapshot.applicationPassword).toBe(
+      generatedApplicationPassword,
+    );
     remote = await app.evaluate(() => globalThis.sheetFixture.tables);
     expect(remote.Beta["Beta - Info"].find((row) => row[0] === "SSN:")[1]).toBe(
       "1234",
@@ -1669,9 +1888,20 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     });
     expect(errors).toEqual([]);
     const calls = await app.evaluate(() => globalThis.sheetFixture.calls);
-    expect(
-      calls.filter((c) => c.body?.requests?.some((r) => r.insertDimension)),
-    ).toHaveLength(2);
+    const insertCalls = calls.filter((c) =>
+      c.body?.requests?.some((r) => r.insertDimension),
+    );
+    expect(insertCalls.length).toBeGreaterThanOrEqual(2);
+    for (const call of insertCalls) {
+      const rowsWritten = call.body.requests
+        .filter((r) => r.updateCells?.rows?.[0]?.values?.length === 15)
+        .reduce((sum, r) => sum + r.updateCells.rows.length, 0);
+      for (const request of call.body.requests.filter((r) => r.insertDimension))
+        expect(
+          request.insertDimension.range.endIndex -
+            request.insertDimension.range.startIndex,
+        ).toBeLessThanOrEqual(rowsWritten);
+    }
     expect(
       calls
         .filter(

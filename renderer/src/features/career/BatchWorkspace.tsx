@@ -15,6 +15,7 @@ export function BatchWorkspace({
   perform,
   refresh,
   autoWorkflowAfterCopy = false,
+  syncOnDateChange = true,
 }: {
   profiles: CareerProfile[];
   applications: CareerApplication[];
@@ -23,6 +24,7 @@ export function BatchWorkspace({
   perform: Perform;
   refresh: () => Promise<void>;
   autoWorkflowAfterCopy?: boolean;
+  syncOnDateChange?: boolean;
 }) {
   const [date, setDate] = useState(() =>
     profileToday(
@@ -66,6 +68,7 @@ export function BatchWorkspace({
         selectedDate={date}
         onDateChange={setDate}
         batchAutoWorkflowAfterCopy={autoWorkflowAfterCopy}
+        syncOnDateChange={syncOnDateChange}
       />
     </>
   );

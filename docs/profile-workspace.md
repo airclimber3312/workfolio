@@ -176,3 +176,18 @@ Generation reads use actual hyperlink destinations consistently, even when the d
 
 
 Generation updates the app locally while tasks run. Google Sheets results sync separately for each profile and action: all salary results sync when that profile's salary queue finishes, and resume/cover-letter links sync when that profile's document queue finishes. Neither group waits for another profile or the other action. Completed and partially saved results still flush after cancellation. Row identity checks and generated-cell readback use bounded batch requests; salary writes touch H, document writes touch K:L, and final generation statuses touch M:O after both groups for that profile finish. Progress statuses are local only. Batch generation uses the cached job rather than rereading each row before generation; complete workflow still explicitly refreshes its date first. Other job fields, including Apply Status, are not overwritten by these generation writes. Real Google API payload limits can split a large group into bounded requests.
+
+
+Changing the Links date checks the remote Drive revision before downloading rows. A previously loaded date (including an empty one) reuses its cached jobs when the revision matches; a changed revision, uncached date or unavailable revision triggers a date-scoped read. Explicit Refresh still forces a fresh date read. Inserts inside existing date sections add only missing rows and preserve the next section; ten spare rows are allocated only when extending the sheet grid at its bottom. Inserts and removals renumber column A sequentially within each affected date in the same Sheets batch, preserving date separators and unrelated dates. Column A numbering does not cause an app refresh or additional row download.
+
+
+Profile / Identity has a regenerate icon beside Application password. It uses the existing Node crypto random generator to create a fresh 24-character password containing uppercase letters, lowercase letters, digits and symbols. Regeneration respects Enable editing, remains masked unless Show private values is enabled, and changes only the draft until Save profile is clicked. Passwords retain OS-backed encryption and the existing Info Password synchronization behavior. Site-specific restrictions can still require editing the generated value.
+
+
+The Links filter row includes Sync when changing date, enabled by default. This workspace-wide preference persists in SQLite and applies to both individual profile tabs and the batch workspace. Turning it off makes date selection filter cached jobs without any Google request; explicit Refresh still fetches that date. Turning it on restores revision-checked automatic sync for subsequent date changes.
+
+
+Common, common temporary and profile-specific company blacklists use list editors. Enter a company and press Enter or Add; multiline paste adds several companies. Lists sort A?Z automatically and trim blank entries. Duplicate company names are removed automatically from lists and shared-list saves, ignoring case and leading/trailing spaces. Internal spaces and punctuation remain significant: Acme and ACME are duplicates; A C and AC are distinct. Each Remove button deletes its selected entry from the draft. Existing editing locks and explicit Save-to-Sheets controls remain in place.
+
+
+Each blacklist company list includes a local, case-insensitive substring search with matching/total counts and an empty-results message. Search remains available while editing is locked, makes no Sheets requests, and only filters the displayed entries. Adding, removing and saving still operate on the complete underlying list; removing a filtered result preserves nonmatching entries.

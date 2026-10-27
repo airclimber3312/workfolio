@@ -1,4 +1,5 @@
 import { readSheetTab, type SheetTabResult } from "./readSheetTab";
+import { uniqueCompanies } from "../../../shared/careerCompanies";
 import { birthdayForSheet, ssnLastFour } from "../../../shared/careerIdentity";
 import type {
   CareerApplication,
@@ -87,6 +88,47 @@ const groups = (indices: number[]) => {
     else result.push({ start: index, end: index + 1 });
   }
   return result;
+};
+/** Sheet-only sequence numbers; separators and unrelated dates stay untouched. */
+const renumberRequests = (
+  rows: string[][],
+  dates: Set<string>,
+  sheetId: number,
+) => {
+  const counts = new Map<string, number>(),
+    changes: { row: number; number: number }[] = [];
+  let section = "";
+  rows.forEach((row, index) => {
+    const date =
+      linkDate(row[1] || "") || (!row[4] ? linkDate(row[2] || "") : "");
+    if (date) section = date;
+    const jobDate = row[1] ? linkDate(row[1]) : section;
+    if (!row[4] || !dates.has(jobDate)) return;
+    const number = (counts.get(jobDate) || 0) + 1;
+    counts.set(jobDate, number);
+    if (String(row[0] || "") !== String(number))
+      changes.push({ row: index, number });
+  });
+  const byRow = new Map(changes.map((change) => [change.row, change.number]));
+  return groups(changes.map((change) => change.row)).flatMap((group) => {
+    const requests: unknown[] = [];
+    for (let at = group.start; at < group.end; at += 512)
+      requests.push({
+        updateCells: {
+          start: { sheetId, rowIndex: at, columnIndex: 0 },
+          rows: Array.from(
+            { length: Math.min(group.end, at + 512) - at },
+            (_, index) => ({
+              values: [
+                { userEnteredValue: { numberValue: byRow.get(at + index)! } },
+              ],
+            }),
+          ),
+          fields: "userEnteredValue",
+        },
+      });
+    return requests;
+  });
 };
 
 /** Existing native Sheets remain authoritative; bounded downloads are persisted by revision. */
@@ -1248,16 +1290,35 @@ export class NativeCareerSheets {
     };
   }
   /** Read a lightweight row index; download descriptions and other cells only for the chosen day. */
-  async syncDate(id: string, date: string) {
+  async syncDate(id: string, date: string, ifChanged = false) {
     const began = performance.now();
     this.trace(
       id,
       `DATE SYNC START ${date}; only this date's job rows requested`,
     );
     if (!linkDate(date)) throw new Error("Choose a valid date.");
+    const checkedRevision = ifChanged ? await this.version(id) : undefined;
+    const saved = this.summary(id);
+    if (
+      ifChanged &&
+      checkedRevision &&
+      saved?.sourceSheetId === this.sheet(id) &&
+      (saved.dateRevisions?.[date] === checkedRevision ||
+        (saved.revision === checkedRevision &&
+          saved.archiveCutoff === threeMonthCutoff(this.today(id))))
+    ) {
+      this.trace(
+        id,
+        `DATE SYNC ${date}: unchanged revision ${checkedRevision}; using cached links without downloading rows`,
+      );
+      return this.applications(id, true).filter((app) => app.date === date)
+        .length;
+    }
     const [context, revision] = await Promise.all([
       this.tabs(id),
-      this.version(id),
+      checkedRevision === undefined
+        ? this.version(id)
+        : Promise.resolve(checkedRevision),
     ]);
     context.revision = revision;
     this.trace(
@@ -2517,8 +2578,10 @@ export class NativeCareerSheets {
           blankRows++;
         }
       }
-      const extraRows = blankRows < desired ? desired + 10 - blankRows : 0;
       const insertionAt = at + blankRows;
+      const spareRows = blankRows < desired && insertionAt >= gridRows ? 10 : 0;
+      const extraRows =
+        blankRows < desired ? desired + spareRows - blankRows : 0;
       let offset = 0;
       while (offset < rows.length) {
         const chunk: unknown[][] = [];
@@ -2648,15 +2711,16 @@ export class NativeCareerSheets {
                 "userEnteredFormat.backgroundColor,userEnteredFormat.backgroundColorStyle,userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.foregroundColorStyle,userEnteredFormat.textFormat.strikethrough",
             },
           });
-        if (offset === 0 && extraRows) {
+        if (offset === 0 && spareRows) {
           const spareStart = at + rows.length;
-          if (jobTemplate >= 0) copyStyle(title, jobTemplate, spareStart, 10);
+          if (jobTemplate >= 0)
+            copyStyle(title, jobTemplate, spareStart, spareRows);
           formatting.push({
             repeatCell: {
               range: {
                 sheetId,
                 startRowIndex: spareStart,
-                endRowIndex: spareStart + 10,
+                endRowIndex: spareStart + spareRows,
                 startColumnIndex: 0,
                 endColumnIndex: 15,
               },
@@ -2688,6 +2752,25 @@ export class NativeCareerSheets {
                 fields: "userEnteredFormat.backgroundColor",
               },
             });
+        }
+        const numbering: unknown[] = [];
+        if (offset + chunk.length === rows.length) {
+          const projected = index.map((row) => [...row]);
+          if (offset === 0 && extraRows) {
+            while (projected.length < insertionAt) projected.push([]);
+            projected.splice(
+              insertionAt,
+              0,
+              ...Array.from({ length: extraRows }, () => []),
+            );
+          }
+          while (projected.length < position + chunk.length) projected.push([]);
+          chunk.forEach((row, i) => {
+            projected[position + i] = row.map(String).slice(0, 5);
+          });
+          numbering.push(
+            ...renumberRequests(projected, new Set([date]), sheetId),
+          );
         }
         await this.google.request(
           id,
@@ -2733,6 +2816,7 @@ export class NativeCareerSheets {
                   fields: "userEnteredValue",
                 },
               },
+              ...numbering,
             ],
           },
           false,
@@ -2940,6 +3024,8 @@ export class NativeCareerSheets {
     await this.refreshProfileFields(id, "Blacklist");
   }
   async writeCommon(id: string, companies: string[], temporary?: string[]) {
+    companies = uniqueCompanies(companies);
+    if (temporary !== undefined) temporary = uniqueCompanies(temporary);
     this.repo.setGlobalBlacklist(companies);
     if (temporary !== undefined)
       this.repo.setCommonTemporaryBlacklist(temporary);
@@ -3035,6 +3121,7 @@ export class NativeCareerSheets {
           expectedTargets.set(key, urls);
         }
         const located = new Map<string, number>(),
+          sheetIndex: string[][] = [],
           count = this.property(id, title)?.gridProperties?.rowCount || 1000;
         for (let start = 1; start <= count; start += 4000) {
           const rows = await this.range(
@@ -3046,6 +3133,8 @@ export class NativeCareerSheets {
             "E",
           );
           for (const [offset, row] of rows.entries()) {
+            while (sheetIndex.length < start + offset - 1) sheetIndex.push([]);
+            sheetIndex[start + offset - 1] = ["", ...row];
             if (!row[3] || (row[0] && !linkDate(row[0]))) continue;
             let url = row[3];
             const expected = expectedTargets.get(
@@ -3136,6 +3225,21 @@ export class NativeCareerSheets {
               },
             },
           });
+        if (indices.length) {
+          const removed = new Set(indices);
+          const dates = new Set(
+            targets
+              .filter((app) => app.sheetTab === title && deleted.has(app.id))
+              .map((app) => app.date),
+          );
+          requests.push(
+            ...renumberRequests(
+              sheetIndex.filter((_, index) => !removed.has(index)),
+              dates,
+              this.property(id, title).sheetId,
+            ),
+          );
+        }
       }
       if (
         redOnly &&

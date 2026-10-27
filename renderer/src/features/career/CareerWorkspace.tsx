@@ -5,6 +5,8 @@ import type {
   CareerProfile,
   CareerChoices,
 } from "../../../../shared/career";
+import { CompanyListEditor } from "./CompanyListEditor";
+import { uniqueCompanies } from "../../../../shared/careerCompanies";
 import { defaultResumeTypes, applyStatuses } from "../../../../shared/career";
 import type { DesktopState } from "../../hooks/useDesktop";
 import { SheetSetup, type Perform } from "./SheetSetup";
@@ -382,6 +384,7 @@ export function CareerWorkspace({
                 </p>
               </section>
               <BatchWorkspace
+                syncOnDateChange={snapshot.config.syncOnDateChange}
                 profiles={targets}
                 applications={(batch?.applications || []).filter((a) =>
                   selected.includes(a.profileId),
@@ -478,6 +481,7 @@ export function CareerWorkspace({
               {profile.syncError && <p role="alert">{profile.syncError}</p>}
               {section === "links" && (
                 <SheetJobs
+                  syncOnDateChange={snapshot.config.syncOnDateChange}
                   key={profile.id}
                   batchMode={false}
                   selectedDate={linksDate}
@@ -690,7 +694,7 @@ function SharedLists({
     ...new Set(
       text
         .split("\n")
-        .map((v) => v.trim())
+        .map((value) => value.trim())
         .filter(Boolean),
     ),
   ];
@@ -705,7 +709,7 @@ function SharedLists({
         />
         Enable editing
       </label>
-      <fieldset className="career-edit-lock" disabled={!editingEnabled}>
+      <div className="career-edit-lock">
         <section className="card">
           <h3>Common company restrictions</h3>
           <p>
@@ -714,40 +718,36 @@ function SharedLists({
             Column C is managed in each profile's Blacklist tab.
           </p>
           <div className="native-info-grid">
-            <label>
-              Common blacklist (column A)
-              <textarea
-                aria-label="Common blacklist companies"
-                rows={9}
-                value={common}
-                onChange={(e) => {
-                  setCommon(e.target.value);
-                  setCommonDirty(true);
-                }}
-              />
-            </label>
-            <label>
-              Common temporary blacklist (column B)
-              <textarea
-                aria-label="Common temporary blacklist companies"
-                rows={9}
-                value={temporary}
-                onChange={(e) => {
-                  setTemporary(e.target.value);
-                  setCommonDirty(true);
-                }}
-              />
-            </label>
+            <CompanyListEditor
+              label="Common blacklist (column A)"
+              name="Common blacklist companies"
+              disabled={busy || !editingEnabled}
+              value={common}
+              onChange={(text) => {
+                setCommon(text);
+                setCommonDirty(true);
+              }}
+            />
+            <CompanyListEditor
+              label="Common temporary blacklist (column B)"
+              name="Common temporary blacklist companies"
+              disabled={busy || !editingEnabled}
+              value={temporary}
+              onChange={(text) => {
+                setTemporary(text);
+                setCommonDirty(true);
+              }}
+            />
           </div>
           <button
             className="primary"
-            disabled={busy || !profiles.length}
+            disabled={busy || !editingEnabled || !profiles.length}
             onClick={() =>
               void perform("Common blacklists updated.", async () => {
                 const results = await window.desktop.careerWriteCommonBlacklist(
                   profiles.map((p) => p.id),
-                  lines(common),
-                  lines(temporary),
+                  uniqueCompanies(lines(common)),
+                  uniqueCompanies(lines(temporary)),
                 );
                 onResults(
                   results.map(
@@ -766,51 +766,58 @@ function SharedLists({
             Save common blacklists to all profiles
           </button>
         </section>
-        <section className="card">
-          <h3>Shared choice catalogs</h3>
-          <p>
-            Add choices here once. Each profile selects its eligible resume
-            types and available apply statuses.
-          </p>
-          <div className="native-info-grid">
-            {(["resumeTypes", "applyStatuses"] as const).map((key) => (
-              <label key={key}>
-                {key === "resumeTypes" ? "Resume types" : "Apply statuses"}
-                <textarea
-                  aria-label={
-                    "Shared " +
-                    (key === "resumeTypes" ? "resume types" : "apply statuses")
-                  }
-                  rows={12}
-                  value={catalog[key].join("\n")}
-                  onChange={(e) => {
-                    setCatalog({
-                      ...catalog,
-                      [key]: e.target.value.split("\n"),
-                    });
-                    setCatalogDirty(true);
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-          <button
-            disabled={busy || !catalogDirty}
-            onClick={() =>
-              void perform("Shared choices saved.", async () => {
-                await window.desktop.careerSaveChoices({
-                  resumeTypes: lines(catalog.resumeTypes.join("\n")),
-                  applyStatuses: lines(catalog.applyStatuses.join("\n")),
-                });
-                setCatalogDirty(false);
-                await refresh();
-              })
-            }
-          >
-            Save shared choices
-          </button>
-        </section>
-      </fieldset>
+        <fieldset
+          className="career-edit-lock"
+          disabled={busy || !editingEnabled}
+        >
+          <section className="card">
+            <h3>Shared choice catalogs</h3>
+            <p>
+              Add choices here once. Each profile selects its eligible resume
+              types and available apply statuses.
+            </p>
+            <div className="native-info-grid">
+              {(["resumeTypes", "applyStatuses"] as const).map((key) => (
+                <label key={key}>
+                  {key === "resumeTypes" ? "Resume types" : "Apply statuses"}
+                  <textarea
+                    aria-label={
+                      "Shared " +
+                      (key === "resumeTypes"
+                        ? "resume types"
+                        : "apply statuses")
+                    }
+                    rows={12}
+                    value={catalog[key].join("\n")}
+                    onChange={(e) => {
+                      setCatalog({
+                        ...catalog,
+                        [key]: e.target.value.split("\n"),
+                      });
+                      setCatalogDirty(true);
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            <button
+              disabled={busy || !catalogDirty}
+              onClick={() =>
+                void perform("Shared choices saved.", async () => {
+                  await window.desktop.careerSaveChoices({
+                    resumeTypes: lines(catalog.resumeTypes.join("\n")),
+                    applyStatuses: lines(catalog.applyStatuses.join("\n")),
+                  });
+                  setCatalogDirty(false);
+                  await refresh();
+                })
+              }
+            >
+              Save shared choices
+            </button>
+          </section>
+        </fieldset>
+      </div>
     </>
   );
 }

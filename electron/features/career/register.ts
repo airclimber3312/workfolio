@@ -1,4 +1,5 @@
 import { careerResponseLogger } from "./responseLog";
+import { uniqueCompanies } from "../../../shared/careerCompanies";
 import { emitCareerLog } from "./workerHost";
 import { profileTemplateValues } from "../../../shared/careerTemplateData";
 import { selectedProfileTemplates } from "../../../shared/careerJson";
@@ -147,6 +148,12 @@ export function registerCareer(
   });
   const config = () => ({
     ...repo.config(),
+    syncOnDateChange:
+      db.connection
+        .prepare(
+          "SELECT data FROM career_settings WHERE key='date-sync:on-change'",
+        )
+        .get()?.data !== "false",
     batchAutoWorkflowAfterCopy:
       db.connection
         .prepare(
@@ -244,6 +251,15 @@ export function registerCareer(
   handle("career:clipboard:read", async () => {
     return readCareerClipboard();
   });
+  handle("career:date-sync:save", (value) => {
+    const enabled = z.boolean().parse(value);
+    db.connection
+      .prepare(
+        "INSERT INTO career_settings(key,data) VALUES('date-sync:on-change',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+      )
+      .run(JSON.stringify(enabled));
+    return enabled;
+  });
   handle("career:choices:save", (value) => {
     const list = z.array(z.string().trim().min(1).max(500)).max(500);
     const parsed = z
@@ -263,7 +279,7 @@ export function registerCareer(
       ? sheets.refreshTab(id, kind)
       : locked(id, () => sheets.refreshTab(id, kind));
   });
-  handle("career:date:sync", (value, date) =>
+  handle("career:date:sync", (value, date, options) =>
     locked(uuid.parse(value), () =>
       sheets.syncDate(
         uuid.parse(value),
@@ -271,6 +287,10 @@ export function registerCareer(
           .string()
           .regex(/^\d{4}-\d{2}-\d{2}$/)
           .parse(date),
+        z
+          .object({ ifChanged: z.boolean().optional() })
+          .optional()
+          .parse(options)?.ifChanged,
       ),
     ),
   );
@@ -550,11 +570,9 @@ export function registerCareer(
             .array(z.string().trim().min(1).max(500))
             .max(5000)
             .parse(temporaryValue);
-    const companies = [
-      ...new Set(
-        z.array(z.string().trim().min(1).max(500)).max(5000).parse(input),
-      ),
-    ];
+    const companies = uniqueCompanies(
+      z.array(z.string().trim().min(1).max(500)).max(5000).parse(input),
+    );
     repo.setGlobalBlacklist(companies);
     if (temporary !== undefined) repo.setCommonTemporaryBlacklist(temporary);
     return many(value, async (id) => {

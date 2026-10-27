@@ -1,4 +1,5 @@
 import { profileTemplateValues } from "../../../../shared/careerTemplateData";
+import { CompanyListEditor } from "./CompanyListEditor";
 import { finalSalaryInstructions } from "../../../../shared/careerSalaryPrompt";
 import {
   resumeJsonContract,
@@ -120,37 +121,38 @@ export function SheetBlacklists({
       </label>
       {error && <p role="alert">{error}</p>}
       {!rows && !error && <p>Loading blacklist...</p>}
-      <fieldset className="career-edit-lock" disabled={!editingEnabled}>
+      <div className="career-edit-lock">
         {rows && (
           <>
             <div className="native-blacklists">
-              <label>
-                Profile-specific companies
-                <textarea
-                  aria-label="Profile blacklist companies"
-                  rows={10}
-                  value={tempText}
-                  onChange={(e) => {
-                    setTempText(e.target.value);
-                    const values = e.target.value.split("\n");
-                    setRows((previous) => {
-                      const next = previous!.map((row) => [...row]);
-                      for (
-                        let i = 0;
-                        i < Math.max(next.length - 2, values.length);
-                        i++
-                      ) {
-                        next[i + 2] ??= [];
-                        next[i + 2][2] = values[i] || "";
-                      }
-                      return next;
-                    });
-                    setDirty(true);
-                  }}
-                />
-              </label>
+              <CompanyListEditor
+                label="Profile-specific companies"
+                name="Profile blacklist companies"
+                disabled={busy || !editingEnabled}
+                value={tempText}
+                onChange={(text) => {
+                  setTempText(text);
+                  const values = text.split("\n");
+                  setRows((previous) => {
+                    const next = previous!.map((row) => [...row]);
+                    for (
+                      let i = 0;
+                      i < Math.max(next.length - 2, values.length);
+                      i++
+                    ) {
+                      next[i + 2] ??= [];
+                      next[i + 2][2] = values[i] || "";
+                    }
+                    return next;
+                  });
+                  setDirty(true);
+                }}
+              />
             </div>
-            <fieldset className="native-stack-picker">
+            <fieldset
+              className="native-stack-picker"
+              disabled={busy || !editingEnabled}
+            >
               <legend>
                 Eligible resume types / technology stacks (column E)
               </legend>
@@ -181,7 +183,7 @@ export function SheetBlacklists({
             </fieldset>
           </>
         )}
-      </fieldset>
+      </div>
     </section>
   );
 }

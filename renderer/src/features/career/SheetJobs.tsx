@@ -24,6 +24,7 @@ export function SheetJobs({
   selectedDate,
   onDateChange,
   batchAutoWorkflowAfterCopy = false,
+  syncOnDateChange = true,
 }: {
   profiles: CareerProfile[];
   applications: CareerApplication[];
@@ -35,7 +36,10 @@ export function SheetJobs({
   selectedDate?: string;
   onDateChange?: (date: string) => void;
   batchAutoWorkflowAfterCopy?: boolean;
+  syncOnDateChange?: boolean;
 }) {
+  const [autoSync, setAutoSync] = useState(syncOnDateChange);
+  useEffect(() => setAutoSync(syncOnDateChange), [syncOnDateChange]);
   const [localDate, setLocalDate] = useState(() =>
       profileToday(
         profiles[0] || {
@@ -410,11 +414,7 @@ export function SheetJobs({
           )}
           <div className="button-row">
             <button
-              disabled={
-                busy ||
-                !selection.length ||
-                alreadyRunning("salary")
-              }
+              disabled={busy || !selection.length || alreadyRunning("salary")}
               onClick={() => start("salary")}
             >
               Generate salaries
@@ -504,9 +504,23 @@ export function SheetJobs({
               value={date}
               disabled={searchAcrossDates || busy}
               onChange={(e) => {
-                setDate(e.target.value);
+                const nextDate = e.target.value;
+                setDate(nextDate);
                 setPage(0);
                 setSelected([]);
+                if (autoSync && /^\d{4}-\d{2}-\d{2}$/.test(nextDate))
+                  void perform("", async () => {
+                    await Promise.all(
+                      profiles
+                        .filter((profile) => profile.sheetId)
+                        .map((profile) =>
+                          window.desktop.careerSyncDate(profile.id, nextDate, {
+                            ifChanged: true,
+                          }),
+                        ),
+                    );
+                    await refresh();
+                  });
               }}
             />
           </label>
@@ -547,6 +561,32 @@ export function SheetJobs({
             role="group"
             aria-label="Job search filters"
           >
+            <label
+              className="native-check career-filter-toggle"
+              title="When off, date changes show cached jobs only. Use Refresh to fetch from Google Sheets."
+            >
+              <input
+                type="checkbox"
+                checked={autoSync}
+                disabled={busy}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  setAutoSync(enabled);
+                  void perform("Date sync preference saved.", async () => {
+                    try {
+                      await window.desktop.careerSaveDateSyncPreference(
+                        enabled,
+                      );
+                      await refresh();
+                    } catch (error) {
+                      setAutoSync(syncOnDateChange);
+                      throw error;
+                    }
+                  });
+                }}
+              />
+              <span>Sync when changing date</span>
+            </label>
             <label className="native-check career-filter-toggle">
               <input
                 type="checkbox"

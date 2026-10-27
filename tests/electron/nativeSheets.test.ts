@@ -224,7 +224,9 @@ it("deletes only selected red application-link rows in descending order, preserv
     call[1].endsWith(":batchUpdate"),
   );
   expect(
-    writes[0][3].requests.map((request: any) => request.deleteDimension.range),
+    writes[0][3].requests
+      .filter((request: any) => request.deleteDimension)
+      .map((request: any) => request.deleteDimension.range),
   ).toEqual([
     { sheetId: 2, dimension: "ROWS", startIndex: 4, endIndex: 5 },
     { sheetId: 2, dimension: "ROWS", startIndex: 2, endIndex: 3 },
@@ -1029,7 +1031,7 @@ it("inserts new links after existing jobs for that date and displays the physica
   });
   await f.service.append(f.p.id, [app]);
   expect(f.tables[f.names[2]][4][4]).toBe(app.url);
-  expect(f.tables[f.names[2]][15][3]).toBe("Three");
+  expect(f.tables[f.names[2]][5][3]).toBe("Three");
   expect(
     f.service
       .applications(f.p.id)
@@ -1337,7 +1339,7 @@ it("adds a C-only date separator using the existing row's format and validation,
     expect.arrayContaining([
       expect.objectContaining({
         pasteType: "PASTE_FORMAT",
-        source: expect.objectContaining({ startRowIndex: 13 }),
+        source: expect.objectContaining({ startRowIndex: 3 }),
         destination: expect.objectContaining({
           startRowIndex: 1,
           endRowIndex: 2,
@@ -1403,12 +1405,12 @@ it("preserves cached descriptions when inserts and deletes relocate existing job
   await f.service.append(f.p.id, [inserted]);
   expect(f.repo.application(f.p.id, target.id)).toMatchObject({
     description: target.description,
-    sheetRow: target.sheetRow + 12,
+    sheetRow: target.sheetRow + 2,
   });
   await f.service.remove(f.p.id, [inserted.id]);
   expect(f.repo.application(f.p.id, target.id)).toMatchObject({
     description: target.description,
-    sheetRow: target.sheetRow + 11,
+    sheetRow: target.sheetRow + 1,
   });
 });
 
@@ -1728,7 +1730,7 @@ it("reuses existing blank rows in the chosen date without adding rows", async ()
     ),
   ).toBe(false);
 });
-it("when blank rows are insufficient allocates link count plus ten spare rows", async () => {
+it("inserts only missing rows within a date section without ten spare rows", async () => {
   const f = fixture(),
     title = f.names[2];
   f.tables[title].splice(4, 0, [], []);
@@ -1746,11 +1748,8 @@ it("when blank rows are insufficient allocates link count plus ten spare rows", 
   const request = f.request.mock.calls
     .find((call) => call[3]?.requests?.some((r: any) => r.insertDimension))![3]
     .requests.find((r: any) => r.insertDimension).insertDimension;
-  expect(request.range.endIndex - request.range.startIndex).toBe(13);
-  expect(f.tables[title].slice(9, 19).every((row) => !row.some(Boolean))).toBe(
-    true,
-  );
-  expect(f.tables[title][19][3]).toBe("Three");
+  expect(request.range.endIndex - request.range.startIndex).toBe(3);
+  expect(f.tables[title][9][3]).toBe("Three");
 });
 it("does not overwrite formulas or hidden-column content when looking for blank rows", async () => {
   const f = fixture(),
@@ -1766,8 +1765,8 @@ it("does not overwrite formulas or hidden-column content when looking for blank 
   await f.service.append(f.p.id, [
     { ...sample, id: randomUUID(), url: "https://example.com/formula-safe" },
   ]);
-  expect(f.tables[title][15][5]).toBe('=IF(TRUE,"","")');
-  expect(f.tables[title][15][16]).toBe("Keep extra data");
+  expect(f.tables[title][5][5]).toBe('=IF(TRUE,"","")');
+  expect(f.tables[title][5][16]).toBe("Keep extra data");
 });
 it("red deletion is shown optimistically and verified in Sheets before reporting success", async () => {
   const f = fixture();
@@ -2617,4 +2616,133 @@ it("batch-syncs only generation columns and verifies them without per-job or ful
       .every((a) => a.salaryMin === 120000 && a.salaryMax === 160000),
   ).toBe(true);
   expect(f.tables[f.names[2]][2][8]).toBe("Applied");
+});
+
+it("reuses a cached date after checking the remote revision and refreshes changed dates", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  f.request.mockClear();
+  expect(await f.service.syncDate(f.p.id, "2026-10-24", true)).toBe(2);
+  expect(f.request).toHaveBeenCalledTimes(1);
+  expect(f.request.mock.calls[0][1]).toContain("googleapis.com/drive/");
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[2]][2][5] = "Updated remotely";
+  });
+  f.request.mockClear();
+  await f.service.syncDate(f.p.id, "2026-10-24", true);
+  expect(
+    f.service.applications(f.p.id).find((a) => a.company === "One")!
+      .description,
+  ).toBe("Updated remotely");
+  expect(
+    f.request.mock.calls.some((c) =>
+      new URL(c[1]).pathname.includes("/values/"),
+    ),
+  ).toBe(true);
+  f.request.mockClear();
+  await f.service.syncDate(f.p.id, "2026-10-24", true);
+  expect(f.request).toHaveBeenCalledTimes(1);
+  f.request.mockClear();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  expect(f.request.mock.calls.length).toBeGreaterThan(1);
+});
+
+it("caches empty dates as loaded instead of resyncing them on every date change", async () => {
+  const f = fixture();
+  expect(await f.service.syncDate(f.p.id, "2026-10-22", true)).toBe(0);
+  f.request.mockClear();
+  expect(await f.service.syncDate(f.p.id, "2026-10-22", true)).toBe(0);
+  expect(f.request).toHaveBeenCalledTimes(1);
+});
+
+it("allocates ten spare rows only when new links extend beyond the bottom of the grid", async () => {
+  const f = fixture(),
+    title = f.names[2];
+  f.transport.files["native-sheet"].rowCounts[title] = f.tables[title].length;
+  await f.service.syncDate(f.p.id, "2026-10-23");
+  const sample = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "Three")!;
+  const app = {
+    ...sample,
+    id: randomUUID(),
+    url: "https://example.com/end-of-sheet",
+  };
+  f.request.mockClear();
+  await f.service.append(f.p.id, [app]);
+  const request = f.request.mock.calls
+    .flatMap((c) => c[3]?.requests || [])
+    .find((r: any) => r.appendDimension);
+  expect(request.appendDimension.length).toBe(11);
+  expect(f.tables[title][5][4]).toBe(app.url);
+  expect(f.tables[title].slice(6, 16).every((row) => !row.some(Boolean))).toBe(
+    true,
+  );
+});
+
+it("renumbers only the affected date in column A atomically with inserts and deletes", async () => {
+  const f = fixture(),
+    title = f.names[2];
+  f.tables[title][2][0] = 4;
+  f.tables[title][3][0] = 19;
+  f.tables[title][4][0] = 88;
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const original = f.service
+    .applications(f.p.id)
+    .find((a) => a.company === "One")!;
+  const app = {
+    ...original,
+    id: randomUUID(),
+    url: "https://example.com/numbered",
+  };
+  f.request.mockClear();
+  await f.service.append(f.p.id, [app]);
+  expect(f.tables[title].slice(2, 5).map((row) => row[0])).toEqual([1, 2, 3]);
+  expect(f.tables[title][5][0]).toBe(88);
+  expect(f.tables[title][1][0]).toBeNull();
+  const appendWrite = f.request.mock.calls.find((c) =>
+    c[3]?.requests?.some((r: any) => r.insertDimension),
+  )!;
+  expect(
+    appendWrite[3].requests.some(
+      (r: any) =>
+        r.updateCells?.start.columnIndex === 0 &&
+        r.updateCells.rows[0].values.length === 1,
+    ),
+  ).toBe(true);
+  const lastWrite = f.request.mock.calls
+    .map((call, index) => (call[2] === "POST" ? index : -1))
+    .filter((index) => index >= 0)
+    .at(-1)!;
+  expect(f.request.mock.calls.slice(lastWrite + 1)).toEqual([]);
+  f.request.mockClear();
+  await f.service.remove(f.p.id, [original.id]);
+  expect(f.tables[title].slice(2, 4).map((row) => row[0])).toEqual([1, 2]);
+  expect(f.tables[title][4][0]).toBe(88);
+  const deleteWrite = f.request.mock.calls.find((c) =>
+    c[3]?.requests?.some((r: any) => r.deleteDimension),
+  )!;
+  expect(
+    deleteWrite[3].requests.some(
+      (r: any) => r.updateCells?.start.columnIndex === 0,
+    ),
+  ).toBe(true);
+});
+
+it("deduplicates company names ignoring case while preserving internal spaces", async () => {
+  const f = fixture();
+  await f.service.writeCommon(
+    f.p.id,
+    ["Acme", "Acme", "ACME", "A C", "AC"],
+    ["Temporary", "Temporary", "temporary"],
+  );
+  expect(f.repo.globalBlacklist()).toEqual(["Acme", "A C", "AC"]);
+  expect(f.repo.commonTemporaryBlacklist()).toEqual(["Temporary"]);
+  expect(f.tables[f.names[1]].slice(2, 5).map((row) => row[0])).toEqual([
+    "Acme",
+    "A C",
+    "AC",
+  ]);
+  expect(f.tables[f.names[1]][2][1]).toBe("Temporary");
+  expect(f.tables[f.names[1]][3][1]).toBe("");
 });
