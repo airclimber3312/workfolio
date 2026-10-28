@@ -1009,6 +1009,33 @@
   gap: 6px;
 }
 
+.career-field-setup-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 12px 0; }
+.career-field-setup-toolbar > label { flex: 1; min-width: 160px; }
+.career-field-table-scroll { overflow-x: auto; }
+.career-field-config-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.career-field-config-table th { color: var(--muted); font-size: 11px; text-align: left; }
+.career-field-config-table td, .career-field-config-table th { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.career-field-config-table td:first-child { min-width: 160px; }
+.career-field-config-table input:not([type=checkbox]), .career-field-config-table select { padding: 6px 8px; font-size: 12px; min-width: 100px; width: 100%; }
+.career-field-config-table input[type=checkbox] { margin: 0; }
+.career-field-config-table small { display: block; color: var(--muted); font-size: 10px; }
+.career-field-config-table details { margin-top: 4px; }
+.career-field-order { display: flex; gap: 4px; }
+.career-field-order button { display: inline-flex; align-items: center; padding: 5px; }
+.career-birthday-field { display: flex; flex-direction: column; gap: 7px; }
+.career-birthday-control { display: flex; align-items: center; gap: 12px; }
+.career-birthday-control input[type=date] { flex: 1; min-width: 0; }
+.career-birthday-control .native-check { display: inline-flex; flex-direction: row; align-items: center; gap: 7px; margin: 0; white-space: nowrap; }
+.career-birthday-control input[type=checkbox] { margin: 0; }
+.career-ai-request-editor { margin: 20px 0; padding-top: 16px; border-top: 1px solid var(--border); }
+.career-ai-input-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 14px 0; }
+.career-ai-input-columns > fieldset { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.career-ai-input-list { max-height: 260px; overflow: auto; display: grid; gap: 8px; margin: 12px 0; }
+.career-ai-input-list .native-check { align-items: flex-start; }
+.career-ai-input-list small { display: block; color: var(--muted); }
+.career-ai-input-columns textarea { width: 100%; }
+@media (max-width: 1000px) { .career-ai-input-columns { grid-template-columns: minmax(0,1fr); } }
+
 .career-readiness-alert {
   display: flex;
   align-items: flex-start;

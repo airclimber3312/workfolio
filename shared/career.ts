@@ -1,5 +1,8 @@
 import { validTemplateKey, protectedTemplateKeys } from "./careerTemplateData";
 import { defaultSalaryPrompt } from "./careerSalaryPrompt";
+import { profileFieldsSchema, extraFieldValuesSchema } from "./careerProfileFields";
+import { aiRequestsSchema } from "./careerAIRequest";
+import { normalizeProfileTimezone } from "./careerTimezones";
 import { z } from "zod";
 
 const text = z.string().max(10000),
@@ -99,7 +102,20 @@ export const templateFieldSchema = z.object({
     ),
   value: z.string().max(100000),
 });
-export const profileSchema = z.object({
+export const profileSchema = z.preprocess((value)=>{
+  if(!value||typeof value!=="object"||Array.isArray(value))return value;
+  const raw=value as Record<string,any>;
+  if(!Array.isArray(raw.templateFields))return raw;
+  const names=["firstName","middleName","lastName"];
+  const migrated={...raw};
+  for(const key of names)if(migrated[key]===undefined){const field=raw.templateFields.find((f:any)=>f?.key===key);if(field)migrated[key]=field.value;}
+  migrated.templateFields=raw.templateFields.filter((f:any)=>!names.includes(f?.key));
+  return migrated;
+},z.object({
+  fieldDefinitions: profileFieldsSchema.optional(),
+  extraFields: extraFieldValuesSchema.default({}),
+  aiRequests: aiRequestsSchema.optional(),
+  salaryCurrencies: z.array(z.string().regex(/^[A-Z]{3}$/)).max(100).optional(),
   templateFields: z
     .array(templateFieldSchema)
     .max(200)
@@ -146,32 +162,23 @@ export const profileSchema = z.object({
   id: z.string().uuid(),
   label: short.default(""),
   name: short.min(1),
+  firstName: short.default(""),
+  middleName: short.default(""),
+  lastName: short.default(""),
   preferredName: short.default(""),
   status: z.enum(profileStates).default("Preparing"),
   email: short.default(""),
   phone: short.default(""),
   linkedin: linkText.default(""),
   github: linkText.default(""),
-  sex: z.enum(["Male", "Female", "Other", "Prefer not to say"]).default("Male"),
-  ethnicity: z
-    .enum([
-      "Asian",
-      "Black or African American",
-      "Hispanic or Latino",
-      "White",
-      "Native American",
-      "Pacific Islander",
-      "Two or more races",
-      "Other",
-      "Prefer not to say",
-    ])
-    .default("Asian"),
+  sex: short.default("Male"),
+  ethnicity: short.default("Asian"),
   country: short.default("US"),
   street: short.default(""),
   city: short.default(""),
   state: short.default(""),
   postalCode: short.default(""),
-  timezone: short.default("America/Los_Angeles"),
+  timezone: short.default("America/Los_Angeles").transform(normalizeProfileTimezone),
   currentCompany: short.default(""),
   summary: text.default(""),
   experience: text.default(""),
@@ -258,9 +265,10 @@ export const profileSchema = z.object({
   updatedAt: z.number(),
   lastSynced: z.number().optional(),
   syncError: short.default(""),
-});
+}));
 export type CareerProfile = z.infer<typeof profileSchema>;
 export const privateSchema = z.object({
+  extraFields: extraFieldValuesSchema.default({}),
   ssn: short.default("").transform((v) => v.replace(/\D/g, "")),
   dlNumber: short.default(""),
   dlCountry: short.default("US"),
@@ -333,6 +341,7 @@ export const applicationSchema = z.preprocess(
     lastRunAt: z.number().optional(),
     error: text.default(""),
     salaryText: text.default(""),
+    salaryCurrency: z.string().default("USD"),
     salaryMin: z.number().nonnegative().default(0),
     salaryMax: z.number().nonnegative().default(0),
     salaryPeriod: z.enum(["Annual", "Hourly"]).default("Annual"),
@@ -354,6 +363,7 @@ export const applicationSchema = z.preprocess(
 export type CareerApplication = z.infer<typeof applicationSchema>;
 export const salaryEstimateSchema = z
   .object({
+    currency: z.string().optional(),
     min: z.number().positive(),
     max: z.number().positive(),
     period: z.enum(["Annual", "Hourly"]),

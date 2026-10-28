@@ -1,6 +1,10 @@
 import type { CareerProfile } from "./career";
+import { getProfileFields } from "./careerProfileFields";
 export const contactTemplateKeys = [
   "name",
+  "firstName",
+  "middleName",
+  "lastName",
   "preferredName",
   "email",
   "phone",
@@ -22,6 +26,7 @@ export const automaticTemplateKeys = [
   "date",
   "company",
   "jobTitle",
+  "addressHistory",
 ] as const;
 export const protectedTemplateKeys = [
   ...contactTemplateKeys,
@@ -44,9 +49,11 @@ export const fixedTemplateKeys = [
 export function templateDataKeys(html: string) {
   const keys = [
     ...html.matchAll(
-      /\{\{\s*(?:#if\s+)?(?:data\.)?([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}|<\?[!=]+\s*data\.([a-zA-Z][a-zA-Z0-9_]*)\s*\?>/g,
+      /\{\{\s*(?:#(?:if|each)\s+)?(?:data\.)?([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}|<\?[!=]+\s*data\.([a-zA-Z][a-zA-Z0-9_]*)\s*\?>/g,
     ),
-  ].map((m) => m[1] || m[2]);
+  ]
+    .map((m) => m[1] || m[2])
+    .filter((key) => key !== "this");
   return [...new Set(keys)];
 }
 export function profileTemplateValues(
@@ -72,8 +79,16 @@ export function profileTemplateValues(
   values.date = runtime?.date || "";
   values.company = runtime?.company || "";
   values.jobTitle = runtime?.jobTitle || "";
+  values.addressHistory = profile?.addressHistory || "";
   for (const field of profile?.templateFields || [])
     values[field.key] = field.value;
+  for (const field of getProfileFields(profile || {})) {
+    if (field.source !== "custom" || field.private) continue;
+    const value = profile?.extraFields?.[field.key];
+    if (value !== undefined && !Object.hasOwn(values, field.key))
+      values[field.key] =
+        typeof value === "object" ? JSON.stringify(value) : String(value);
+  }
   values.today = new Intl.DateTimeFormat("en-US", {
     timeZone: profile?.timezone || "America/Los_Angeles",
     month: "long",
@@ -86,5 +101,18 @@ export function localTemplateKeys(profile?: Partial<CareerProfile>) {
   return new Set([
     ...fixedTemplateKeys,
     ...(profile?.templateFields || []).map((field) => field.key),
+    ...getProfileFields(profile || {})
+      .filter((f) => f.source === "custom" && !f.private)
+      .map((f) => f.key),
   ]);
+}
+
+export function templateArrayKeys(html: string) {
+  return [
+    ...new Set(
+      [
+        ...html.matchAll(/\{\{\s*#each\s+data\.([a-z][a-zA-Z0-9]*)\s*\}\}/g),
+      ].map((m) => m[1]),
+    ),
+  ];
 }

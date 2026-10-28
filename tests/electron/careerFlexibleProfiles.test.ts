@@ -1,0 +1,515 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+vi.mock("electron", () => ({ safeStorage: {}, BrowserWindow: class {} }));
+import {
+  applicationSchema,
+  generatedSchema,
+  privateSchema,
+  profileSchema,
+} from "../../shared/career";
+import {
+  configuredInfoRows,
+  defaultProfileFields,
+  getProfileFields,
+  readConfiguredInfo,
+  type ProfileField,
+} from "../../shared/careerProfileFields";
+import {
+  aiRequestSettings,
+  genericSalaryPrompt,
+  renderAIRequestPrompt,
+  selectedAiInputs,
+} from "../../shared/careerAIRequest";
+import {
+  generateCareer,
+  generateSalary,
+} from "../../electron/features/career/poe";
+import { salaryRangeLabel } from "../../shared/careerSalary";
+import { profileTemplateValues } from "../../shared/careerTemplateData";
+import { resumeJsonContract } from "../../shared/careerJson";
+import { renderDocument } from "../../electron/features/career/documents";
+import {
+  commonProfileTimezones,
+  normalizeProfileTimezone,
+  profileTimezoneForSheet,
+} from "../../shared/careerTimezones";
+const profile = () =>
+  profileSchema.parse({
+    id: randomUUID(),
+    name: "Example",
+    city: "Berlin",
+    country: "DE",
+    firstName: "First",
+    middleName: "Middle",
+    lastName: "Last",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+const app = (profileId: string) =>
+  applicationSchema.parse({
+    id: randomUUID(),
+    profileId,
+    title: "Engineer",
+    company: "Company",
+    date: "2026-10-28",
+    description: "Berlin salary: EUR 70,000-90,000",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+afterEach(() => vi.unstubAllGlobals());
+it("fills address history locally in HTML without requiring or sending it to AI", () => {
+  const p = profileSchema.parse({
+      ...profile(),
+      addressHistory: "First address\nSecond address <private>",
+    }),
+    a = app(p.id);
+  const template =
+    '<div style="white-space: pre-line">{{data.addressHistory}}</div><div>{{data.summary}}</div>';
+  const contract = resumeJsonContract(
+    template,
+    "<div>{{data.coverLetterBody}}</div>",
+    p,
+  );
+  expect(contract.fields).toEqual(["summary", "coverLetterBody"]);
+  expect(contract.localKeys).toContain("addressHistory");
+  const html = renderDocument(
+    p,
+    a,
+    generatedSchema.parse({ status: "Done", data: { summary: "Summary" } }),
+    "resume",
+    template,
+  );
+  expect(html).toContain("First address\nSecond address &lt;private&gt;");
+  const selection = aiRequestSettings(p);
+  expect(selection.documents.inputs).not.toContain("profile.addressHistory");
+  expect(selection.documents.inputs).not.toContain("template.addressHistory");
+  expect(
+    profileTemplateValues({
+      ...p,
+      templateFields: [
+        { key: "addressHistory", value: "Explicit local override" },
+      ],
+    }).addressHistory,
+  ).toBe("Explicit local override");
+});
+it("defaults AI inputs to career facts, keeps geography for salary, and preserves saved choices", () => {
+  const p = profile(),
+    settings = aiRequestSettings(p);
+  const contact = [
+    "name",
+    "firstName",
+    "middleName",
+    "lastName",
+    "preferredName",
+    "email",
+    "phone",
+    "linkedin",
+    "github",
+    "street",
+    "postalCode",
+    "ssn",
+    "dob",
+  ];
+  for (const kind of ["salary", "documents"] as const) {
+    for (const key of contact)
+      expect(settings[kind].inputs).not.toContain("profile." + key);
+    expect(settings[kind].inputs).toEqual(
+      expect.arrayContaining([
+        "profile.experience",
+        "profile.skills",
+        "job.description",
+      ]),
+    );
+  }
+  expect(settings.documents.inputs).not.toContain("profile.city");
+  expect(settings.documents.inputs).not.toContain("profile.state");
+  expect(settings.salary.inputs).toEqual(
+    expect.arrayContaining([
+      "profile.city",
+      "profile.state",
+      "profile.country",
+    ]),
+  );
+  p.aiRequests = {
+    ...settings,
+    documents: {
+      ...settings.documents,
+      inputs: ["profile.email", "job.title"],
+    },
+  };
+  expect(aiRequestSettings(p).documents.inputs).toEqual([
+    "profile.email",
+    "job.title",
+  ]);
+  expect(
+    aiRequestSettings({ ...p, aiRequests: undefined }).documents.inputs,
+  ).not.toContain("profile.email");
+});
+it("omits contact details from actual default requests while retaining local template values", async () => {
+  const p = profileSchema.parse({
+      ...profile(),
+      email: "local-contact@example.com",
+      phone: "555-0199",
+      linkedin: "https://example.com/profile",
+      github: "https://example.com/code",
+      tailoringPrompt: "Use supplied facts.",
+    }),
+    a = app(p.id);
+  const reply = (data: unknown) =>
+    new Response(
+      JSON.stringify({
+        choices: [
+          { message: { content: JSON.stringify({ status: "Done", data }) } },
+        ],
+      }),
+      { status: 200 },
+    );
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      reply({ summary: "Summary", coverLetterBody: "Letter" }),
+    )
+    .mockResolvedValueOnce(
+      reply({
+        found: true,
+        isEstimated: false,
+        isRange: true,
+        currency: "$",
+        minAnnualK: 70,
+        maxAnnualK: 90,
+        explanation: "Posted salary.",
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  await generateCareer("key", "model", p, a, undefined, {
+    resume: "{{data.summary}}",
+    cover: "{{data.coverLetterBody}}",
+  });
+  await generateSalary("key", "model", p, a);
+  for (const call of fetcher.mock.calls) {
+    const body = JSON.parse(call[1].body),
+      user = JSON.parse(body.messages.at(-1).content);
+    for (const key of ["name", "email", "phone", "linkedin", "github"])
+      expect(user.profile).not.toHaveProperty(key);
+    expect(JSON.stringify(body)).not.toContain("local-contact@example.com");
+  }
+  expect(profileTemplateValues(p)).toMatchObject({
+    email: p.email,
+    phone: p.phone,
+  });
+});
+it("keeps separate name parts local by default and exposes them to templates", () => {
+  const p = profile();
+  expect(
+    getProfileFields(p)
+      .filter((f) => ["firstName", "middleName", "lastName"].includes(f.key))
+      .map((f) => f.sync),
+  ).toEqual([false, false, false]);
+  expect(profileTemplateValues(p)).toMatchObject({
+    firstName: "First",
+    middleName: "Middle",
+    lastName: "Last",
+  });
+  const migrated = profileSchema.parse({
+    ...p,
+    firstName: undefined,
+    templateFields: [{ key: "firstName", value: "Legacy first" }],
+  });
+  expect(migrated.firstName).toBe("Legacy first");
+  expect(migrated.templateFields).toEqual([]);
+});
+it("keeps summary, experience and skills local by default and uses selectable time zones", () => {
+  const fields = getProfileFields(profile());
+  expect(
+    fields
+      .filter((f) => ["summary", "experience", "skills"].includes(f.key))
+      .map((f) => f.sync),
+  ).toEqual([false, false, false]);
+  expect(fields.find((f) => f.key === "street")!.sheetLabel).toBe(
+    "Street Address",
+  );
+  expect(fields.find((f) => f.key === "timezone")!.type).toBe("timezone");
+  expect(profileSchema.parse({ ...profile(), timezone: "CT" }).timezone).toBe(
+    "America/Chicago",
+  );
+  expect(profileSchema.parse({ ...profile(), timezone: "PT" }).timezone).toBe(
+    "America/Los_Angeles",
+  );
+  expect(profileSchema.parse({ ...profile(), timezone: "CET" }).timezone).toBe(
+    "Europe/Berlin",
+  );
+  for (const [zone] of commonProfileTimezones)
+    expect(() =>
+      new Intl.DateTimeFormat("en", { timeZone: zone }).format(new Date()),
+    ).not.toThrow();
+  const p = profileSchema.parse({
+    ...profile(),
+    street: "123 Example Road",
+    fieldDefinitions: defaultProfileFields,
+  });
+  const rows = configuredInfoRows(p, privateSchema.parse({}), p, [
+    ["street address:", "Old street"],
+    ["Summary", "old"],
+    ["Experience", "old"],
+    ["Skills", "old"],
+  ]);
+  expect(rows.find((r) => r[0] === "Street Address")?.[1]).toBe(
+    "123 Example Road",
+  );
+  expect(
+    rows.some((r) => ["Summary", "Experience", "Skills"].includes(r[0])),
+  ).toBe(false);
+  expect(rows.find((r) => r[0] === "Time zone")?.[1]).toBe("PT");
+  for (const [zone] of commonProfileTimezones)
+    expect(normalizeProfileTimezone(profileTimezoneForSheet(zone))).toBe(zone);
+  expect(profileTimezoneForSheet("America/Chicago")).toBe("CT");
+  expect(profileTimezoneForSheet("Europe/Berlin")).toBe("CET");
+  expect(profileTimezoneForSheet("Europe/Paris")).toBe("Europe/Paris");
+  expect(profileTimezoneForSheet("")).toBe("");
+  expect(
+    readConfiguredInfo(p, privateSchema.parse({}), [["Time zone", "CET"]])
+      .profile.timezone,
+  ).toBe("Europe/Berlin");
+});
+it("protects built-in identity fields while allowing their sync setting and order to change", () => {
+  const p = profileSchema.parse({
+    ...profile(),
+    fieldDefinitions: [
+      {
+        ...defaultProfileFields.find((f) => f.key === "dob")!,
+        type: "text",
+        label: "Changed birthday",
+        sync: false,
+        sheetLabel: "Raw birthday",
+      },
+      {
+        ...defaultProfileFields.find((f) => f.key === "ssn")!,
+        type: "text",
+        private: false,
+        label: "Full ID",
+        sheetLabel: "Full ID",
+      },
+    ],
+  });
+  const fields = getProfileFields(p),
+    dob = fields.find((f) => f.key === "dob")!,
+    ssn = fields.find((f) => f.key === "ssn")!;
+  expect(dob).toMatchObject({
+    type: "date",
+    label: "Date of birth",
+    sheetLabel: "Dob",
+    sync: false,
+    private: true,
+  });
+  expect(ssn).toMatchObject({
+    type: "password",
+    label: "SSN",
+    sheetLabel: "SSN",
+    private: true,
+  });
+  expect(fields.some((f) => f.key === "name")).toBe(true);
+  expect(
+    fields
+      .filter((f) => f.tab === "Identity")
+      .slice(0, 2)
+      .map((f) => f.key),
+  ).toEqual(["dob", "ssn"]);
+});
+it("builds ordered managed Info rows, removes disabled fields and retains unrelated data", () => {
+  const previous = profile(),
+    secret = privateSchema.parse({ ssn: "123456789", dob: "1990-05-12" });
+  const fields = defaultProfileFields.map((f) => ({
+    ...f,
+    sync: ["dob", "firstName"].includes(f.key),
+  }));
+  const custom: ProfileField = {
+    key: "workAuthorization",
+    label: "Work authorization",
+    sheetLabel: "EU work rights",
+    source: "custom",
+    tab: "Contact",
+    type: "checkbox",
+    private: false,
+    sync: true,
+    options: [],
+    aliases: [],
+  };
+  const p = profileSchema.parse({
+    ...previous,
+    fieldDefinitions: [...fields, custom],
+    extraFields: { workAuthorization: true },
+  });
+  const rows = configuredInfoRows(p, secret, previous, [
+    ["", ""],
+    ["Name", "Old"],
+    ["Preferred Name", "Old"],
+    ["Unrelated", "Keep this"],
+    ["SSN", "6789"],
+  ]);
+  expect(rows).toEqual([
+    ["", ""],
+    ["First name", "First"],
+    ["EU work rights", "true"],
+    ["Dob", "05/12"],
+    ["Unrelated", "Keep this"],
+  ]);
+  const changed = readConfiguredInfo(p, secret, [
+    ["Name", "Should not replace"],
+    ["First name", "New"],
+    ["EU work rights", "false"],
+    ["Dob", "06/13"],
+  ]);
+  expect(changed.profile.name).toBe(previous.name);
+  expect(changed.profile.firstName).toBe("New");
+  expect(changed.profile.extraFields.workAuthorization).toBe(false);
+  expect(changed.secret.dob).toBe("1990-06-13");
+  const duplicate = readConfiguredInfo(p, secret, [
+    ["First name", "Earlier"],
+    ["First name:", "Latest"],
+  ]);
+  expect(duplicate.profile.firstName).toBe("Latest");
+});
+it("sends only selected inputs and interpolates no unselected or private values", () => {
+  const p = profile(),
+    a = app(p.id),
+    settings = aiRequestSettings(p),
+    secret = privateSchema.parse({
+      ssn: "123456789",
+      emailPassword: "private-password",
+    });
+  p.aiRequests = {
+    ...settings,
+    documents: {
+      ...settings.documents,
+      inputs: ["profile.firstName", "job.title"],
+    },
+  };
+  const inputs = selectedAiInputs(p, a, "documents", secret);
+  expect(inputs).toEqual({
+    profile: { firstName: "First" },
+    job: { title: "Engineer" },
+  });
+  expect(
+    renderAIRequestPrompt(
+      "{{profile.firstName}} {{job.title}} {{profile.ssn}} {{job.description}}",
+      inputs,
+    ),
+  ).toBe("First Engineer  ");
+  expect(JSON.stringify(inputs)).not.toContain("private-password");
+  p.aiRequests.documents.inputs.push("profile.ssn");
+  expect(selectedAiInputs(p, a, "documents", secret).profile.ssn).toBe(
+    "123456789",
+  );
+});
+it("supports EUR salary generation with custom messages and no hidden US calculations", async () => {
+  const p = profile(),
+    a = app(p.id),
+    settings = aiRequestSettings(p);
+  p.salaryCurrencies = ["EUR"];
+  p.salaryPrompt = genericSalaryPrompt;
+  p.aiRequests = {
+    ...settings,
+    salary: {
+      ...settings.salary,
+      inputs: ["job.title", "job.description"],
+      userPrompt: "Role: {{job.title}}\nPosting: {{job.description}}",
+      maxTokens: 1800,
+    },
+  };
+  const fetcher = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  status: "Done",
+                  data: {
+                    found: true,
+                    isEstimated: false,
+                    isRange: true,
+                    currency: "EUR",
+                    minAnnualK: 70,
+                    maxAnnualK: 90,
+                    explanation: "Applicable Berlin base salary.",
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const result = await generateSalary("key", "model", p, a);
+  expect(result).toMatchObject({ min: 70000, max: 90000, currency: "EUR" });
+  const sent = JSON.parse((fetcher.mock.calls[0] as any)[1].body);
+  expect(sent.messages[1].content).toBe(
+    "Role: Engineer\nPosting: Berlin salary: EUR 70,000-90,000",
+  );
+  expect(sent.messages[0].content).not.toMatch(/Only USD|spread >= 100|bidMin/);
+  expect(sent.max_tokens).toBe(1800);
+  expect(
+    salaryRangeLabel({
+      ...a,
+      salaryMin: result.min,
+      salaryMax: result.max,
+      salaryCurrency: result.currency!,
+      salarySource: result.source,
+    }),
+  ).toBe("JD: \u20ac70k - \u20ac90k");
+});
+it("applies document input selection and preserves the selected template response contract", async () => {
+  const p = profile(),
+    a = app(p.id),
+    settings = aiRequestSettings(p);
+  p.tailoringPrompt =
+    "Write for {{job.title}}. Excluded JD: {{job.description}}";
+  p.aiRequests = {
+    ...settings,
+    documents: {
+      ...settings.documents,
+      inputs: ["job.title", "profile.firstName"],
+      instructions: "Use concise German text.",
+    },
+  };
+  const fetcher = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  status: "Done",
+                  data: {
+                    summary: "Kurzprofil",
+                    coverLetterBody: "Anschreiben",
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const result = await generateCareer("key", "model", p, a, undefined, {
+    resume: "<p>{{data.summary}}</p>",
+    cover: "<div>{{data.coverLetterBody}}</div>",
+  });
+  expect(result.data!.summary).toBe("Kurzprofil");
+  const sent = JSON.parse((fetcher.mock.calls[0] as any)[1].body);
+  expect(sent.messages[0].content).toContain(
+    "Write for Engineer. Excluded JD: ",
+  );
+  expect(sent.messages[1].content).toContain("Use concise German text.");
+  expect(JSON.parse(sent.messages[2].content)).toEqual({
+    job: { title: "Engineer" },
+    profile: { firstName: "First" },
+  });
+  expect(JSON.stringify(sent)).not.toContain(a.description);
+});

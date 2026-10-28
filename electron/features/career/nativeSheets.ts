@@ -1,5 +1,7 @@
 import { readSheetTab, type SheetTabResult } from "./readSheetTab";
 import { uniqueCompanies } from "../../../shared/careerCompanies";
+import { configuredInfoRows, getProfileFields, normalizeInfoLabel } from "../../../shared/careerProfileFields";
+import type { CareerProfile, PrivateProfile } from "../../../shared/career";
 import { birthdayForSheet, ssnLastFour } from "../../../shared/careerIdentity";
 import type {
   CareerApplication,
@@ -2548,6 +2550,7 @@ export class NativeCareerSheets {
         6: ["stack"],
         7: [
           "salaryText",
+          "salaryCurrency",
           "salaryMin",
           "salaryMax",
           "salaryPeriod",
@@ -3174,6 +3177,27 @@ export class NativeCareerSheets {
     }
     await this.write(id, data);
     await this.refreshProfileFields(id, "Info");
+  }
+  async syncConfiguredInfo(id:string,profile:CareerProfile,secret:PrivateProfile,previous:CareerProfile){
+    const context=await this.editorContext(id), title=context.names.Info;
+    const current=((await this.google.request(id,this.url(id)+"/values/"+encodeURIComponent(quotedTab(title)+"!A:B")+"?valueRenderOption=FORMULA")).values||[]).map((row:unknown[])=>[String(row[0]??""),String(row[1]??"")]);
+    while(current.length>1&&current.at(-1).every((value:string)=>!value))current.pop();
+    const rows=configuredInfoRows(profile,secret,previous,current);
+    if(JSON.stringify(rows)===JSON.stringify(current)){this.cache.saveEditor(id,this.sheet(id),"Info",rows);return;}
+    const before=context.revision,latest=await this.version(id);
+    if(before&&latest&&before!==latest)throw new Error("Info changed in Google Sheets while preparing field changes. Retry saving.");
+    const sheet=context.metadata.sheets.find((s:any)=>s.properties.title===title).properties;
+    const length=Math.max(rows.length,current.length);
+    if(length>(sheet.gridProperties?.rowCount||0))await this.google.request(id,this.url(id)+":batchUpdate","POST",{requests:[{appendDimension:{sheetId:sheet.sheetId,dimension:"ROWS",length:length-(sheet.gridProperties?.rowCount||0)}}]});
+    const padded=Array.from({length},(_,i)=>rows[i]||["",""]);
+    // User/profile data is always RAW. Preserve formulas only from pre-existing,
+    // unmanaged Info rows, never from newly typed profile values.
+    const formulaRows=new Map<number,string>();
+    const managed=new Set(getProfileFields(profile).filter(f=>f.sync).map(f=>normalizeInfoLabel(f.sheetLabel||f.label)));
+    for(let i=0;i<rows.length;i++)if(!managed.has(normalizeInfoLabel(rows[i][0]))&&current.some((r:string[])=>r[0]===rows[i][0]&&r[1]===rows[i][1])&&String(rows[i][1]).startsWith("="))formulaRows.set(i,rows[i][1]);
+    await this.write(id,[{range:quotedTab(title)+"!A1:B"+length,values:padded}]);
+    if(formulaRows.size)await this.google.request(id,this.url(id)+"/values:batchUpdate","POST",{valueInputOption:"USER_ENTERED",data:[...formulaRows].map(([index,formula])=>({range:quotedTab(title)+"!B"+(index+1),values:[[formula]]}))});
+    this.cache.saveEditor(id,this.sheet(id),"Info",rows);
   }
   async readBlacklist(id: string) {
     const saved = this.cache.editor(id, this.sheet(id), "Blacklist");

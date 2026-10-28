@@ -3,6 +3,7 @@ import { hostCall } from "./workerHost";
 import {
   profileTemplateValues,
   templateDataKeys,
+  templateArrayKeys,
 } from "../../../shared/careerTemplateData";
 import { normalizeTemplate } from "./templateImport";
 import type { BrowserWindow } from "electron";
@@ -88,12 +89,22 @@ export function renderDocument(
     jobTitle: a.title,
     date: a.date,
   });
-  const values: Record<string, string> = {};
+  const arrayKeys = new Set(templateArrayKeys(base));
+  const values: Record<string, string | string[]> = {};
   for (const key of templateDataKeys(base)) {
     const item = Object.hasOwn(local, key) ? local[key] : r.data[key];
     if (item === undefined)
       throw new Error("Missing template value: data." + key);
-    if (typeof item !== "string")
+    if (arrayKeys.has(key)) {
+      if (
+        !Array.isArray(item) ||
+        item.length > 200 ||
+        item.some((entry) => typeof entry !== "string")
+      )
+        throw new Error(
+          "Template loop value must be an array of text: data." + key,
+        );
+    } else if (typeof item !== "string")
       throw new Error("Template value must be text: data." + key);
     values[key] = item;
   }
@@ -134,37 +145,84 @@ export function renderDocument(
     "blockquote",
     "li",
   ]);
-  let textRange = 0;
-  // Walk source tokens once. Inserted content is never reinterpreted as template syntax.
-  const visible = [true];
-  let output = "",
-    cursor = 0;
+  type Node =
+    | { type: "literal"; value: string }
+    | { type: "value"; key: string; offset: number; length: number }
+    | { type: "if"; key: string; children: Node[] }
+    | { type: "each"; key: string; children: Node[] };
+  const root: Node[] = [];
+  const frames: { type: "root" | "if" | "each"; children: Node[] }[] = [
+    { type: "root", children: root },
+  ];
+  let cursor = 0;
   for (const token of base.matchAll(
-    /\{\{(?:(#if )?data\.([a-z][a-zA-Z0-9]*)|\/if)\}\}/g,
+    /\{\{\s*(?:(#if|#each)\s+data\.([a-z][a-zA-Z0-9]*)|(this|data\.[a-z][a-zA-Z0-9]*)|\/(if|each))\s*\}\}/g,
   )) {
-    if (visible.at(-1)) output += base.slice(cursor, token.index);
-    if (token[1]) visible.push(visible.at(-1)! && !!values[token[2]]);
-    else if (token[0] === "{{/if}}") {
-      if (visible.length === 1)
-        throw new Error("Unexpected closing template conditional.");
-      visible.pop();
-    } else if (visible.at(-1)) {
-      while (ranges[textRange] && ranges[textRange].end < token.index!)
-        textRange++;
-      const range = ranges[textRange];
-      const text =
-        range &&
-        range.start <= token.index! &&
-        range.end >= token.index! + token[0].length - 1;
-      output +=
-        text && !Object.hasOwn(local, token[2])
-          ? renderMarkdownValue(values[token[2]], blocks.has(range.parent))
-          : escapeHtml(values[token[2]]);
+    const children = frames.at(-1)!.children;
+    children.push({ type: "literal", value: base.slice(cursor, token.index) });
+    if (token[1]) {
+      const node: Extract<Node, { type: "if" | "each" }> = {
+        type: token[1] === "#if" ? "if" : "each",
+        key: token[2],
+        children: [],
+      };
+      children.push(node);
+      frames.push({ type: node.type, children: node.children });
+    } else if (token[4]) {
+      if (frames.length === 1 || frames.at(-1)!.type !== token[4])
+        throw new Error(
+          "Unexpected closing template " +
+            (token[4] === "if" ? "conditional" : "loop") +
+            ".",
+        );
+      frames.pop();
+    } else {
+      if (token[3] === "this" && !frames.some((frame) => frame.type === "each"))
+        throw new Error("{{this}} must be inside a template loop.");
+      children.push({
+        type: "value",
+        key: token[3] === "this" ? "this" : token[3].slice(5),
+        offset: token.index!,
+        length: token[0].length,
+      });
     }
     cursor = token.index! + token[0].length;
   }
-  if (visible.length !== 1) throw new Error("Unclosed template conditional.");
-  output += base.slice(cursor);
+  if (frames.length !== 1)
+    throw new Error(
+      "Unclosed template " +
+        (frames.at(-1)!.type === "if" ? "conditional" : "loop") +
+        ".",
+    );
+  root.push({ type: "literal", value: base.slice(cursor) });
+  const render = (nodes: Node[], current?: string): string =>
+    nodes
+      .map((node): string => {
+        if (node.type === "literal") return node.value;
+        const value = node.key === "this" ? current : values[node.key];
+        if (node.type === "if")
+          return (Array.isArray(value) ? value.length > 0 : !!value)
+            ? render(node.children, current)
+            : "";
+        if (node.type === "each")
+          return (value as string[])
+            .map((item) => render(node.children, item))
+            .join("");
+        if (typeof value !== "string")
+          throw new Error(
+            "Use a template loop to render array field: data." + node.key,
+          );
+        const range = ranges.find(
+          (range) =>
+            range.start <= node.offset &&
+            range.end >= node.offset + node.length - 1,
+        );
+        return range && (node.key === "this" || !Object.hasOwn(local, node.key))
+          ? renderMarkdownValue(value, blocks.has(range.parent))
+          : escapeHtml(value);
+      })
+      .join("");
+  const output = render(root);
   return secureHtml(output);
 }
 

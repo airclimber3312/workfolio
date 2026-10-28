@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      @page {
+        size: letter;
+        margin: 0.45in 0.55in;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+        font-size: 10pt;
+        line-height: 1.42;
+        color: #1c1c2e;
+        margin: 0;
+        padding: 0;
+      }
+
+      /* ── Header ─────────────────────────────────── */
+
+      .top {
+        padding-bottom: 10px;
+        margin-bottom: 4px;
+        border-bottom: 2.5px solid #1e3a5f;
+      }
+
+      .name {
+        font-size: 26pt;
+        font-weight: 700;
+        color: #1e3a5f;
+        line-height: 1;
+        margin: 0 0 3px 0;
+        letter-spacing: -0.3px;
+      }
+
+      .title {
+        font-size: 11pt;
+        font-weight: 400;
+        color: #3b6ea5;
+        margin: 0 0 8px 0;
+        letter-spacing: 0.4px;
+      }
+
+      .location-contact {
+        font-size: 9pt;
+        color: #555;
+        line-height: 1.55;
+      }
+
+      .location-contact .sep {
+        margin: 0 5px;
+        color: #aaa;
+      }
+
+      /* ── Sections ───────────────────────────────── */
+
+      .section {
+        margin-top: 13px;
+      }
+
+      .section-title {
+        font-size: 8pt;
+        font-weight: 700;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+        color: #1e3a5f;
+        padding-left: 7px;
+        border-left: 3px solid #3b6ea5;
+        margin-bottom: 7px;
+        line-height: 1.4;
+      }
+
+      /* ── Summary ────────────────────────────────── */
+
+      .summary {
+        margin: 0;
+        color: #333;
+      }
+
+      /* ── Skills ─────────────────────────────────── */
+
+      .skill-line {
+        margin: 0 0 3px 0;
+        color: #333;
+      }
+
+      /* ── Jobs ───────────────────────────────────── */
+
+      .job {
+        margin-top: 10px;
+      }
+
+      .job-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 3px;
+      }
+
+      .job-left {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .job-right {
+        font-size: 8.5pt;
+        color: #666;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .company-role {
+        font-weight: 700;
+        font-size: 10.5pt;
+        color: #1c1c2e;
+      }
+
+      /* ── Project tag ────────────────────────────── */
+
+      .project-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0;
+        margin-bottom: 4px;
+        font-size: 8.5pt;
+        border-radius: 3px;
+        overflow: hidden;
+        border: 1px solid #c5d8f0;
+      }
+
+      .project-prefix {
+        background: #1e3a5f;
+        color: #fff;
+        font-weight: 700;
+        padding: 1px 6px;
+        font-size: 7.5pt;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+      }
+
+      .project-name {
+        color: #1e3a5f;
+        font-style: italic;
+        font-weight: 500;
+        padding: 1px 7px;
+        background: #eef4fb;
+      }
+
+      /* ── Lists ──────────────────────────────────── */
+
+      ul {
+        margin: 4px 0 0 16px;
+        padding: 0;
+      }
+
+      li {
+        margin: 0 0 3px 0;
+        color: #333;
+      }
+
+      /* ── Education ──────────────────────────────── */
+
+      .education-line {
+        margin: 0;
+        color: #333;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="top">
+      <div class="name">{{data.name}}</div>
+      <div class="title">Senior Software Engineer</div>
+      <div class="location-contact">
+        Greater Seattle Area
+        <span class="sep">·</span>
+        kitson.lee0225@gmail.com
+        <span class="sep">·</span>
+        (323) 487-2255
+        <span class="sep">·</span>
+        linkedin.com/in/kitsonlee
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Summary</div>
+      <p class="summary">{{data.summary}}</p>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Skills</div>
+      {{data.techStack}}
+    </div>
+
+    <div class="section">
+      <div class="section-title">Experience</div>
+
+      <div class="job">
+        <div class="job-header">
+          <div class="job-left">
+            <span class="company-role">Alaska Airlines — Senior Software Engineer</span>
+          </div>
+          <div class="job-right">June 2021 – Present &nbsp;·&nbsp; Greater Seattle Area</div>
+        </div>
+        {{#if data.projectName1}}
+        <div class="project-label">
+          <span class="project-prefix">Project</span>
+          <span class="project-name">{{data.projectName1}}</span>
+        </div>
+        {{/if}}
+        {{data.companyExperience1}}
+      </div>
+
+      <div class="job">
+        <div class="job-header">
+          <div class="job-left">
+            <span class="company-role">Alaska Airlines — Software Engineer</span>
+          </div>
+          <div class="job-right">July 2019 – June 2021 &nbsp;·&nbsp; Greater Seattle Area</div>
+        </div>
+        {{#if data.projectName2}}
+        <div class="project-label">
+          <span class="project-prefix">Project</span>
+          <span class="project-name">{{data.projectName2}}</span>
+        </div>
+        {{/if}}
+        {{data.companyExperience2}}
+      </div>
+
+      <div class="job">
+        <div class="job-header">
+          <div class="job-left">
+            <span class="company-role">GE Digital — Software Engineer</span>
+          </div>
+          <div class="job-right">July 2017 – June 2019 &nbsp;·&nbsp; San Francisco Bay Area</div>
+        </div>
+        {{#if data.projectName3}}
+        <div class="project-label">
+          <span class="project-prefix">Project</span>
+          <span class="project-name">{{data.projectName3}}</span>
+        </div>
+        {{/if}}
+        {{data.companyExperience3}}
+      </div>
+
+    </div>
+
+    <div class="section">
+      <div class="section-title">Education</div>
+      <p class="education-line">University of Washington — Bachelor's Degree, Computer Science</p>
+    </div>
+  </body>
+</html>

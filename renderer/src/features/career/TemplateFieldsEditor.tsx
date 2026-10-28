@@ -9,9 +9,11 @@ import type { CareerProfile } from "../../../../shared/career";
 export function TemplateFieldsEditor({
   profile,
   onChange,
+  editingEnabled,
 }: {
   profile: CareerProfile;
   onChange: (next: CareerProfile) => void;
+  editingEnabled: boolean;
 }) {
   const fields = profile.templateFields;
   const values = profileTemplateValues(profile);
@@ -53,21 +55,30 @@ export function TemplateFieldsEditor({
         {automaticTemplateKeys.map((key) => (
           <div className="career-template-field-row" key={key}>
             <code>{"data." + key}</code>
-            <input
-              aria-label={"Template value for " + key}
-              readOnly={key === "today"}
-              value={values[key] || ""}
-              placeholder={
-                key === "date"
-                  ? "Uses the job date"
-                  : key === "company"
-                    ? "Uses the job company"
-                    : key === "jobTitle"
-                      ? "Uses the job title"
-                      : ""
-              }
-              onChange={(e) => setOverride(key, e.target.value)}
-            />
+            {key === "addressHistory" ? (
+              <textarea
+                rows={3}
+                aria-label={"Template value for " + key}
+                value={values[key] || ""}
+                onChange={(e) => setOverride(key, e.target.value)}
+              />
+            ) : (
+              <input
+                aria-label={"Template value for " + key}
+                readOnly={key === "today"}
+                value={values[key] || ""}
+                placeholder={
+                  key === "date"
+                    ? "Uses the job date"
+                    : key === "company"
+                      ? "Uses the job company"
+                      : key === "jobTitle"
+                        ? "Uses the job title"
+                        : ""
+                }
+                onChange={(e) => setOverride(key, e.target.value)}
+              />
+            )}
             {key === "today" ? (
               <small>Today (read-only)</small>
             ) : (
@@ -95,25 +106,29 @@ export function TemplateFieldsEditor({
             fields.some((other, i) => i !== index && other.key === field.key);
           return (
             <div className="career-template-field-row" key={index}>
-              <label>
-                <input
-                  aria-label={"Template field key " + (index + 1)}
-                  value={field.key}
-                  onChange={(e) =>
-                    onChange({
-                      ...profile,
-                      templateFields: fields.map((f, i) =>
-                        i === index ? { ...f, key: e.target.value } : f,
-                      ),
-                    })
-                  }
-                />
-                {invalid && (
-                  <small role="alert">Use a unique camelCase key.</small>
-                )}
-              </label>
-              <textarea
-                rows={2}
+              {editingEnabled ? (
+                <label>
+                  <input
+                    aria-label={"Template field key " + (index + 1)}
+                    value={field.key}
+                    onChange={(e) =>
+                      onChange({
+                        ...profile,
+                        templateFields: fields.map((f, i) =>
+                          i === index ? { ...f, key: e.target.value } : f,
+                        ),
+                      })
+                    }
+                  />
+                  {invalid && (
+                    <small role="alert">Use a unique camelCase key.</small>
+                  )}
+                </label>
+              ) : (
+                <code>{"data." + field.key}</code>
+              )}
+              <input
+                type="text"
                 aria-label={"Template field value " + (index + 1)}
                 value={field.value}
                 onChange={(e) =>

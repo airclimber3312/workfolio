@@ -213,6 +213,7 @@ describe("career workspace boundaries", () => {
     const f = fixture();
     try {
       const one = f.repo.saveProfile(p(), {
+          extraFields: {},
           ssn: "000-00-1234",
           dlNumber: "private-dl",
           emailPassword: "private-password",

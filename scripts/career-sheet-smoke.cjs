@@ -918,12 +918,12 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect
       .poll(() =>
         app.evaluate(
-          () => globalThis.sheetFixture.tables.Beta["Beta - Info"][3][1],
+          () => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row=>row[0]==="Email:")[1],
         ),
       )
       .toBe("changed@example.com");
     remote = await app.evaluate(() => globalThis.sheetFixture.tables);
-    expect(remote.Beta["Beta - Info"][6][1]).toBe("Keep this value");
+    expect(remote.Beta["Beta - Info"].find(row=>row[0]==="Custom field:")[1]).toBe("Keep this value");
     for (const name of ["Alpha", "Beta"]) {
       await page
         .getByRole("button", { name: "Open profile " + name, exact: true })
@@ -1650,7 +1650,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page
       .getByRole("button", { name: "Open profile Beta", exact: true })
       .click();
-    // Verify full profile edits persist locally and only existing Info cells sync.
+    // Verify profile edits persist locally and enabled Info fields sync.
     await page
       .getByRole("navigation", { name: "Google Sheet profile sections" })
       .getByRole("button", { name: "Profile", exact: true })
@@ -1669,10 +1669,8 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       page.getByRole("button", { name: "Save profile", exact: true }),
     ).toBeDisabled();
     remote = await app.evaluate(() => globalThis.sheetFixture.tables);
-    expect(remote.Beta["Beta - Info"][3][1]).toBe("profile@example.com");
-    expect(remote.Beta["Beta - Info"].some((r) => r[0] === "Phone:")).toBe(
-      false,
-    );
+    expect(remote.Beta["Beta - Info"].find(row=>row[0]==="Email:")[1]).toBe("profile@example.com");
+    expect(remote.Beta["Beta - Info"].find(row=>/^phone:?$/i.test(row[0]||""))[1]).toBe("555-0100");
     await page
       .getByRole("button", { name: "Shared lists", exact: true })
       .click();
@@ -1756,10 +1754,18 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .poll(() => applicationPassword.inputValue())
       .not.toBe(firstPassword);
     const generatedApplicationPassword = await applicationPassword.inputValue();
+    const passwordInputBox=await applicationPassword.boundingBox(),passwordButtonBox=await regeneratePassword.boundingBox();
+    expect(passwordButtonBox.x).toBeGreaterThanOrEqual(passwordInputBox.x+passwordInputBox.width-1);
+    expect(Math.abs(passwordButtonBox.y+passwordButtonBox.height/2-passwordInputBox.y-passwordInputBox.height/2)).toBeLessThan(3);
     await page
       .locator(".career-password-field")
       .screenshot({ path: path.join(root, "application-password.png") });
     await page.getByLabel("Date of birth", { exact: true }).fill("1990-08-15");
+    await expect(page.getByLabel("MVR information",{exact:true})).toHaveJSProperty("tagName","TEXTAREA");
+    await page.getByLabel("MVR information",{exact:true}).fill("First line\nSecond line");
+    const birthdayBox=await page.getByLabel("Date of birth",{exact:true}).boundingBox(),birthdayCheckBox=await page.getByRole("checkbox",{name:"Sync birthday as MM/DD only",exact:true}).boundingBox();
+    expect(birthdayCheckBox.x).toBeGreaterThan(birthdayBox.x+birthdayBox.width);
+    expect(Math.abs(birthdayCheckBox.y+birthdayCheckBox.height/2-birthdayBox.y-birthdayBox.height/2)).toBeLessThan(4);
     await page.getByLabel("SSN", { exact: true }).fill("123451234");
     await expect(
       page.getByText("Last four digits: 1234", { exact: true }),
@@ -1789,8 +1795,8 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     );
     await page.getByLabel("Enable profile editing",{exact:true}).check();
     await page
-      .getByLabel("Birthday sync to Google Sheets", { exact: true })
-      .selectOption("full");
+      .getByRole("checkbox",{name:"Sync birthday as MM/DD only",exact:true})
+      .uncheck();
     await page
       .getByRole("button", { name: "Save profile", exact: true })
       .click();
@@ -1807,8 +1813,8 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .toBe("1990-08-15");
     await page.getByLabel("Enable profile editing",{exact:true}).check();
     await page
-      .getByLabel("Birthday sync to Google Sheets", { exact: true })
-      .selectOption("month-day");
+      .getByRole("checkbox",{name:"Sync birthday as MM/DD only",exact:true})
+      .check();
     await page
       .getByRole("button", { name: "Save profile", exact: true })
       .click();
@@ -2903,6 +2909,81 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.getByRole("button",{name:"Batch activity",exact:true}).click();
     await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.workspace.activityExpanded)).toBe(false);
     await page.screenshot({path:path.join(root,"compact-batch-workspace.png"),fullPage:true});
+    await page.getByRole("button",{name:"Open profile Beta bids",exact:true}).click();
+    const profileSections=page.getByRole("navigation",{name:"Google Sheet profile sections"});
+    await profileSections.getByRole("button",{name:"Profile",exact:true}).click();
+    await page.getByRole("button",{name:"Contact",exact:true}).click();
+    await page.getByLabel("Enable profile editing",{exact:true}).check();
+    await page.getByRole("textbox",{name:"First name",exact:true}).fill("BetaFirst");
+    await page.getByRole("textbox",{name:"Middle name",exact:true}).fill("BetaMiddle");
+    await page.getByRole("textbox",{name:"Last name",exact:true}).fill("BetaLast");
+    const timezoneSelector=page.getByRole("combobox",{name:"Time zone",exact:true});
+    await expect(timezoneSelector.getByRole("option",{name:"PT - Pacific Time",exact:true})).toHaveCount(1);
+    await expect(timezoneSelector.getByRole("option",{name:"CT - Central Time",exact:true})).toHaveCount(1);
+    await expect(timezoneSelector.getByRole("option",{name:"CET - Central European Time",exact:true})).toHaveCount(1);
+    await timezoneSelector.selectOption("Europe/Berlin");
+    await page.getByRole("button",{name:"Save profile",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    expect(await app.evaluate(()=>globalThis.sheetFixture.tables.Beta["Beta - Info"].some(r=>/^(first|middle|last) name:?$/i.test(r[0]||"")))).toBe(false);
+    await page.getByRole("button",{name:"Field setup",exact:true}).click();
+    await page.getByLabel("Enable profile editing",{exact:true}).check();
+    await page.getByLabel("New profile field key",{exact:true}).fill("workAuthorization");
+    await page.getByRole("button",{name:"Add profile field",exact:true}).click();
+    await page.getByLabel("Find profile field definitions",{exact:true}).fill("workAuthorization");
+    await page.getByLabel("Field label workAuthorization",{exact:true}).fill("EU work authorization");
+    await page.getByLabel("Field type workAuthorization",{exact:true}).selectOption("checkbox");
+    await page.getByRole("checkbox",{name:"Sync EU work authorization with Info sheet",exact:true}).check();
+    await page.getByLabel("Sheet label workAuthorization",{exact:true}).fill("EU work rights");
+    await page.getByRole("button",{name:"Move workAuthorization up",exact:true}).click();
+    await page.getByLabel("Find profile field definitions",{exact:true}).fill("linkedin");
+    await expect(page.getByRole("button",{name:"Remove field linkedin",exact:true})).toHaveCount(0);
+    await expect(page.getByLabel("Field type linkedin",{exact:true})).toHaveCount(0);
+    await page.getByRole("checkbox",{name:"Sync LinkedIn URL with Info sheet",exact:true}).uncheck();
+    await page.getByLabel("Find profile field definitions",{exact:true}).fill("firstName");
+    await page.getByRole("button",{name:"Move firstName up",exact:true}).click();
+    await page.getByLabel("Find profile field definitions",{exact:true}).fill("");
+    await page.locator(".career-field-setup").screenshot({path:path.join(root,"compact-profile-field-setup.png")});
+    await page.getByRole("button",{name:"Contact",exact:true}).click();
+    await expect(page.getByRole("textbox",{name:"LinkedIn URL",exact:true})).toBeVisible();
+    await page.getByRole("checkbox",{name:"EU work authorization",exact:true}).check();
+    await page.getByRole("button",{name:"Save profile",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    const customizedInfo=await app.evaluate(()=>globalThis.sheetFixture.tables.Beta["Beta - Info"]);
+    expect(customizedInfo.some(r=>r[0]==="EU work rights"&&r[1]==="true")).toBe(true);
+    expect(customizedInfo.some(r=>/linkedin/i.test(r[0]||""))).toBe(false);
+    expect(customizedInfo.some(r=>r[0]==="Custom field:"&&r[1]==="Keep this value")).toBe(true);
+    expect(customizedInfo.some(r=>r[0]==="Street Address")).toBe(true);
+    expect(customizedInfo.find(r=>r[0]==="Time zone")?.[1]).toBe("CET");
+    expect(customizedInfo.some(r=>/^(summary|experience|skills):?$/i.test(r[0]||""))).toBe(false);
+    expect(customizedInfo.findIndex(r=>r[0]==="EU work rights")).toBeLessThan(customizedInfo.findIndex(r=>r[0]==="Current company"));
+    await page.screenshot({path:path.join(root,"custom-profile-fields.png"),fullPage:true});
+    await profileSections.getByRole("button",{name:"AI & templates",exact:true}).click();
+    const salaryRequest=page.getByRole("group",{name:"Salary request",exact:true});
+    const documentsRequest=page.getByRole("group",{name:"Resume & cover letter request",exact:true});
+    const documentInstructionsBefore=await page.getByLabel("documents additional instructions",{exact:true}).inputValue();
+    await page.getByRole("checkbox",{name:"Documents input profile.email",exact:true}).check();
+    await documentsRequest.getByRole("button",{name:"Reset inputs to defaults",exact:true}).click();
+    await expect(page.getByRole("checkbox",{name:"Documents input profile.email",exact:true})).not.toBeChecked();
+    await expect(page.getByRole("checkbox",{name:"Documents input profile.phone",exact:true})).not.toBeChecked();
+    await expect(page.getByLabel("documents additional instructions",{exact:true})).toHaveValue(documentInstructionsBefore);
+    await salaryRequest.getByRole("button",{name:"Clear selection",exact:true}).click();
+    await page.getByRole("checkbox",{name:"Salary input job.title",exact:true}).check();
+    await page.getByRole("checkbox",{name:"Salary input profile.firstName",exact:true}).check();
+    await expect(page.getByRole("checkbox",{name:"Documents input profile.ssn",exact:true})).not.toBeChecked();
+    await page.getByRole("button",{name:"Use international salary prompt",exact:true}).click();
+    await page.getByLabel("salary user message layout",{exact:true}).fill("Role: {{job.title}}; Candidate: {{profile.firstName}}");
+    const infoWritesBefore=await app.evaluate(()=>globalThis.sheetFixture.calls.filter(c=>c.method==="POST"&&c.url.includes("values:batchUpdate")&&JSON.stringify(c.body).includes("Beta - Info")).length);
+    await page.getByRole("button",{name:"Save generation settings",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    const flexibleProfile=await page.evaluate(async()=>(await window.desktop.careerSnapshot()).profiles.find(p=>p.sheetId==="Beta"));
+    expect(flexibleProfile.firstName).toBe("BetaFirst");
+    expect(flexibleProfile.fieldDefinitions.findIndex(f=>f.key==="firstName")).toBeLessThan(flexibleProfile.fieldDefinitions.findIndex(f=>f.key==="name"));
+    expect(flexibleProfile.extraFields.workAuthorization).toBe(true);
+    expect(flexibleProfile.salaryCurrencies).toEqual([]);
+    expect(flexibleProfile.aiRequests.salary.inputs).toEqual(["job.title","profile.firstName"]);
+    expect(flexibleProfile.aiRequests.salary.userPrompt).toBe("Role: {{job.title}}; Candidate: {{profile.firstName}}");
+    expect(await app.evaluate(()=>globalThis.sheetFixture.calls.filter(c=>c.method==="POST"&&c.url.includes("values:batchUpdate")&&JSON.stringify(c.body).includes("Beta - Info")).length)).toBe(infoWritesBefore);
+    await page.screenshot({path:path.join(root,"custom-ai-request.png"),fullPage:true});
     expect(errors).toEqual([]);
     console.log(
       "PASS: native Sheets IPC/UI with simulated Google transport: two profiles, direct append, common blacklist, stack checkboxes, Info cell edits, date-scoped red deletion, preserved layout. " +

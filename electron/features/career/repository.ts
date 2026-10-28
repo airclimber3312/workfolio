@@ -130,7 +130,7 @@ export class CareerRepository {
             ((raw) => ({
               ...raw,
               bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
-              salaryPrompt: salaryPromptForEditing(raw.salaryPrompt),
+              salaryPrompt: raw.aiRequests ? raw.salaryPrompt : salaryPromptForEditing(raw.salaryPrompt),
             }))(JSON.parse(String(r.data))),
           ),
         ),
@@ -146,7 +146,7 @@ export class CareerRepository {
         ((raw) => ({
           ...raw,
           bidPrompt: raw.bidPrompt ?? raw.tailoringPrompt ?? "",
-          salaryPrompt: salaryPromptForEditing(raw.salaryPrompt),
+          salaryPrompt: raw.aiRequests ? raw.salaryPrompt : salaryPromptForEditing(raw.salaryPrompt),
         }))(JSON.parse(String(row.data))),
       ),
     );

@@ -1,4 +1,5 @@
 import { importedBirthday } from "../../../shared/careerIdentity";
+import { readConfiguredInfo, getProfileFields } from "../../../shared/careerProfileFields";
 import type { CareerProfile } from "../../../shared/career";
 import type { CareerRepository } from "./repository";
 import { importLogRows, parseBlacklistRows } from "./tabular";
@@ -51,8 +52,10 @@ export function importSheetTables(
     patch: Record<string, unknown> = {};
   for (const row of info) {
     const field = fields[key(row[0])];
+    const definition=getProfileFields(p).find(f=>f.key===(field==="ssnLast4"?"ssn":field));
     if (
       field &&
+      (!definition||definition.sync) &&
       row.length > 1 &&
       (row[1] !== "" || !["name", "ethnicity", "timezone"].includes(field))
     )
@@ -101,12 +104,14 @@ export function importSheetTables(
   const privateData = Object.keys(privatePatch).length
     ? { ...repo.privateProfile(p.id), ...privatePatch }
     : undefined;
+  const configured=p.fieldDefinitions?readConfiguredInfo(p,previousPrivate,info):undefined;
   if (typeof patch.ssnLast4 === "string")
     patch.ssnLast4 = patch.ssnLast4.replace(/\D/g, "").slice(-4);
   const saveProfile = repo.prepareProfileSave(
     {
       ...p,
       ...patch,
+      ...(configured?configured.profile:{}),
       blacklist: [
         ...blocks.filter(
           (block) => !("scope" in block) || block.scope !== "temporary",
@@ -119,7 +124,7 @@ export function importSheetTables(
       lastSynced: Date.now(),
       syncError: "",
     },
-    privateData,
+    configured?.secret||privateData,
   );
   const existingApps = excluded.size ? repo.applications(p.id) : [];
   repo.db.transaction(() => {

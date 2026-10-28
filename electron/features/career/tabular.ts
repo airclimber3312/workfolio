@@ -395,6 +395,7 @@ export function importLogRows(
       resumeUrl: get(row, "Resume Link"),
       coverUrl: get(row, "Cover Letter"),
       salaryText: salary,
+      salaryCurrency: /\b([A-Z]{3})\s*\d/.exec(salary)?.[1] || (salary.includes("\u20ac")?"EUR":salary.includes("\u00a3")?"GBP":salary.includes("$")?"USD":old?.salaryCurrency||"USD"),
       salaryMin:
         Number(get(row, "Salary Min")) ||
         salaryNums[salaryNums.length >= 4 ? 2 : 0] ||

@@ -14,6 +14,7 @@ import { CareerRepository } from "../../electron/features/career/repository";
 import { NativeCareerSheets } from "../../electron/features/career/nativeSheets";
 import { profileSchema, applicationSchema } from "../../shared/career";
 import { visibleLogHeaders } from "../../shared/careerWorkbook";
+import { defaultProfileFields } from "../../shared/careerProfileFields";
 const disposers: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
@@ -136,6 +137,23 @@ function fixture() {
     service: new NativeCareerSheets(repo, { request } as any),
   };
 }
+it("rewrites configured Info rows while preserving unrelated rows and other columns",async()=>{
+  const f=fixture();
+  f.tables[f.names[3]][0][2]="Keep column C";
+  const previous=f.repo.profile(f.p.id),hidden=f.repo.privateProfile(f.p.id);
+  const p=profileSchema.parse({...previous,firstName:"First",fieldDefinitions:[{...defaultProfileFields.find(v=>v.key==="firstName")!,sync:true},defaultProfileFields.find(v=>v.key==="name")!,...defaultProfileFields.filter(v=>!["firstName","name"].includes(v.key)).map(v=>({...v,sync:false}))]});
+  await f.service.syncConfiguredInfo(p.id,p,hidden,previous);
+  const rows=f.tables[f.names[3]];
+  expect(rows[0][2]).toBe("Keep column C");
+  expect(rows[1].slice(0,2)).toEqual(["First name","First"]);
+  expect(rows[2].slice(0,2)).toEqual(["Name:",p.name]);
+  expect(rows.some(r=>r[0]==="Custom answer:"&&r[1]==="Keep me")).toBe(true);
+  expect(rows.some(r=>r[0]==="Ethnicity:")).toBe(false);
+  expect(rows.some(r=>r[0]==="Password:")).toBe(false);
+  const writes=f.transport.calls.filter((c:any)=>c.method==="POST").length;
+  await f.service.syncConfiguredInfo(p.id,p,hidden,previous);
+  expect(f.transport.calls.filter((c:any)=>c.method==="POST").length).toBe(writes);
+});
 it("reads the actual four tabs, maps private Info fields and keeps red rows available for explicit cleanup", async () => {
   const f = fixture(),
     summary = await f.service.pull(f.p.id);

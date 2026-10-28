@@ -65,10 +65,7 @@ it("uses the supplied Poe salary shape and candidate geography, preserving poste
   });
   const body = JSON.parse(fetcher.mock.calls[0][1]!.body as string);
   expect(body.messages[1].content).toContain("San Mateo");
-  expect(JSON.parse(body.messages[1].content).profile).toHaveProperty(
-    "name",
-    p.name,
-  );
+  expect(JSON.parse(body.messages[1].content).profile).not.toHaveProperty("name");
   expect(body.messages[0].content).toContain("2080");
   fetcher.mockImplementation(
     async () =>
@@ -132,7 +129,7 @@ it("does not silently convert non-USD posted salary to USD", async () => {
   );
   const p = profile();
   await expect(generateSalary("key", "model", p, app(p.id))).rejects.toThrow(
-    "this profile requires USD",
+    "this profile accepts USD",
   );
 });
 it("imports supplied cover conditionals as presentation while rejecting executable template logic", () => {

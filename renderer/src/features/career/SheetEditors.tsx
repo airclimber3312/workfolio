@@ -1,6 +1,7 @@
 import { profileTemplateValues } from "../../../../shared/careerTemplateData";
 import { CompanyListEditor } from "./CompanyListEditor";
-import { finalSalaryInstructions } from "../../../../shared/careerSalaryPrompt";
+import { AIRequestEditor } from "./AIRequestEditor";
+import { aiRequestSettings } from "../../../../shared/careerAIRequest";
 import {
   resumeJsonContract,
   salaryJson,
@@ -207,7 +208,7 @@ export function SheetAI({
     [dirty, setDirty] = useState(false);
   useUnsavedSheet(dirty);
   const edit = (next: CareerProfile) => {
-    setDraft(next);
+    setDraft({...next,aiRequests:next.aiRequests??aiRequestSettings(next)});
     setDirty(true);
   };
   useEffect(() => {
@@ -388,17 +389,12 @@ export function SheetAI({
             </small>
           </label>
         ))}
-        <details>
-          <summary>
-            Final salary range instructions applied to every salary request
-          </summary>
-          <p>{finalSalaryInstructions}</p>
-        </details>
+        <AIRequestEditor profile={draft} onChange={edit}/>
         <p className="muted">
           AI responses must be JSON. The accepted structure alongside follows
           this profile's selected HTML templates. No template is supplied
-          automatically. Resume generation uses professional profile facts;
-          salary generation uses the job description and candidate location.
+          automatically. Select the values to send, and adjust the request
+          layout and additional instructions below.
         </p>
 
         <button
@@ -406,7 +402,7 @@ export function SheetAI({
           disabled={busy}
           onClick={() =>
             void perform("Profile AI settings saved.", async () => {
-              await window.desktop.careerSaveProfile(draft);
+              await window.desktop.careerSaveProfile({...draft,aiRequests:draft.aiRequests??aiRequestSettings(draft)});
               setDirty(false);
               await refresh();
             })
@@ -450,11 +446,13 @@ export function SheetAI({
               value={JSON.stringify(contract.example, null, 2)}
             />
             <p>
-              Each data value is a Markdown string: **bold**, *italic*, lists
+              Text and array items support Markdown: **bold**, *italic*, lists
               and paragraphs. Use {"<u>text</u>"} for underline. Attribute
               values such as URLs stay plain text. The app renders the
               formatting inside your HTML template; return no full HTML
-              documents or arrays.
+              documents or nested objects. For arrays, use
+              {" {{#each data.experience}}<li>{{this}}</li>{{/each}}"}.
+              Loop fields appear as arrays in the accepted JSON above.
             </p>
             {contract.localKeys.length > 0 && (
               <details open>
@@ -502,7 +500,7 @@ export function SheetAI({
                 readOnly
                 rows={12}
                 spellCheck={false}
-                value={JSON.stringify(salaryJson, null, 2)}
+                value={JSON.stringify({...salaryJson,data:{...salaryJson.data,currency:draft.salaryCurrencies===undefined?"$":draft.salaryCurrencies[0]||"EUR"}}, null, 2)}
               />
             </details>
             <p className="muted">

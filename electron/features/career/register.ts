@@ -1,5 +1,8 @@
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
 import { careerReadiness } from "../../../shared/careerReadiness";
+import { aiRequestSettings, selectedAiInputs } from "../../../shared/careerAIRequest";
+import { fieldSheetValue, getProfileFields } from "../../../shared/careerProfileFields";
+import { profileTimezoneForSheet } from "../../../shared/careerTimezones";
 import { careerJobPreferencesSchema } from "../../../shared/careerJobPreferences";
 import { careerResponseLogger } from "./responseLog";
 import {
@@ -412,6 +415,7 @@ export function registerCareer(
         ? undefined
         : privateSchema.parse(privateValue);
     const p = profileSchema.parse(value);
+    if(p.fieldDefinitions&&!p.aiRequests)p.aiRequests=aiRequestSettings(p);
     if (!p.sheetId)
       throw new Error("Each profile requires a native Google Sheet URL.");
     if (
@@ -430,7 +434,12 @@ export function registerCareer(
         p.profileDocuments = old.profileDocuments;
         p.linkedinHtml = old.linkedinHtml;
       }
-      if (old && old.sheetId === p.sheetId) {
+      if (old && old.sheetId === p.sheetId && p.fieldDefinitions) {
+        const previousPrivate=repo.privateProfile(p.id),nextPrivate=secret||previousPrivate;
+        const syncValues=(profile:typeof p,hidden:typeof previousPrivate)=>getProfileFields(profile).filter(f=>f.sync).map(f=>[f.key,f.sheetLabel||f.label,fieldSheetValue(profile,hidden,f)]);
+        if(secret||JSON.stringify(p.fieldDefinitions)!==JSON.stringify(old.fieldDefinitions)||JSON.stringify(syncValues(p,nextPrivate))!==JSON.stringify(syncValues(old,previousPrivate)))
+          await sheets.syncConfiguredInfo(p.id,p,nextPrivate,old);
+      } else if (old && old.sheetId === p.sheetId) {
         const fields: Record<string, keyof typeof p> = {
           name: "name",
           preferredname: "preferredName",
@@ -457,8 +466,9 @@ export function registerCareer(
         };
         const keys = Object.keys(fields).filter(
           (k) =>
-            k === "ethnicity" ||
-            JSON.stringify(p[fields[k]]) !== JSON.stringify(old[fields[k]]),
+            (getProfileFields(p).find(f=>f.key===fields[k])?.sync??true) &&
+            (k === "ethnicity" ||
+            JSON.stringify(p[fields[k]]) !== JSON.stringify(old[fields[k]])),
         );
         const previousSecret = repo.privateProfile(p.id);
         if (
@@ -477,7 +487,7 @@ export function registerCareer(
             if (field && keys.includes(label))
               row[1] = Array.isArray(p[field])
                 ? (p[field] as string[]).join(", ")
-                : String(p[field]);
+                : field==="timezone"?profileTimezoneForSheet(String(p[field])):String(p[field]);
             if (
               label === "citystate" &&
               (p.city !== old.city || p.state !== old.state)
@@ -485,7 +495,7 @@ export function registerCareer(
               row[1] = [p.city, p.state].filter(Boolean).join(", ");
             if (secret || p.birthdaySyncFormat !== old.birthdaySyncFormat) {
               const values = secret || previousSecret;
-              const privateFields: Record<string, keyof typeof previousSecret> =
+              const privateFields: Record<string, Exclude<keyof typeof previousSecret,"extraFields">> =
                 {
                   ssn: "ssn",
                   ssnlast4: "ssn",
@@ -526,6 +536,11 @@ export function registerCareer(
       try {
         if (connecting || pendingShared) {
           await syncSharedLists(p.id);
+          if(p.fieldDefinitions){
+            await sheets.syncConfiguredInfo(p.id,p,secret||repo.privateProfile(p.id),old||p);
+            await sheets.syncDate(p.id,profileToday(p));
+            return repo.profile(p.id);
+          }
           const info = await sheets.readInfo(p.id, true);
           const rows = info.map((row) =>
             (row[0] || "").toLowerCase().replace(/[^a-z0-9]/g, "") ===
@@ -920,9 +935,10 @@ export function registerCareer(
         : repo.application(id, key),
       p = repo.profile(id);
     assertEligible(id, key, signal);
-    if (!a.description.trim())
+    if (!a.description.trim() && (!p.aiRequests || aiRequestSettings(p).documents.inputs.includes("job.description")))
       throw new Error("Add a job description before generating.");
     if (
+      !p.aiRequests &&
       !p.experience.trim() &&
       !p.employment.length &&
       !p.tailoringPrompt.trim()
@@ -948,6 +964,8 @@ export function registerCareer(
       .update(
         JSON.stringify({
           profile: professionalData(p),
+          requestInputs:selectedAiInputs(p,a,"documents",repo.privateProfile(id)),
+          aiRequests:p.aiRequests,
           templateValues: profileTemplateValues(p),
           documentFormat: "template-markdown-v1",
           prompt: p.tailoringPrompt,
@@ -987,6 +1005,7 @@ export function registerCareer(
           a,
           signal,
           { resume, cover },
+          repo.privateProfile(id),
         );
         assertEligible(id, key, signal);
         document = repo.saveDocument({
@@ -1391,6 +1410,7 @@ export function registerCareer(
           p,
           a,
           signal,
+          repo.privateProfile(id),
         );
       } catch (error) {
         if (isCareerNotValid(error))
@@ -1402,6 +1422,7 @@ export function registerCareer(
       const patch = {
         salaryText: "",
         salaryMin: result.min,
+        salaryCurrency: result.currency || "USD",
         salaryMax: result.max,
         salaryPeriod: result.period,
         salarySource: result.source,

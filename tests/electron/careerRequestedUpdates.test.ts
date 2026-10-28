@@ -552,3 +552,79 @@ it("keeps all project bullets in one Markdown value and renders decoded JSON new
   expect(html).toContain("white-space: normal");
   expect(html).not.toContain("Achievement1");
 });
+
+it("infers array fields from loops and renders every item safely with Markdown", async () => {
+  const { p, a } = fixture();
+  const resume =
+    '<html><ul>{{#each data.experience}}<li><a href="https://example.com" title="{{this}}">{{this}}</a> / {{data.name}}</li>{{/each}}</ul>{{#if data.experience}}<p>Experience supplied</p>{{/if}}</html>';
+  const cover = "<p>{{data.coverLetterBody}}</p>";
+  const data = {
+    experience: [
+      "**First** achievement",
+      "*Second* {{data.name}} <script>bad()</script>",
+    ],
+    coverLetterBody: "Letter",
+  };
+  const contract = resumeJsonContract(resume, cover, p);
+  expect(contract.fields).toEqual(["experience", "coverLetterBody"]);
+  expect(contract.arrayFields).toEqual(["experience"]);
+  expect(Array.isArray(contract.example.data.experience)).toBe(true);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: { content: JSON.stringify({ status: "Done", data }) },
+              },
+            ],
+          }),
+        ),
+    ),
+  );
+  const generated = await generateCareer("key", "model", p, a, undefined, {
+    resume,
+    cover,
+  });
+  expect(generated.data?.experience).toEqual(data.experience);
+  const html = renderDocument(p, a, generated, "resume", resume);
+  expect(html.match(/<li>/g)).toHaveLength(2);
+  expect(html).toContain("<strong>First</strong>");
+  expect(html).toContain("<em>Second</em>");
+  expect(html).toContain('title="**First** achievement"');
+  expect(html).toContain("{{data.name}}");
+  expect(html).not.toContain("<script>");
+  expect(html).toContain("Experience supplied");
+  const empty = renderDocument(
+    p,
+    a,
+    generatedSchema.parse({ data: { experience: [] } }),
+    "resume",
+    resume,
+  );
+  expect(empty).not.toContain("<li");
+  expect(empty).not.toContain("Experience supplied");
+  expect(() =>
+    renderDocument(
+      p,
+      a,
+      generatedSchema.parse({ data: { experience: "text" } }),
+      "resume",
+      resume,
+    ),
+  ).toThrow("array of text");
+  expect(() =>
+    renderDocument(
+      p,
+      a,
+      generated,
+      "resume",
+      "{{#each data.experience}}{{this}}{{/if}}",
+    ),
+  ).toThrow("Unexpected closing");
+  expect(() =>
+    renderDocument(p, a, generated, "resume", "<p>{{data.name}} {{this}}</p>"),
+  ).toThrow("must be inside");
+});

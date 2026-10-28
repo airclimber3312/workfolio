@@ -37,10 +37,13 @@ export function salaryFromDescription(description: string):
 /** Presentation only: preserve the final AI/manual range without adjusting its values. */
 export function salaryRangeLabel(a: CareerApplication) {
   if (!a.salaryMin && !a.salaryMax) return "";
+  const currency=a.salaryCurrency||"USD";
+  const symbol:Record<string,string>={USD:"$",EUR:"\u20ac",GBP:"\u00a3",JPY:"\u00a5"};
+  const prefixCurrency=symbol[currency]||currency+" ";
   const money = (value: number) =>
     value % 1000 === 0 && a.salaryPeriod === "Annual"
-      ? "$" + value / 1000 + "k"
-      : "$" + value.toLocaleString("en-US", { maximumFractionDigits: 20 });
+      ? prefixCurrency + value / 1000 + "k"
+      : prefixCurrency + value.toLocaleString("en-US", { maximumFractionDigits: 20 });
   const prefix =
     a.salarySource === "Job description"
       ? "JD: "

@@ -29,9 +29,15 @@ export function normalizeTemplate(input: string, kind: "resume" | "cover") {
     (_, key: string) => "{{data." + key + "}}",
   );
   html = html.replace(
-    /\{\{\s*(#if\s+)?(?:data\.)?([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g,
+    /\{\{\s*(#(?:if|each)\s+)?(?:data\.)?([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g,
     (_, condition: string, key: string) =>
-      "{{" + (condition ? "#if " : "") + "data." + key + "}}",
+      key === "this" && !condition
+        ? "{{this}}"
+        : "{{" +
+          (condition ? condition.trim() + " " : "") +
+          "data." +
+          key +
+          "}}",
   );
   if (/<\?/.test(html))
     throw new Error(
