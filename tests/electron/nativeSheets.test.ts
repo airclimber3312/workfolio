@@ -2865,3 +2865,156 @@ it("grows a new profile's blacklist grid for long shared lists while preserving 
   expect(f.tables[f.names[1]][2][4]).toBe("Python");
   expect(f.transport.files["native-sheet"].rowCounts[f.names[1]]).toBe(1102);
 });
+
+it("keeps live copied-row IDs during date refresh when inactive historical duplicates exist", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const live = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  const stale = f.repo.saveApplication({
+    ...live,
+    id: randomUUID(),
+    sheetRow: 1,
+    createdAt: live.createdAt - 100,
+  });
+  const copy = {
+    ...live,
+    id: randomUUID(),
+    sheetRow: 0,
+    createdAt: live.createdAt + 100,
+  };
+  await f.service.append(f.p.id, [copy]);
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const ids = f.service.applications(f.p.id).map((a) => a.id);
+  expect(ids).toContain(live.id);
+  expect(ids).toContain(copy.id);
+  expect(ids).not.toContain(stale.id);
+});
+
+it("removes a selected row whose application-link cell turns red after the date was cached", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  expect(app.excluded).toBe(false);
+  // Conditional formatting can update without changing the file revision or local flags.
+  f.transport.files["native-sheet"].red[f.names[2]].add(app.sheetRow);
+  expect(await f.service.remove(f.p.id, [app.id], true)).toBe(1);
+  expect(f.service.applications(f.p.id).some((a) => a.id === app.id)).toBe(
+    false,
+  );
+  expect(f.tables[f.names[2]].some((row) => row[3] === app.company)).toBe(
+    false,
+  );
+});
+
+it("does not reject red cleanup for an unrelated revision change when current identities and formatting still match", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  const original = f.request.getMockImplementation()!;
+  let versions = 0;
+  f.request.mockImplementation(async (...args) => {
+    if (new URL(args[1]).hostname === "www.googleapis.com" && ++versions === 2)
+      f.transport.files["native-sheet"].version++;
+    return original(...args);
+  });
+  expect(await f.service.remove(f.p.id, [app.id], true)).toBe(1);
+  expect(f.service.applications(f.p.id).some((a) => a.id === app.id)).toBe(
+    false,
+  );
+});
+
+it("still stops deletion when row identities change during a revision recheck", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  const original = f.request.getMockImplementation()!;
+  let versions = 0;
+  f.request.mockImplementation(async (...args) => {
+    if (new URL(args[1]).hostname === "www.googleapis.com" && ++versions === 2)
+      f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+        tables[f.names[2]][app.sheetRow - 1][2] = "Changed job title";
+      });
+    return original(...args);
+  });
+  await expect(f.service.remove(f.p.id, [app.id], true)).rejects.toThrow(
+    "Job rows changed",
+  );
+  expect(f.tables[f.names[2]][app.sheetRow - 1][2]).toBe("Changed job title");
+  expect(f.service.applications(f.p.id).some((a) => a.id === app.id)).toBe(
+    true,
+  );
+});
+
+it("uses refreshed formatting instead of deleting a job because of an old cached red flag", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  expect(app.excluded).toBe(true);
+  f.transport.files["native-sheet"].red[f.names[2]].delete(app.sheetRow);
+  expect(await f.service.remove(f.p.id, [app.id], true)).toBe(0);
+  expect(
+    f.service.applications(f.p.id).find((a) => a.id === app.id)?.excluded,
+  ).toBe(false);
+  expect(f.tables[f.names[2]][app.sheetRow - 1][3]).toBe("One");
+});
+
+it("rebuilds red cleanup from live formatting when it changes during a revision recheck", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "One")!;
+  const original = f.request.getMockImplementation()!;
+  let versions = 0;
+  f.request.mockImplementation(async (...args) => {
+    if (
+      new URL(args[1]).hostname === "www.googleapis.com" &&
+      ++versions === 2
+    ) {
+      f.transport.files["native-sheet"].version++;
+      f.transport.files["native-sheet"].red[f.names[2]].delete(app.sheetRow);
+    }
+    return original(...args);
+  });
+  expect(await f.service.remove(f.p.id, [app.id], true)).toBe(0);
+  expect(
+    f.service.applications(f.p.id).find((a) => a.id === app.id)?.excluded,
+  ).toBe(false);
+});
+
+it("refreshes red markers for the copied date using grid formatting only, including existing date rows", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  await f.service.syncDate(f.p.id, "2026-10-23");
+  const apps = f.service.applications(f.p.id),
+    one = apps.find((a) => a.company === "One")!,
+    two = apps.find((a) => a.company === "Two")!,
+    other = apps.find((a) => a.company === "Three")!;
+  const red = f.transport.files["native-sheet"].red[f.names[2]];
+  red.delete(one.sheetRow);
+  red.add(two.sheetRow);
+  red.add(other.sheetRow);
+  f.request.mockClear();
+  const changes = await f.service.refreshFormatting(f.p.id, [two.id]);
+  expect(changes.map((a) => [a.id, a.excluded])).toEqual([
+    [one.id, false],
+    [two.id, true],
+  ]);
+  expect(f.repo.application(f.p.id, one.id).excluded).toBe(false);
+  expect(f.repo.application(f.p.id, two.id).excluded).toBe(true);
+  expect(f.repo.application(f.p.id, other.id).excluded).toBe(other.excluded);
+  expect(
+    f.request.mock.calls.every(
+      (call) => !call[1].includes("/values") && (!call[2] || call[2] === "GET"),
+    ),
+  ).toBe(true);
+});
+
+it("does not paint a different job when a row moves before its background formatting refresh", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
+  f.tables[f.names[2]][app.sheetRow - 1][2] = "Different job";
+  await expect(f.service.refreshFormatting(f.p.id, [app.id])).rejects.toThrow(
+    "Job rows moved",
+  );
+  expect(f.repo.application(f.p.id, app.id).excluded).toBe(app.excluded);
+});

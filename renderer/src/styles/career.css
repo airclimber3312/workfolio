@@ -1011,3 +1011,21 @@
 .career-url-cleaner .button-row {
   margin-top: 16px;
 }
+
+.career-activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.career-activity-toggle svg {
+  flex-shrink: 0;
+  transition: transform 150ms ease;
+}
+.career-activity-toggle[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}

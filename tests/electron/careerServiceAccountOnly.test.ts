@@ -250,6 +250,9 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
   const info = vi
     .spyOn(NativeCareerSheets.prototype, "readInfo")
     .mockResolvedValue([["Ethnicity:", "Asian"]]);
+  const refreshInfo = vi
+    .spyOn(NativeCareerSheets.prototype, "refreshTab")
+    .mockResolvedValue(0);
   try {
     repo.setGlobalBlacklist(["Shared company"]);
     repo.setCommonTemporaryBlacklist(["Shared temporary"]);
@@ -313,6 +316,7 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
     expect(repo.profile(q.id).syncError).toBe("");
     expect(repo.globalBlacklist()).toEqual(["Updated shared"]);
   } finally {
+    refreshInfo.mockRestore();
     info.mockRestore();
     common.mockRestore();
     date.mockRestore();

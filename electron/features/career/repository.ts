@@ -100,6 +100,7 @@ export class CareerRepository {
     const temporary = this.commonTemporaryBlacklist();
     return {
       ...profile,
+      label: profile.label || profile.preferredName || profile.name,
       globalBlacklist: this.globalBlacklist(),
       blacklist:
         temporary === undefined
@@ -162,8 +163,17 @@ export class CareerRepository {
     if (privateData)
       p.ssnLast4 = privateSchema.parse(privateData).ssn.slice(-4);
     const old = this.db.connection
-      .prepare("SELECT private_data FROM career_profiles WHERE id=?")
+      .prepare("SELECT private_data,data FROM career_profiles WHERE id=?")
       .get(p.id);
+    if (!p.label) {
+      const previous = old?.data ? JSON.parse(String(old.data)) : undefined;
+      p.label =
+        previous?.label ||
+        previous?.preferredName ||
+        previous?.name ||
+        p.preferredName ||
+        p.name;
+    }
     const encrypted =
       privateData === undefined
         ? String(old?.private_data || "")

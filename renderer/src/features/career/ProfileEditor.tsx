@@ -162,7 +162,7 @@ export function ProfileEditor({
     <section className="card">
       <div className="native-section-heading">
         <h2>
-          {profile.preferredName || profile.name} /{" "}
+          {profile.label || profile.preferredName || profile.name} /{" "}
           {fieldsOnly ? "Template fields" : "Profile"}
         </h2>
         <div className="career-profile-actions">

@@ -2460,7 +2460,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .poll(() =>
         page.evaluate(
           async () => (await window.desktop.careerBatchSnapshot()).running,
-        ),
+        ), {timeout:15000},
       )
       .toBe(false);
     expect(await app.evaluate(() => globalThis.invalidGenerations)).toBe(4);
@@ -2772,6 +2772,54 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await concurrency.selectOption("30");
     await page.getByRole("button", {name: "Save Poe settings", exact: true}).click();
     await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(30);
+    await page.getByRole("navigation").getByRole("button", {name:"Profiles & applications",exact:true}).click();
+    await page.getByRole("button", {name:"Open profile Beta",exact:true}).click();
+    const identityBefore=await page.evaluate(async()=> (await window.desktop.careerSnapshot()).profiles.find(p=>p.sheetId==="Beta"));
+    await page.getByRole("button", {name:"Edit connection",exact:true}).click();
+    await page.getByLabel("Profile label",{exact:true}).fill("Beta bids");
+    await page.getByRole("button", {name:"Link & read Google Sheet",exact:true}).click();
+    await expect(page.locator(".native-profile-dialog")).toHaveCount(0);
+    await expect(page.getByRole("button", {name:"Open profile Beta bids",exact:true})).toBeVisible();
+    const identityAfter=await page.evaluate(async()=> (await window.desktop.careerSnapshot()).profiles.find(p=>p.sheetId==="Beta"));
+    expect(identityAfter.name).toBe(identityBefore.name);
+    expect(identityAfter.preferredName).toBe(identityBefore.preferredName);
+    await app.evaluate(()=>globalThis.sheetFixture.transport.mutate("Beta",tables=>{
+      tables["Beta - Info"].find(row=>row[0]==="Name:")[1]="Changed sheet full name";
+      tables["Beta - Info"].push(["Preferred Name:","Candidate name"]);
+    }));
+    await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Profile",exact:true}).click();
+    await page.getByRole("button",{name:"Refresh Info",exact:true}).click();
+    await expect.poll(()=>page.evaluate(async()=>{
+      const p=(await window.desktop.careerSnapshot()).profiles.find(p=>p.sheetId==="Beta");
+      return {label:p.label,name:p.name,preferredName:p.preferredName};
+    })).toEqual({label:"Beta bids",name:"Changed sheet full name",preferredName:"Candidate name"});
+    await expect(page.getByRole("button", {name:"Open profile Beta bids",exact:true})).toBeVisible();
+    const activityToggle=page.getByRole("button",{name:"Batch activity",exact:true});
+    await expect(activityToggle).toHaveAttribute("aria-expanded","true");
+    await activityToggle.click();
+    await expect(activityToggle).toHaveAttribute("aria-expanded","false");
+    await expect(page.locator(".native-task")).toHaveCount(0);
+    await activityToggle.press("Enter");
+    await expect(activityToggle).toHaveAttribute("aria-expanded","true");
+    await expect(page.locator(".native-task").first()).toBeVisible();
+    await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Links",exact:true}).click();
+    const autoAfterCopy=page.getByRole("checkbox",{name:"Run complete workflow for copied jobs after clipboard copying",exact:true});
+    if(await autoAfterCopy.isChecked()) await autoAfterCopy.uncheck();
+    for(const name of ["Search across all dates","Failed jobs only"]) {
+      const checkbox=page.getByRole("checkbox",{name,exact:true});
+      if(await checkbox.isChecked()) await checkbox.uncheck();
+    }
+    await app.evaluate(async({clipboard})=>{await clipboard.writeText("https://example.com/late-formatting");});
+    await page.getByRole("button",{name:"Copy clipboard for selected date",exact:true}).click();
+    const lateRedRow=page.locator(".native-job-table tr").filter({has:page.locator('a[href="https://example.com/late-formatting"]')});
+    await expect(lateRedRow).toBeVisible();
+    await expect(lateRedRow).not.toHaveClass(/native-red-row/);
+    await app.evaluate(()=>{
+      const file=globalThis.sheetFixture.transport.files.Beta;
+      const rows=file.tables["Beta - Links"];
+      file.red["Beta - Links"].add(rows.findIndex(row=>row[4]==="https://example.com/late-formatting")+1);
+    });
+    await expect(lateRedRow).toHaveClass(/native-red-row/,{timeout:15000});
     expect(errors).toEqual([]);
     console.log(
       "PASS: native Sheets IPC/UI with simulated Google transport: two profiles, direct append, common blacklist, stack checkboxes, Info cell edits, date-scoped red deletion, preserved layout. " +

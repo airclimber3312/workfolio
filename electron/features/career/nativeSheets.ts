@@ -494,6 +494,7 @@ export class NativeCareerSheets {
     end: number,
     resolved?: Map<number, Map<number, string>>,
     spans?: { start: number; end: number }[],
+    identityValues?: Map<number, string[]>,
   ): Promise<number[]> {
     try {
       const ranges = (spans || [{ start, end }]).flatMap((span) => [
@@ -505,7 +506,7 @@ export class NativeCareerSheets {
         this.url(id) +
           "?includeGridData=true&ranges=" +
           ranges.map((range) => encodeURIComponent(range)).join("&ranges=") +
-          "&fields=sheets.data(startRow,startColumn,rowData.values(hyperlink,userEnteredValue.formulaValue,textFormatRuns.format,effectiveFormat(backgroundColor,backgroundColorStyle,textFormat(strikethrough,foregroundColor,foregroundColorStyle))))",
+          `&fields=sheets.data(startRow,startColumn,rowData.values(${identityValues ? "formattedValue," : ""}hyperlink,userEnteredValue.formulaValue,textFormatRuns.format,effectiveFormat(backgroundColor,backgroundColorStyle,textFormat(strikethrough,foregroundColor,foregroundColorStyle))))`,
       );
       const red: number[] = [];
       const links = resolved || new Map<number, Map<number, string>>();
@@ -514,6 +515,12 @@ export class NativeCareerSheets {
           for (const [index, row] of (block.rowData || []).entries()) {
             for (const [column, cell] of (row.values || []).entries()) {
               const at = (block.startColumn ?? 0) + column;
+              if (identityValues && at >= 1 && at <= 4) {
+                const sheetRow = (block.startRow ?? start - 1) + index + 1;
+                const values = identityValues.get(sheetRow) || [];
+                values[at - 1] = cell.formattedValue || "";
+                identityValues.set(sheetRow, values);
+              }
               if (![4, 10, 11].includes(at)) continue;
               const target =
                 cell.hyperlink ||
@@ -588,6 +595,7 @@ export class NativeCareerSheets {
             left.at(-1)!.end,
             resolved,
             left,
+            identityValues,
           )
         ).concat(
           await this.redBlock(
@@ -597,6 +605,7 @@ export class NativeCareerSheets {
             right.at(-1)!.end,
             resolved,
             right,
+            identityValues,
           ),
         );
       }
@@ -605,8 +614,26 @@ export class NativeCareerSheets {
         end > start
       ) {
         const middle = Math.floor((start + end) / 2);
-        return (await this.redBlock(id, title, start, middle, resolved)).concat(
-          await this.redBlock(id, title, middle + 1, end, resolved),
+        return (
+          await this.redBlock(
+            id,
+            title,
+            start,
+            middle,
+            resolved,
+            undefined,
+            identityValues,
+          )
+        ).concat(
+          await this.redBlock(
+            id,
+            title,
+            middle + 1,
+            end,
+            resolved,
+            undefined,
+            identityValues,
+          ),
         );
       }
       throw error;
@@ -1337,6 +1364,14 @@ export class NativeCareerSheets {
         ),
       old = this.applications(id, true),
       selected: CareerApplication[] = [];
+    const liveIds = new Set(old.map((app) => app.id));
+    // Historical/inactive duplicates must not steal IDs returned by clipboard insertion.
+    existing.sort(
+      (a, b) =>
+        Number(liveIds.has(b.id)) - Number(liveIds.has(a.id)) ||
+        a.sheetTab.localeCompare(b.sheetTab) ||
+        a.sheetRow - b.sheetRow,
+    );
     this.trace(
       id,
       `DATE SYNC ${date}: loaded ${existing.length} existing job identities and ${old.length} cached jobs in ${Math.round(performance.now() - metadataDone)} ms`,
@@ -2979,6 +3014,84 @@ export class NativeCareerSheets {
     }
     return pending.length;
   }
+  /** Read only effective formatting for the dates affected by a clipboard insertion. */
+  async refreshFormatting(id: string, copiedJobs: string[]) {
+    const selected = new Set(copiedJobs),
+      apps = this.applications(id, true);
+    const dates = new Set(
+      apps.filter((app) => selected.has(app.id)).map((app) => app.date),
+    );
+    const targets = apps.filter((app) => dates.has(app.date));
+    if (!targets.length) return [];
+    await this.tabs(id);
+    const changes: CareerApplication[] = [];
+    for (const title of new Set(targets.map((app) => app.sheetTab))) {
+      const jobs = targets
+        .filter((app) => app.sheetTab === title)
+        .sort((a, b) => a.sheetRow - b.sheetRow);
+      const spans: { start: number; end: number }[] = [];
+      for (const app of jobs) {
+        const previous = spans.at(-1);
+        if (
+          previous &&
+          app.sheetRow - previous.end <= 32 &&
+          app.sheetRow - previous.start < 128
+        )
+          previous.end = app.sheetRow;
+        else spans.push({ start: app.sheetRow, end: app.sheetRow });
+      }
+      const red = new Set<number>(),
+        links = new Map<number, Map<number, string>>(),
+        identities = new Map<number, string[]>();
+      for (const span of spans)
+        for (const row of await this.redBlock(
+          id,
+          title,
+          span.start,
+          span.end,
+          links,
+          undefined,
+          identities,
+        ))
+          red.add(row);
+      for (const app of jobs) {
+        const values = identities.get(app.sheetRow) || [];
+        const url = links.get(app.sheetRow)?.get(4) || values[3] || "";
+        if (
+          linkDate(values[0] || "") !== app.date ||
+          (values[1] || "").trim() !== app.title.trim() ||
+          (values[2] || "").trim() !== app.company.trim() ||
+          normalizedJobUrl(url) !== normalizedJobUrl(app.url)
+        )
+          throw new Error(
+            "Job rows moved while refreshing formatting. Refresh this date to update red-row markers.",
+          );
+        if (app.excluded !== red.has(app.sheetRow))
+          changes.push({ ...app, excluded: red.has(app.sheetRow) });
+      }
+    }
+    await this.writeCacheChanges(
+      changes.map((app) => () => this.repo.updateApplicationLocation(app)),
+    );
+    const summary = this.summary(id);
+    if (summary) {
+      const flags = new Map(changes.map((app) => [app.id, app.excluded]));
+      this.store(id, {
+        ...summary,
+        redCount: apps.filter((app) => flags.get(app.id) ?? app.excluded)
+          .length,
+      });
+    }
+    this.trace(
+      id,
+      `clipboard formatting refresh: ${targets.length} date rows checked, ${changes.length} red markers changed; no job descriptions downloaded`,
+    );
+    return changes.map((app) => ({
+      id: app.id,
+      excluded: app.excluded,
+      updatedAt: Date.now(),
+    }));
+  }
   async readInfo(id: string, fresh = false) {
     if (fresh) {
       const { names } = await this.editorContext(id);
@@ -3175,7 +3288,8 @@ export class NativeCareerSheets {
     ids: string[],
     redOnly = false,
     progress?: (stage: string) => void,
-  ) {
+    formattingAttempt = 0,
+  ): Promise<number> {
     const chosen = new Set(ids),
       apps = this.applications(id, true),
       targets = apps.filter((a) => chosen.has(a.id));
@@ -3187,7 +3301,10 @@ export class NativeCareerSheets {
       positions = new Map<string, Map<string, number>>(),
       removedRows = new Map<string, number[]>(),
       checked = new Set<string>(),
-      originalCounts = new Map<string, Map<string, number>>();
+      originalCounts = new Map<string, Map<string, number>>(),
+      identitySnapshots = new Map<string, string[][]>(),
+      redSnapshots = new Map<string, Set<number>>(),
+      formattingRanges = new Map<string, { start: number; end: number }[]>();
     const originalSummary = this.summary(id);
     let staged = false,
       committed = false;
@@ -3280,6 +3397,7 @@ export class NativeCareerSheets {
             if (app) located.set(app.id, start + offset);
           }
         }
+        identitySnapshots.set(title, sheetIndex);
         positions.set(title, located);
         const candidates = targets
           .filter((a) => a.sheetTab === title && located.has(a.id))
@@ -3294,6 +3412,7 @@ export class NativeCareerSheets {
               last.end = row;
             else spans.push({ start: row, end: row });
           }
+          formattingRanges.set(title, spans);
           for (const span of spans)
             for (const row of await this.redBlock(
               id,
@@ -3303,15 +3422,20 @@ export class NativeCareerSheets {
             ))
               red.add(row);
         }
+        redSnapshots.set(title, red);
         const indices: number[] = [];
         for (const app of candidates) {
           checked.add(app.id);
           const row = located.get(app.id)!;
-          if (!redOnly || red.has(row) || app.excluded) {
+          if (!redOnly || red.has(row)) {
             indices.push(row - 1);
             deleted.add(app.id);
           }
         }
+        this.trace(
+          id,
+          `${title}: ${redOnly ? "red" : "selected"} cleanup checked ${candidates.length} scoped rows; ${red.size} current red markers; deleting ${indices.length} rows`,
+        );
         removedRows.set(
           title,
           indices.sort((a, b) => a - b),
@@ -3352,10 +3476,78 @@ export class NativeCareerSheets {
         );
       if (requests.length) {
         const latest = await this.version(id);
-        if (context.revision && latest && latest !== context.revision)
-          throw new Error(
-            "The sheet changed while checking selected links. Sync this date and retry.",
+        if (context.revision && latest && latest !== context.revision) {
+          this.trace(
+            id,
+            "revision changed during cleanup; rechecking compact row identities and live formatting",
           );
+          for (const [title, expected] of identitySnapshots) {
+            const actual: string[][] = [];
+            const count =
+              this.property(id, title)?.gridProperties?.rowCount || 1000;
+            for (let at = 1; at <= count; at += 4000) {
+              const rows = await this.range(
+                id,
+                title,
+                at,
+                Math.min(count, at + 3999),
+                "B",
+                "E",
+              );
+              for (const [offset, row] of rows.entries()) {
+                while (actual.length < at + offset - 1) actual.push([]);
+                actual[at + offset - 1] = ["", ...row];
+              }
+              if (rows.length < Math.min(4000, count - at + 1)) break;
+            }
+            if (JSON.stringify(actual) !== JSON.stringify(expected))
+              throw new Error(
+                "Job rows changed while checking selected links. Sync this date and retry.",
+              );
+            if (redOnly) {
+              const currentRed = new Set<number>();
+              for (const span of formattingRanges.get(title) || [])
+                for (const row of await this.redBlock(
+                  id,
+                  title,
+                  span.start,
+                  span.end,
+                ))
+                  currentRed.add(row);
+              const changed = targets
+                .filter((app) => app.sheetTab === title)
+                .some((app) => {
+                  const row = positions.get(title)?.get(app.id);
+                  return (
+                    row !== undefined &&
+                    currentRed.has(row) !== !!redSnapshots.get(title)?.has(row)
+                  );
+                });
+              if (changed) {
+                if (formattingAttempt >= 2)
+                  throw new Error(
+                    "Selected row formatting is still changing. Wait for Google Sheets and retry the workflow.",
+                  );
+                this.trace(
+                  id,
+                  "red formatting changed during cleanup; rebuilding the deletion plan from current formatting",
+                );
+                return await this.remove(
+                  id,
+                  ids,
+                  redOnly,
+                  progress,
+                  formattingAttempt + 1,
+                );
+              }
+            }
+          }
+          context.revision = latest;
+          this.trace(
+            id,
+            "row identities and current formatting confirmed; proceeding despite unrelated file revision changes",
+          );
+        }
         if (originalSummary) {
           const retained = apps.filter((app) => !deleted.has(app.id));
           this.store(id, {

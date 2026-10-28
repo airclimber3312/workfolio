@@ -143,6 +143,7 @@ export const profileSchema = z.object({
   tailoringPromptName: short.default(""),
   salaryPromptName: short.default(""),
   id: z.string().uuid(),
+  label: short.default(""),
   name: short.min(1),
   preferredName: short.default(""),
   status: z.enum(profileStates).default("Preparing"),
@@ -477,7 +478,16 @@ export interface CareerSnapshot {
   googleConnected: boolean;
   config: CareerConfig;
 }
+export interface CareerFormattingUpdate {
+  id: string;
+  excluded: boolean;
+  updatedAt: number;
+}
 export interface CareerAPI {
+  careerRefreshFormatting(
+    profile: string,
+    copiedJobs: string[],
+  ): Promise<CareerFormattingUpdate[]>;
   careerSyncSharedLists(profile: string): Promise<void>;
   careerReadJobPreferences(
     profile?: string,
@@ -686,6 +696,7 @@ export interface CareerBatchSnapshot {
 export function blankProfile(): CareerProfile {
   return profileSchema.parse({
     id: crypto.randomUUID(),
+    label: "New profile",
     name: "New profile",
     createdAt: Date.now(),
     updatedAt: Date.now(),

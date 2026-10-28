@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type {
   CareerApplication,
+  CareerFormattingUpdate,
   CareerProfile,
   CareerBatchTask,
 } from "../../../../shared/career";
@@ -14,6 +15,7 @@ export function BatchWorkspace({
   busy,
   perform,
   refresh,
+  onFormatting,
   autoWorkflowAfterCopy = false,
   syncOnDateChange = true,
 }: {
@@ -23,6 +25,7 @@ export function BatchWorkspace({
   busy: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
+  onFormatting?: (updates: CareerFormattingUpdate[]) => void;
   autoWorkflowAfterCopy?: boolean;
   syncOnDateChange?: boolean;
 }) {
@@ -65,6 +68,7 @@ export function BatchWorkspace({
         busy={busy}
         perform={perform}
         refresh={refresh}
+        onFormatting={onFormatting}
         selectedDate={date}
         onDateChange={setDate}
         batchAutoWorkflowAfterCopy={autoWorkflowAfterCopy}

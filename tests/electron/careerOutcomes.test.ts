@@ -1349,3 +1349,227 @@ it.each([true, false])(
     }
   },
 );
+
+it("waits five seconds for late red formatting, then queues empty results independently even with Done status", async () => {
+  vi.useFakeTimers();
+  const f = fixture(3);
+  try {
+    f.repo.saveApplication({
+      ...f.apps[0],
+      processingStatus: "Done",
+      salaryText: "?",
+      resumeUrl: "https://example.com/resume",
+      coverUrl: "https://example.com/cover",
+    });
+    f.repo.saveApplication({
+      ...f.apps[1],
+      processingStatus: "Done",
+      salaryMin: 100000,
+      salaryMax: 120000,
+      resumeUrl: "",
+      coverUrl: "https://example.com/cover",
+    });
+    const start = Date.now(),
+      debug = vi.fn();
+    let redReady = false;
+    setTimeout(() => {
+      redReady = true;
+    }, 4999);
+    const removeRed = vi.fn(async (id: string, keys: string[]) => {
+      expect(Date.now() - start).toBeGreaterThanOrEqual(5000);
+      expect(redReady).toBe(true);
+      f.repo.deleteApplications(id, [f.apps[2].id]);
+      return 1;
+    });
+    const salary = vi.fn(async (_id: string, _key: string) => {}),
+      generate = vi.fn(async (_id: string, _key: string) => ({}));
+    registerCareerBatch(
+      (key, fn) => f.handlers.set(key, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        sync: async () => {},
+        syncDate: async () => {},
+        removeRed,
+        salary,
+        generate,
+        debug,
+      },
+    );
+    f.handlers.get("career:batch:start")!(
+      "workflow",
+      [f.profile.id],
+      undefined,
+      { onlyMissingOrFailed: true },
+    );
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(removeRed).not.toHaveBeenCalled();
+    expect(salary).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    await vi.runAllTimersAsync();
+    expect(salary).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(salary.mock.calls[0][1]).toBe(f.apps[0].id);
+    expect(generate.mock.calls[0][1]).toBe(f.apps[1].id);
+    expect(debug.mock.calls.map((call) => call[0]).join("\n")).toContain(
+      "salary queued=1; documents queued=1",
+    );
+  } finally {
+    vi.useRealTimers();
+    f.close();
+  }
+});
+
+it("can cancel the conditional-formatting wait before cleanup or generation starts", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  try {
+    const removeRed = vi.fn(async () => 0),
+      salary = vi.fn(async () => {});
+    registerCareerBatch(
+      (key, fn) => f.handlers.set(key, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        sync: async () => {},
+        removeRed,
+        salary,
+        generate: async () => ({}),
+      },
+    );
+    f.handlers.get("career:batch:start")!("workflow", [f.profile.id]);
+    await vi.advanceTimersByTimeAsync(1000);
+    f.handlers.get("career:batch:cancel")!();
+    await vi.runAllTimersAsync();
+    expect(removeRed).not.toHaveBeenCalled();
+    expect(salary).not.toHaveBeenCalled();
+    expect(f.handlers.get("career:batch:snapshot")!().running).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    f.close();
+  }
+});
+
+it.each([true, false])(
+  "cleans Not Valid rows before the next aggressive pass only when removal is enabled (%s)",
+  async (removeNotValid) => {
+    vi.useFakeTimers();
+    const f = fixture(2);
+    try {
+      const events: string[] = [];
+      let attempts = 0;
+      const salary = vi.fn(async (_id: string, key: string) => {
+        if (key === f.apps[1].id) {
+          attempts++;
+          events.push("salary:" + attempts);
+          if (attempts <= 4)
+            throw Object.assign(new Error("HTTP 502"), { status: 502 });
+        }
+      });
+      registerCareerBatch(
+        (key, fn) => f.handlers.set(key, fn),
+        f.repo,
+        () => null as any,
+        {
+          unlocked: () => {},
+          locked: async (_id, fn) => fn(),
+          sync: async () => {},
+          salary,
+          generate: async (_id, key) => {
+            if (key === f.apps[0].id)
+              throw new CareerNotValidError("Wrong profile");
+            return {};
+          },
+          remove: async (id, keys) => {
+            events.push("remove");
+            f.repo.deleteApplications(id, keys);
+            return keys.length;
+          },
+        },
+      );
+      f.handlers.get("career:batch:start")!(
+        "workflow",
+        [f.profile.id],
+        undefined,
+        { aggressive: true, removeNotValid },
+      );
+      await vi.runAllTimersAsync();
+      expect(f.handlers.get("career:batch:snapshot")!().running).toBe(false);
+      expect(attempts).toBe(5);
+      if (removeNotValid) {
+        expect(events.indexOf("remove")).toBeGreaterThan(
+          events.indexOf("salary:4"),
+        );
+        expect(events.indexOf("remove")).toBeLessThan(
+          events.indexOf("salary:5"),
+        );
+        expect(
+          f.repo
+            .applications(f.profile.id)
+            .some((app) => app.id === f.apps[0].id),
+        ).toBe(false);
+      } else {
+        expect(events).not.toContain("remove");
+        expect(
+          f.repo.application(f.profile.id, f.apps[0].id).processingStatus,
+        ).toBe("Not Valid");
+      }
+    } finally {
+      vi.useRealTimers();
+      f.close();
+    }
+  },
+);
+
+it("stops aggressive retries for a profile when its required Not Valid cleanup fails", async () => {
+  vi.useFakeTimers();
+  const f = fixture(2);
+  try {
+    let attempts = 0;
+    registerCareerBatch(
+      (key, fn) => f.handlers.set(key, fn),
+      f.repo,
+      () => null as any,
+      {
+        unlocked: () => {},
+        locked: async (_id, fn) => fn(),
+        sync: async () => {},
+        salary: async (_id, key) => {
+          if (key === f.apps[1].id) {
+            attempts++;
+            throw Object.assign(new Error("HTTP 502"), { status: 502 });
+          }
+        },
+        generate: async (_id, key) => {
+          if (key === f.apps[0].id)
+            throw new CareerNotValidError("Wrong profile");
+          return {};
+        },
+        remove: async () => {
+          throw new Error("Sheet permissions changed");
+        },
+      },
+    );
+    f.handlers.get("career:batch:start")!(
+      "workflow",
+      [f.profile.id],
+      undefined,
+      { aggressive: true },
+    );
+    await vi.runAllTimersAsync();
+    expect(f.handlers.get("career:batch:snapshot")!().running).toBe(false);
+    expect(attempts).toBe(4);
+    expect(
+      f.handlers.get("career:batch:snapshot")!().tasks.find(
+        (task: any) => task.action === "workflow",
+      ),
+    ).toMatchObject({ state: "Error", stage: "Not Valid cleanup failed" });
+  } finally {
+    vi.useRealTimers();
+    f.close();
+  }
+});

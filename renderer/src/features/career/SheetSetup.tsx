@@ -70,10 +70,14 @@ export function SheetSetup({
           <input
             aria-label="Profile label"
             required
-            value={draft.name}
-            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            value={draft.label}
+            onChange={(e) => setDraft({ ...draft, label: e.target.value })}
           />
         </label>
+        <p className="muted">
+          App-only name for tabs and batch selection. Full name and preferred
+          name are separate fields in Profile and Google Sheets Info.
+        </p>
         <label>
           Google Sheet URL or ID
           <input
