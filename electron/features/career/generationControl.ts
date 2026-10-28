@@ -109,9 +109,8 @@ export function generationRetryDelay(error: unknown, attempt: number) {
     Number.isFinite(hinted) ? hinted : 0,
   );
 }
-export async function waitGenerationRetry(
-  error: unknown,
-  attempt: number,
+export async function waitGenerationDelay(
+  milliseconds: number,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
@@ -120,7 +119,7 @@ export async function waitGenerationRetry(
       signal?.removeEventListener("abort", abort);
       resolve();
     };
-    const timer = setTimeout(done, generationRetryDelay(error, attempt));
+    const timer = setTimeout(done, milliseconds);
     const abort = () => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
@@ -129,6 +128,13 @@ export async function waitGenerationRetry(
     if (signal?.aborted) abort();
     else signal?.addEventListener("abort", abort, { once: true });
   });
+}
+export function waitGenerationRetry(
+  error: unknown,
+  attempt: number,
+  signal?: AbortSignal,
+) {
+  return waitGenerationDelay(generationRetryDelay(error, attempt), signal);
 }
 export async function retryGenerationOperation<T>(
   operation: () => Promise<T>,

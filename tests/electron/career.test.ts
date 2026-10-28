@@ -1,3 +1,5 @@
+import { importSheetTables } from "../../electron/features/career/sheetData";
+import { profilePdfLocation } from "../../electron/features/career/localOutput";
 const importedTemplates = {
   resume: "<html><body>{{content}}</body></html>",
   cover: "<html><body>{{coverLetterBody}}</body></html>",
@@ -543,4 +545,71 @@ it("keeps exact generated template fields inside data without reinterpreting the
       )
     ).data,
   ).toEqual(data);
+});
+
+it("keeps an app-only profile label stable while Info updates full/preferred names and labels are edited", () => {
+  const f = fixture();
+  try {
+    const p = f.repo.saveProfile(
+      profileSchema.parse({
+        id: randomUUID(),
+        label: "Aaron - Account 1",
+        name: "Alex Lew",
+        preferredName: "Aaron",
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    const location = profilePdfLocation(
+      p,
+      { date: "2026-10-27", company: "Acme" },
+      "resume",
+    );
+    importSheetTables(
+      f.repo,
+      p,
+      [],
+      [],
+      [
+        ["Name:", "Alex Updated"],
+        ["Preferred Name:", "A. Lew"],
+      ],
+    );
+    expect(f.repo.profile(p.id)).toMatchObject({
+      label: "Aaron - Account 1",
+      name: "Alex Updated",
+      preferredName: "A. Lew",
+    });
+    const current = f.repo.profile(p.id);
+    const renamed = f.repo.saveProfile({
+      ...current,
+      label: "Bidding profile",
+    });
+    expect(renamed.name).toBe(current.name);
+    expect(renamed.preferredName).toBe(current.preferredName);
+    expect(
+      profilePdfLocation(
+        { ...renamed, name: p.name, preferredName: p.preferredName },
+        { date: "2026-10-27", company: "Acme" },
+        "resume",
+      ),
+    ).toEqual(location);
+    expect(professionalData(renamed)).not.toHaveProperty("label");
+    const legacy = { ...p };
+    delete (legacy as any).label;
+    f.db.connection
+      .prepare("UPDATE career_profiles SET data=? WHERE id=?")
+      .run(JSON.stringify(legacy), p.id);
+    expect(f.repo.profile(p.id).label).toBe("Aaron");
+    f.repo.saveProfile(
+      profileSchema.parse({
+        ...legacy,
+        name: "Changed later",
+        preferredName: "Changed preferred",
+      }),
+    );
+    expect(f.repo.profile(p.id).label).toBe("Aaron");
+  } finally {
+    f.dispose();
+  }
 });

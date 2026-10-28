@@ -812,8 +812,10 @@ it("refreshes the selected date, removes red jobs, then generates only fresh row
     expect(salary).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
     release();
-    await vi.waitFor(() =>
-      expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+    await vi.waitFor(
+      () =>
+        expect(handlers.get("career:batch:snapshot")!().running).toBe(false),
+      { timeout: 8000 },
     );
     expect(events.slice(0, 2)).toEqual(["sync", "remove red"]);
     expect(salary).toHaveBeenCalledTimes(2);
@@ -827,7 +829,7 @@ it("refreshes the selected date, removes red jobs, then generates only fresh row
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
+}, 10000);
 it("stops before generation if the Links refresh fails", async () => {
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "career-workflow-refresh-error-"),

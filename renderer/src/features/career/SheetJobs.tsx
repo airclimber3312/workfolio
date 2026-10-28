@@ -6,6 +6,7 @@ import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
   applyStatuses,
   type CareerApplication,
+  type CareerFormattingUpdate,
   type CareerBatchTask,
   type CareerProfile,
 } from "../../../../shared/career";
@@ -22,6 +23,7 @@ export function SheetJobs({
   busy: externalBusy,
   perform,
   refresh,
+  onFormatting,
   batchMode = true,
   selectedDate,
   onDateChange,
@@ -34,6 +36,7 @@ export function SheetJobs({
   busy: boolean;
   perform: Perform;
   refresh: () => Promise<void>;
+  onFormatting?: (updates: CareerFormattingUpdate[]) => void;
   batchMode?: boolean;
   selectedDate?: string;
   onDateChange?: (date: string) => void;
@@ -60,6 +63,8 @@ export function SheetJobs({
     [query, setQuery] = useState(""),
     [searchBusy, setSearchBusy] = useState(false),
     [searchError, setSearchError] = useState(""),
+    [formattingPending, setFormattingPending] = useState(false),
+    [formattingError, setFormattingError] = useState(""),
     [searchResult, setSearchResult] = useState<{
       key: string;
       applications: CareerApplication[];
@@ -82,12 +87,14 @@ export function SheetJobs({
     : !!profiles[0]?.autoWorkflowAfterCopy;
   const busy = externalBusy || searchBusy || !jobOptions.ready;
   const searchSequence = useRef(0);
-  useEffect(
-    () => () => {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       searchSequence.current++;
-    },
-    [],
-  );
+    };
+  }, []);
   useEffect(() => {
     setRunAfterCopy(savedCopyPreference);
   }, [savedCopyPreference, batchMode, profiles[0]?.id]);
@@ -283,12 +290,50 @@ export function SheetJobs({
     setImportErrors(
       (result.errors || []).map(
         (error) =>
-          (profiles.find((p) => p.id === error.profileId)?.preferredName ||
+          (profiles.find((p) => p.id === error.profileId)?.label ||
+            profiles.find((p) => p.id === error.profileId)?.preferredName ||
             profiles.find((p) => p.id === error.profileId)?.name) +
           ": " +
           error.message,
       ),
     );
+    if (result.applications.length) {
+      setFormattingPending(true);
+      setFormattingError("");
+      window.setTimeout(() => {
+        void Promise.allSettled(
+          profiles.map((profile) =>
+            window.desktop.careerRefreshFormatting(
+              profile.id,
+              result.applications,
+            ),
+          ),
+        )
+          .then(async (results) => {
+            const updates = results.flatMap((result) =>
+              result.status === "fulfilled" ? result.value : [],
+            );
+            if (onFormatting) onFormatting(updates);
+            else await refresh();
+            const errors = results.flatMap((result, index) =>
+              result.status === "rejected"
+                ? [
+                    (profiles[index].label || profiles[index].name) +
+                      ": " +
+                      (result.reason as Error).message,
+                  ]
+                : [],
+            );
+            if (mounted.current) setFormattingError(errors.join("\n"));
+          })
+          .catch((error) => {
+            if (mounted.current) setFormattingError(error.message);
+          })
+          .finally(() => {
+            if (mounted.current) setFormattingPending(false);
+          });
+      }, 5000);
+    }
     if (runAfterCopy && !missingTemplates && result.applications.length) {
       const failedProfiles = new Set(
         (result.errors || []).map((e) => e.profileId),
@@ -364,7 +409,7 @@ export function SheetJobs({
             <input
               type="checkbox"
               checked={runAfterCopy}
-              disabled={busy || hasActive || missingTemplates}
+              disabled={busy || hasActive}
               onChange={(e) => {
                 const enabled = e.target.checked;
                 setRunAfterCopy(enabled);
@@ -454,6 +499,12 @@ export function SheetJobs({
               Generate only empty / failed results
             </label>
           </div>
+          {formattingPending && (
+            <p className="muted" role="status">
+              Updating red-row markers from Google Sheets...
+            </p>
+          )}
+          {formattingError && <p role="alert">{formattingError}</p>}
           {jobOptions.error && <p role="alert">{jobOptions.error}</p>}
           {aggressive && (
             <p className="muted">
@@ -763,7 +814,10 @@ export function SheetJobs({
                       (result) =>
                         (profiles.find(
                           (profile) => profile.id === result.profileId,
-                        )?.preferredName ||
+                        )?.label ||
+                          profiles.find(
+                            (profile) => profile.id === result.profileId,
+                          )?.preferredName ||
                           profiles.find(
                             (profile) => profile.id === result.profileId,
                           )?.name ||
@@ -797,8 +851,9 @@ export function SheetJobs({
                     return results
                       .map(
                         (r) =>
-                          (profiles.find((p) => p.id === r.profileId)
-                            ?.preferredName ||
+                          (profiles.find((p) => p.id === r.profileId)?.label ||
+                            profiles.find((p) => p.id === r.profileId)
+                              ?.preferredName ||
                             profiles.find((p) => p.id === r.profileId)?.name) +
                           ": " +
                           r.message,
@@ -943,8 +998,9 @@ export function SheetJobs({
                           />
                         </td>
                         <td>
-                          {profiles.find((p) => p.id === a.profileId)
-                            ?.preferredName ||
+                          {profiles.find((p) => p.id === a.profileId)?.label ||
+                            profiles.find((p) => p.id === a.profileId)
+                              ?.preferredName ||
                             profiles.find((p) => p.id === a.profileId)?.name}
                         </td>
                         <td>

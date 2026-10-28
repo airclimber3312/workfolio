@@ -3,6 +3,7 @@ import {
   CareerNotValidError,
   generationControl,
   waitGenerationRetry,
+  waitGenerationDelay,
   retryGenerationOperation,
   canRetryGeneration,
 } from "./generationControl";
@@ -26,6 +27,7 @@ export function registerCareerBatch(
   repo: CareerRepository,
   window: () => BrowserWindow,
   ops: {
+    debug?: (message: string) => void;
     unlocked: (id: string) => void;
     locked: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
     responseLogger?: (
@@ -95,10 +97,16 @@ export function registerCareerBatch(
           task.applicationId === app.id &&
           task.action === kind,
       );
+    const blankResult = (value: string) =>
+      /^(?:[?\s-]*|n\/?a|null|undefined)$/i.test(value.trim());
     const missing =
       kind === "salary"
-        ? !(app.salaryText.trim() || app.salaryMin || app.salaryMax)
-        : !app.resumeUrl.trim() || !app.coverUrl.trim();
+        ? !(
+            app.salaryMin > 0 ||
+            app.salaryMax > 0 ||
+            !blankResult(app.salaryText)
+          )
+        : blankResult(app.resumeUrl) || blankResult(app.coverUrl);
     return (
       missing ||
       previous?.state === "Error" ||
@@ -494,6 +502,95 @@ export function registerCareerBatch(
         ]),
       };
     };
+    const failedCleanup = new Set<string>();
+    const cleanupWorkflows = async (final: boolean) => {
+      for (const workflow of preparedWorkflows.values()) {
+        if (failedCleanup.has(workflow.profileId)) continue;
+        if (cancelled) {
+          workflow.state = "Cancelled";
+          workflow.stage = "Cancelled";
+          persist();
+          continue;
+        }
+        if (!ops.remove || workflow.removeNotValid === false) {
+          workflow.state = final ? "Done" : "Running";
+          workflow.stage =
+            workflow.removeNotValid === false
+              ? final
+                ? "Workflow complete; Not Valid rows retained"
+                : "Pass complete; Not Valid rows retained"
+              : final
+                ? "Workflow complete"
+                : "Pass complete";
+          persist();
+          continue;
+        }
+        const scope = workflow.workflowScope || {};
+        const rejected = new Set(
+          tasks
+            .filter(
+              (task) =>
+                task.profileId === workflow.profileId &&
+                task.state === "Not Valid",
+            )
+            .map((task) => task.applicationId),
+        );
+        const invalid = applicationsFor(workflow.profileId, true).filter(
+          (app) =>
+            (app.processingStatus === "Not Valid" ||
+              rejected.has(app.id) ||
+              desiredStatuses.get(workflow.profileId + ":" + app.id)
+                ?.processingStatus === "Not Valid") &&
+            (!scope.date || app.date === scope.date) &&
+            (!scope.applicationIds || scope.applicationIds.includes(app.id)),
+        );
+        if (!invalid.length) {
+          workflow.state = final ? "Done" : "Running";
+          workflow.stage = final ? "Workflow complete" : "Pass complete";
+          persist();
+          continue;
+        }
+        workflow.stage = "Removing Not Valid results";
+        persist();
+        try {
+          await retryGenerationOperation(
+            () =>
+              ops.locked(workflow.profileId, async () => {
+                const keys = invalid.map((app) => app.id);
+                const live = new Set(
+                  applicationsFor(workflow.profileId, true).map(
+                    (app) => app.id,
+                  ),
+                );
+                const remaining = keys.filter((key) => live.has(key));
+                if (remaining.length)
+                  await ops.remove!(workflow.profileId, remaining);
+                const after = new Set(
+                  applicationsFor(workflow.profileId, true).map(
+                    (app) => app.id,
+                  ),
+                );
+                if (keys.some((key) => after.has(key)))
+                  throw new Error(
+                    "Not Valid rows were not removed from Google Sheets. Refresh this date and retry the workflow.",
+                  );
+              }),
+            controller.signal,
+          );
+          workflow.state = final ? "Done" : "Running";
+          workflow.stage = final
+            ? "Workflow complete; Not Valid results removed"
+            : "Pass complete; Not Valid results removed";
+        } catch (error) {
+          failedCleanup.add(workflow.profileId);
+          workflow.state = "Error";
+          workflow.stage = "Not Valid cleanup failed";
+          workflow.error =
+            "Not Valid cleanup failed: " + (error as Error).message;
+        }
+        persist();
+      }
+    };
     try {
       // A worker claims a task synchronously before awaiting. Salary and documents
       // are independent tasks, including when they belong to the same job.
@@ -576,6 +673,9 @@ export function registerCareerBatch(
                               !scope.applicationIds ||
                               scope.applicationIds.includes(a.id),
                           );
+                          ops.debug?.(
+                            `[Workflow / ${t.profileId}] START; date=${scope.date || "selected job dates"}; scope=${scope.applicationIds ? scope.applicationIds.length + " selected/copied IDs" : "all date rows"}; onlyEmptyOrFailed=${!!t.onlyMissingOrFailed}`,
+                          );
                           const dates = scope.date
                             ? [scope.date]
                             : [...new Set(originals.map((a) => a.date))];
@@ -589,7 +689,17 @@ export function registerCareerBatch(
                             else await ops.sync(t.profileId);
                             signal.throwIfAborted();
                             if (ops.removeRed) {
-                              progress("Removing red rows before generation");
+                              progress(
+                                "Waiting 5 seconds for Google Sheets conditional formatting",
+                              );
+                              ops.debug?.(
+                                `[Workflow / ${t.profileId}] waiting 5000 ms before reading current red-row formatting`,
+                              );
+                              await waitGenerationDelay(5000, signal);
+                              signal.throwIfAborted();
+                              progress(
+                                "Refreshing formatting and removing red rows before generation",
+                              );
                               const candidates = applicationsFor(
                                 t.profileId,
                                 true,
@@ -599,10 +709,13 @@ export function registerCareerBatch(
                                   (!scope.applicationIds ||
                                     scope.applicationIds.includes(a.id)),
                               );
-                              await ops.removeRed(
+                              const removed = await ops.removeRed(
                                 t.profileId,
                                 candidates.map((a) => a.id),
                                 progress,
+                              );
+                              ops.debug?.(
+                                `[Workflow / ${t.profileId}] red cleanup complete; checked ${candidates.length} scoped rows; removed ${removed}`,
                               );
                             }
                             const invalid = applicationsFor(
@@ -659,6 +772,24 @@ export function registerCareerBatch(
                                 )
                                 .map((action) => ({ app, action })),
                             );
+                          const salaryCount = planned.filter(
+                            (item) => item.action === "salary",
+                          ).length;
+                          const documentCount = planned.filter(
+                            (item) => item.action === "tailor",
+                          ).length;
+                          const notValidCount = fresh.filter(
+                            (app) => app.processingStatus === "Not Valid",
+                          ).length;
+                          const details = `scoped rows=${fresh.length}; salary queued=${salaryCount}; documents queued=${documentCount}; Not Valid skipped=${notValidCount}; salary already complete=${fresh.length - notValidCount - salaryCount}; documents already complete=${fresh.length - notValidCount - documentCount}`;
+                          ops.debug?.(
+                            `[Workflow / ${t.profileId}] PLAN ${details}`,
+                          );
+                          progress(
+                            planned.length
+                              ? `Queued ${salaryCount} salaries and ${documentCount} resume/cover-letter tasks`
+                              : `No empty or failed results in ${fresh.length} scoped jobs`,
+                          );
                           const keys = new Set(fresh.map((a) => a.id));
                           tasks = tasks.filter(
                             (other) =>
@@ -759,7 +890,8 @@ export function registerCareerBatch(
                   t.error = "";
                   t.stage =
                     t.action === "workflow"
-                      ? t.stage?.startsWith("No jobs")
+                      ? t.stage?.startsWith("No jobs") ||
+                        t.stage?.startsWith("No empty")
                         ? t.stage
                         : "Links refreshed; generating and syncing results"
                       : "Saved";
@@ -822,13 +954,33 @@ export function registerCareerBatch(
           ),
         );
         await flushStatuses();
-        const repeat = tasks.filter(
+        let repeat = tasks.filter(
           (task) =>
             task.aggressive &&
             task.retryableFailure &&
             task.state === "Error" &&
             ["salary", "tailor"].includes(task.action),
         );
+        if (cancelled || !repeat.length) break;
+        // Complete this pass's workflow cleanup before queuing another aggressive pass.
+        await cleanupWorkflows(false);
+        const liveByProfile = new Map<string, Set<string>>();
+        repeat = repeat.filter((task) => {
+          if (failedCleanup.has(task.profileId)) return false;
+          if (!liveByProfile.has(task.profileId))
+            liveByProfile.set(
+              task.profileId,
+              new Set(
+                applicationsFor(task.profileId, true)
+                  .filter((app) => app.processingStatus !== "Not Valid")
+                  .map((app) => app.id),
+              ),
+            );
+          return (
+            task.state === "Error" &&
+            !!liveByProfile.get(task.profileId)?.has(task.applicationId)
+          );
+        });
         if (cancelled || !repeat.length) break;
         for (const task of repeat) {
           task.retryCycle = (task.retryCycle || 0) + 1;
@@ -903,84 +1055,7 @@ export function registerCareerBatch(
       // Cleanup is the final workflow step, after BOTH result groups and readbacks.
       // Task outcomes remain authoritative if a sheet readback contained an older status.
       await flushStatuses();
-      for (const workflow of preparedWorkflows.values()) {
-        if (cancelled) {
-          workflow.state = "Cancelled";
-          workflow.stage = "Cancelled";
-          persist();
-          continue;
-        }
-        if (!ops.remove || workflow.removeNotValid === false) {
-          workflow.state = "Done";
-          workflow.stage =
-            workflow.removeNotValid === false
-              ? "Workflow complete; Not Valid rows retained"
-              : "Workflow complete";
-          persist();
-          continue;
-        }
-        const scope = workflow.workflowScope || {};
-        const rejected = new Set(
-          tasks
-            .filter(
-              (task) =>
-                task.profileId === workflow.profileId &&
-                task.state === "Not Valid",
-            )
-            .map((task) => task.applicationId),
-        );
-        const invalid = applicationsFor(workflow.profileId, true).filter(
-          (app) =>
-            (app.processingStatus === "Not Valid" ||
-              rejected.has(app.id) ||
-              desiredStatuses.get(workflow.profileId + ":" + app.id)
-                ?.processingStatus === "Not Valid") &&
-            (!scope.date || app.date === scope.date) &&
-            (!scope.applicationIds || scope.applicationIds.includes(app.id)),
-        );
-        if (!invalid.length) {
-          workflow.state = "Done";
-          workflow.stage = "Workflow complete";
-          persist();
-          continue;
-        }
-        workflow.stage = "Removing Not Valid results";
-        persist();
-        try {
-          await retryGenerationOperation(
-            () =>
-              ops.locked(workflow.profileId, async () => {
-                const keys = invalid.map((app) => app.id);
-                const live = new Set(
-                  applicationsFor(workflow.profileId, true).map(
-                    (app) => app.id,
-                  ),
-                );
-                const remaining = keys.filter((key) => live.has(key));
-                if (remaining.length)
-                  await ops.remove!(workflow.profileId, remaining);
-                const after = new Set(
-                  applicationsFor(workflow.profileId, true).map(
-                    (app) => app.id,
-                  ),
-                );
-                if (keys.some((key) => after.has(key)))
-                  throw new Error(
-                    "Not Valid rows were not removed from Google Sheets. Refresh this date and retry the workflow.",
-                  );
-              }),
-            controller.signal,
-          );
-          workflow.state = "Done";
-          workflow.stage = "Workflow complete; Not Valid results removed";
-        } catch (error) {
-          workflow.state = "Error";
-          workflow.stage = "Not Valid cleanup failed";
-          workflow.error =
-            "Not Valid cleanup failed: " + (error as Error).message;
-        }
-        persist();
-      }
+      await cleanupWorkflows(true);
     } finally {
       await flushStatuses();
       running = false;

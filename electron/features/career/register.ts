@@ -288,6 +288,11 @@ export function registerCareer(
       ? sheets.refreshTab(id, kind)
       : locked(id, () => sheets.refreshTab(id, kind));
   });
+  handle("career:formatting:refresh", (value, copiedJobs) => {
+    const id = uuid.parse(value);
+    const selected = z.array(uuid).max(50000).parse(copiedJobs);
+    return locked(id, () => sheets.refreshFormatting(id, selected));
+  });
   handle("career:date:sync", (value, date, options) =>
     locked(uuid.parse(value), () =>
       sheets.syncDate(
@@ -487,6 +492,7 @@ export function registerCareer(
           );
           if (JSON.stringify(rows) !== JSON.stringify(info))
             await sheets.writeInfo(p.id, rows, info, p.birthdaySyncFormat);
+          else await sheets.refreshTab(p.id, "Info");
           await sheets.syncDate(p.id, profileToday(p));
         }
       } catch (error) {
@@ -1247,6 +1253,7 @@ export function registerCareer(
     });
   });
   const batch = registerCareerBatch(handle, repo, window, {
+    debug,
     responseLogger,
     summary: (id) => sheets.summary(id),
     unlocked,

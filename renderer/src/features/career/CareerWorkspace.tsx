@@ -1,14 +1,17 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
+import { ChevronDown } from "lucide-react";
 import {
   startTransition,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
 import type {
   CareerBatchSnapshot,
+  CareerFormattingUpdate,
   CareerSnapshot,
   CareerProfile,
   CareerChoices,
@@ -42,6 +45,7 @@ export function CareerWorkspace({
 }) {
   const [snapshot, setSnapshot] = useState<CareerSnapshot>(),
     [batch, setBatch] = useState<CareerBatchSnapshot>(),
+    [activityExpanded, setActivityExpanded] = useState(true),
     [current, setCurrent] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState("batch"),
@@ -56,6 +60,7 @@ export function CareerWorkspace({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }),
     );
+  const activityId = useId();
   const viewKey = mode + ":" + current + ":" + section;
   const [mountedView, setMountedView] = useState("");
   const contentReady = mountedView === viewKey;
@@ -101,6 +106,23 @@ export function CareerWorkspace({
     working = useRef(new Set<string>()),
     operationLabels = useRef(new Map<string, string>()),
     initialized = useRef(false);
+  const updateFormatting = useCallback((updates: CareerFormattingUpdate[]) => {
+    if (!alive.current || !updates.length) return;
+    const byId = new Map(updates.map((update) => [update.id, update]));
+    setBatch((previous) =>
+      previous
+        ? {
+            ...previous,
+            applications: previous.applications.map((app) => {
+              const update = byId.get(app.id);
+              return update && update.updatedAt >= app.updatedAt
+                ? { ...app, ...update }
+                : app;
+            }),
+          }
+        : previous,
+    );
+  }, []);
   const refresh = useCallback(async (includeJobs?: boolean) => {
     const withJobs =
       includeJobs ??
@@ -308,7 +330,7 @@ export function CareerWorkspace({
     const key = viewKey;
     operationLabels.current.set(
       key,
-      "Refreshing " + profile.name + " / " + tab,
+      "Refreshing " + (profile.label || profile.name) + " / " + tab,
     );
     void perform(
       tab + " refreshed.",
@@ -358,11 +380,13 @@ export function CareerWorkspace({
         {snapshot.profiles.map((p) => (
           <button
             key={p.id}
-            aria-label={"Open profile " + (p.preferredName || p.name)}
+            aria-label={
+              "Open profile " + (p.label || p.preferredName || p.name)
+            }
             className={mode === "profile" && current === p.id ? "active" : ""}
             onClick={() => go("profile", p.id)}
           >
-            {p.preferredName || p.name}
+            {p.label || p.preferredName || p.name}
           </button>
         ))}
       </nav>
@@ -417,7 +441,8 @@ export function CareerWorkspace({
                       <input
                         type="checkbox"
                         aria-label={
-                          "Select profile " + (p.preferredName || p.name)
+                          "Select profile " +
+                          (p.label || p.preferredName || p.name)
                         }
                         disabled={busy}
                         checked={selected.includes(p.id)}
@@ -429,7 +454,7 @@ export function CareerWorkspace({
                           )
                         }
                       />
-                      {p.preferredName || p.name}
+                      {p.label || p.preferredName || p.name}
                     </label>
                   ))}
                 </div>
@@ -441,6 +466,7 @@ export function CareerWorkspace({
               <BatchWorkspace
                 syncOnDateChange={snapshot.config.syncOnDateChange}
                 profiles={targets}
+                onFormatting={updateFormatting}
                 applications={targetJobs}
                 tasks={batch?.tasks || []}
                 busy={busy}
@@ -465,7 +491,9 @@ export function CareerWorkspace({
           {mode === "profile" && profile && (
             <>
               <div className="native-section-heading">
-                <h3>{profile.preferredName || profile.name}</h3>
+                <h3>
+                  {profile.label || profile.preferredName || profile.name}
+                </h3>
                 <div className="button-row">
                   <button
                     disabled={disabled || (section === "links" && !linksDate)}
@@ -566,6 +594,7 @@ export function CareerWorkspace({
                   selectedDate={linksDate}
                   onDateChange={setLinksDate}
                   profiles={currentProfiles}
+                  onFormatting={updateFormatting}
                   applications={currentJobs}
                   tasks={batch?.tasks || []}
                   busy={busy}
@@ -671,7 +700,21 @@ export function CareerWorkspace({
           {!!batch?.tasks.length && (
             <section className="card">
               <div className="native-section-heading">
-                <h3>Batch activity</h3>
+                <h3>
+                  <button
+                    type="button"
+                    className="career-activity-toggle"
+                    aria-expanded={activityExpanded}
+                    aria-controls={activityId}
+                    onClick={() => setActivityExpanded((value) => !value)}
+                  >
+                    <ChevronDown size={18} aria-hidden="true" />
+                    Batch activity
+                  </button>
+                </h3>
+                <span className="muted" role="status">
+                  {batch.running ? "Running" : "Finished"}
+                </span>
                 {batch.running && (
                   <button
                     onClick={() =>
@@ -682,40 +725,45 @@ export function CareerWorkspace({
                   </button>
                 )}
               </div>
-              {batch.tasks
-                .filter((t) =>
-                  mode === "batch"
-                    ? selected.includes(t.profileId)
-                    : t.profileId === current,
-                )
-                .slice(-50)
-                .reverse()
-                .map((t) => (
-                  <div className="native-task" key={t.id}>
-                    <b>
-                      {
-                        snapshot.profiles.find((p) => p.id === t.profileId)
-                          ?.preferredName
-                      }
-                    </b>
-                    <span>
-                      {(batch.applications || []).find(
-                        (a) => a.id === t.applicationId,
-                      )?.title || "Job"}
-                      {" / "}
-                      {t.action === "tailor"
-                        ? "Resume & cover letter"
-                        : t.action === "salary"
-                          ? "Salary"
-                          : t.action}
-                      {" / "}
-                      {t.stage || t.state} ({t.state})
-                      {t.attempt ? ` - attempt ${t.attempt}/4` : ""}
-                      {t.retryCycle ? ` - aggressive pass ${t.retryCycle}` : ""}
-                    </span>
-                    {t.error && <small>{t.error}</small>}
-                  </div>
-                ))}
+              <div id={activityId} hidden={!activityExpanded}>
+                {activityExpanded &&
+                  batch.tasks
+                    .filter((t) =>
+                      mode === "batch"
+                        ? selected.includes(t.profileId)
+                        : t.profileId === current,
+                    )
+                    .slice(-50)
+                    .reverse()
+                    .map((t) => (
+                      <div className="native-task" key={t.id}>
+                        <b>
+                          {
+                            snapshot.profiles.find((p) => p.id === t.profileId)
+                              ?.label
+                          }
+                        </b>
+                        <span>
+                          {(batch.applications || []).find(
+                            (a) => a.id === t.applicationId,
+                          )?.title || "Job"}
+                          {" / "}
+                          {t.action === "tailor"
+                            ? "Resume & cover letter"
+                            : t.action === "salary"
+                              ? "Salary"
+                              : t.action}
+                          {" / "}
+                          {t.stage || t.state} ({t.state})
+                          {t.attempt ? ` - attempt ${t.attempt}/4` : ""}
+                          {t.retryCycle
+                            ? ` - aggressive pass ${t.retryCycle}`
+                            : ""}
+                        </span>
+                        {t.error && <small>{t.error}</small>}
+                      </div>
+                    ))}
+              </div>
             </section>
           )}
         </fieldset>

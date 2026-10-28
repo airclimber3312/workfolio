@@ -83,6 +83,11 @@ class NativeSheetsFixture {
             values: Array.from(
               { length: range.last - range.first + 1 },
               (_, column) => ({
+                formattedValue: String(
+                  file.tables[range.title][i + range.start]?.[
+                    range.first + column
+                  ] ?? "",
+                ),
                 ...(file.tables[range.title][i + range.start]?.__links?.[
                   range.first + column
                 ]

@@ -5,7 +5,9 @@ export function importResultMessage(
     skipped: number;
     duplicates?: CareerImportMatch[];
   },
-  profiles: Pick<CareerProfile, "id" | "name" | "preferredName">[],
+  profiles: (Pick<CareerProfile, "id" | "name" | "preferredName"> & {
+    label?: string;
+  })[],
 ) {
   const main = result.imported
     ? `${result.imported} job${result.imported === 1 ? "" : "s"} added to Google Sheets.`
@@ -14,7 +16,7 @@ export function importResultMessage(
       : "No job rows found in the copied content.";
   const details = (result.duplicates || []).slice(0, 5).map((match) => {
     const p = profiles.find((p) => p.id === match.profileId);
-    return `${p?.preferredName || p?.name || "Profile"}: ${match.url} already exists in ${match.sheetTab}, ${match.date || "date not set"}, row ${match.sheetRow}.`;
+    return `${p?.label || p?.preferredName || p?.name || "Profile"}: ${match.url} already exists in ${match.sheetTab}, ${match.date || "date not set"}, row ${match.sheetRow}.`;
   });
   return [
     main,
