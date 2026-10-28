@@ -77,6 +77,8 @@ npm run clean:artifacts
 
 The guard verifies current checksums before deleting old generated versions and test results. It preserves folders used by running Workfolio processes. Close older versions and run cleanup again to remove their generated folders. Installed profile data is separate. This cleanup is local only: it must not delete GitHub releases or tags.
 
+Add `-- --releases-only` to remove only older local release outputs while retaining test results and backend build caches. Versioned variants such as `-release` and `-preferences` are included. Legacy unpacked folders are removed only when their packaged app version can be identified as older; current and newer versions are preserved. Run with `-- --releases-only --dry-run` to review the targets first.
+
 ## Publish the historical 1.3.1?1.3.8 series
 
 ```powershell

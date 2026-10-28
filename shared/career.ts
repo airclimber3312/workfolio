@@ -87,6 +87,7 @@ export const profileDocumentSchema = z.object({
   kind: z.enum(["html", "pdf"]),
   importedAt: z.number(),
   warnings: z.array(short).max(20).default([]),
+  previewVersion: z.number().int().optional(),
 });
 export type ProfileDocument = z.infer<typeof profileDocumentSchema>;
 export const templateFieldSchema = z.object({
@@ -547,7 +548,7 @@ export interface CareerAPI {
   careerReadProfileDocument(
     profile: string,
     document: string,
-  ): Promise<{ kind: "html" | "pdf"; content: string }>;
+  ): Promise<{ kind: "html" | "pdf"; content: string; notice?: string }>;
   careerRenameProfileDocument(
     profile: string,
     document: string,

@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ProfileDocument } from "../../../../shared/career";
 import type { Perform } from "./SheetSetup";
-const htmlPolicy =
-  "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none';\">";
+import { profilePreviewHtml } from "../../../../shared/careerProfilePreview";
 export function ProfileDocumentsView({
   profileId,
   busy,
@@ -19,7 +18,7 @@ export function ProfileDocumentsView({
   const [documents, setDocuments] = useState<ProfileDocument[]>([]),
     [selected, setSelected] = useState(""),
     [name, setName] = useState(""),
-    [content, setContent] = useState<{ kind: "html" | "pdf"; value: string }>(),
+    [content, setContent] = useState<{ kind: "html" | "pdf"; value: string; notice?: string }>(),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
   const current = documents.find((d) => d.id === selected);
@@ -66,7 +65,7 @@ export function ProfileDocumentsView({
       .careerReadProfileDocument(profileId, selected)
       .then((result) => {
         if (!active) return;
-        setContent({ kind: result.kind, value: result.content });
+        setContent({ kind: result.kind, value: result.content, notice: result.notice });
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -234,11 +233,12 @@ export function ProfileDocumentsView({
               Loading document...
             </p>
           )}
+          {!loading && content?.notice && <p className="warning-text" role="status">{content.notice}</p>}
           {!loading && content?.kind === "html" && (
             <iframe
               title="Profile document preview"
               sandbox=""
-              srcDoc={htmlPolicy + content.value}
+              srcDoc={profilePreviewHtml(content.value)}
             />
           )}
           {!loading && content?.kind === "pdf" && (

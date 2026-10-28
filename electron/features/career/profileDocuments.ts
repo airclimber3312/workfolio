@@ -56,6 +56,7 @@ export class ProfileDocuments {
       kind: extension === ".pdf" ? "pdf" : "html",
       importedAt: Date.now(),
       warnings: [],
+      previewVersion: 2,
     };
     let content: Buffer | string;
     if (doc.kind === "pdf") {
@@ -82,8 +83,23 @@ export class ProfileDocuments {
   async read(id: string, document: string) {
     const doc = (await this.list(id)).find((d) => d.id === document);
     if (!doc) throw new Error("Document not found in this profile.");
+    if (doc.kind === "html" && doc.previewVersion !== 2) {
+      const original = this.file(id, doc).replace(/\.html$/, ".original.html");
+      if (await fs.stat(original).then(() => true, () => false)) {
+        const rebuilt = await importProfileHtml(original);
+        // Companion assets may exist only at the import location. Do not discard
+        // already bundled assets when an old original still needs those files.
+        if (!rebuilt.warnings.length) {
+          await fs.writeFile(this.file(id, doc), rebuilt.html);
+          const profile = this.repo.profile(id);
+          this.repo.saveProfile({ ...profile, profileDocuments: profile.profileDocuments.map(d => d.id === doc.id ? { ...d, previewVersion: 2, warnings: [] } : d) });
+          doc.previewVersion = 2;
+        }
+      }
+    }
     return {
       kind: doc.kind,
+      ...(doc.kind === "html" && doc.previewVersion !== 2 ? { notice: "Re-import the original HTML file to restore its styling. This older preview has already had some markup removed." } : {}),
       content:
         doc.kind === "pdf"
           ? `profiledoc://${id}/${doc.id}`

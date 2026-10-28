@@ -8,6 +8,7 @@ import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { ProfileDocuments } from "../../electron/features/career/profileDocuments";
 import { profileSchema } from "../../shared/career";
+import { profilePreviewHtml } from "../../shared/careerProfilePreview";
 import {
   importProfileHtml,
   normalizeLinkedinHtml,
@@ -120,6 +121,26 @@ it("preserves exact original HTML separately from the cleaned preview", async ()
   expect(await fs.readFile(storedOriginal)).toEqual(original);
   await f.service.remove(f.profile.id, doc.id);
   await expect(fs.stat(storedOriginal)).rejects.toMatchObject({ code: "ENOENT" });
+});
+it("keeps document layout, SVG, control attributes and embedded styles in the isolated preview", async () => {
+  const f = await setup(), source = path.join(f.root, "Styled.html");
+  const raw = '<!DOCTYPE html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="style-src none"><style>.layout{display:grid;grid-template-columns:120px 1fr}.icon{filter:url(#shadow)}</style></head><body><div class="layout"><svg viewBox="0 0 20 20"><defs><filter id="shadow"></filter></defs><circle cx="10" cy="10" r="8"/></svg><input type="checkbox" checked disabled><span>Profile</span></div></body></html>';
+  await fs.writeFile(source, raw);
+  const result = await importProfileHtml(source);
+  expect(result.html).toContain('<!DOCTYPE html>');
+  expect(result.html).toContain('<svg viewBox="0 0 20 20">');
+  expect(result.html).toContain('type="checkbox" checked disabled');
+  expect(result.html).toContain('filter:url(#shadow)');
+  expect(result.html).not.toContain('style-src none');
+  const doc = await f.service.add(f.profile.id, source);
+  f.repo.saveProfile({...f.repo.profile(f.profile.id), profileDocuments: [{...doc, previewVersion: undefined}]});
+  const target = path.join(f.repo.db.root,"career","profile-documents",f.profile.id,doc.id+".html");
+  await fs.writeFile(target, '<h1>Old stripped preview</h1>');
+  expect((await f.service.read(f.profile.id,doc.id)).content).toContain('<svg viewBox="0 0 20 20">');
+  expect(f.repo.profile(f.profile.id).profileDocuments[0].previewVersion).toBe(2);
+  expect(profilePreviewHtml(result.html)).toMatch(/^<!DOCTYPE html><html lang="en"><head><meta/);
+  expect(profilePreviewHtml(result.html)).toContain("script-src 'none'");
+  expect(profilePreviewHtml('<!-- <head> fake -->'+raw)).toContain('<head><meta charset="utf-8">');
 });
 it("imports multiple documents, serves PDF ranges, and removes only the stored copy", async () => {
   const f = await setup(),

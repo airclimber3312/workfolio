@@ -149,6 +149,7 @@ export async function importProfileHtml(file: string) {
     ".otf": "font/otf",
   };
   const asset = async (reference: string, from: string) => {
+    if (reference.trim().startsWith("#")) return reference;
     const target = await resolve(reference, from);
     if (!target || target.startsWith("data:")) return target;
     const mime = mimes[path.extname(target).toLowerCase()];
@@ -219,7 +220,7 @@ export async function importProfileHtml(file: string) {
         };
         return;
       }
-      if (name === "link" || name === "img" || attrs.style)
+      if (name === "link" || name === "img" || name === "meta" || attrs.style)
         spans.push({
           start: parser.startIndex,
           end: parser.endIndex + 1,
@@ -267,9 +268,14 @@ export async function importProfileHtml(file: string) {
     cursor = span.end;
     const attrs = { ...span.attrs };
     if (span.kind === "script") continue;
+    if (span.kind === "meta" && attrs["http-equiv"]?.toLowerCase() === "content-security-policy") continue;
     if (span.kind === "link") {
       if (!attrs.rel?.toLowerCase().split(/\s+/).includes("stylesheet"))
         continue;
+      if (/^data:text\/css[;,]/i.test(attrs.href || "")) {
+        html += tag("link", attrs);
+        continue;
+      }
       const target = await resolve(attrs.href || "", file);
       if (
         !target ||
@@ -293,14 +299,16 @@ export async function importProfileHtml(file: string) {
       if (attrs.style) attrs.style = await css(attrs.style, file);
       if (span.kind === "img") {
         attrs.src = await asset(attrs.src || "", file);
-        delete attrs.srcset;
+        if (!attrs.srcset?.startsWith("data:")) delete attrs.srcset;
       }
       html += tag(span.kind, attrs);
     }
   }
   html += raw.slice(cursor);
   return {
-    html: normalizeLinkedinHtml(html, 20_000_000),
+    // This is an isolated, script-disabled document viewer, not a generated template.
+    // Template sanitization discards SVG, form controls, document type and CSS attributes.
+    html,
     warnings: [...warnings],
   };
 }
