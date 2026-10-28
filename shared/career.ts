@@ -440,6 +440,8 @@ export interface CareerImportMatch {
   sheetRow: number;
 }
 export interface CareerConfig {
+  readiness?: Record<string, import("./careerReadiness").CareerReadiness>;
+  workspace?: import("./careerWorkspacePreferences").CareerWorkspacePreferences;
   generationConcurrency?: number;
   syncOnDateChange?: boolean;
   batchAutoWorkflowAfterCopy?: boolean;
@@ -484,6 +486,11 @@ export interface CareerFormattingUpdate {
   updatedAt: number;
 }
 export interface CareerAPI {
+  careerSaveWorkspacePreferences(
+    value: Partial<
+      import("./careerWorkspacePreferences").CareerWorkspacePreferences
+    >,
+  ): Promise<import("./careerWorkspacePreferences").CareerWorkspacePreferences>;
   careerRefreshFormatting(
     profile: string,
     copiedJobs: string[],

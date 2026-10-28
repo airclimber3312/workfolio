@@ -1,0 +1,33 @@
+import type { CareerProfile } from "./career";
+
+export interface CareerReadiness {
+  salary: string[];
+  documents: string[];
+}
+
+export function careerReadiness(
+  profile: CareerProfile,
+  config: { poeConfigured: boolean; serviceAccountConfigured: boolean; model: string },
+  templates: { id: string; profileId: string; kind: string }[],
+): CareerReadiness {
+  const common: string[] = [];
+  if (!profile.sheetId) common.push("Link a Google Sheet in Edit connection.");
+  if (!config.serviceAccountConfigured) common.push("Add Google service-account credentials in Settings > Google.");
+  if (!config.poeConfigured) common.push("Add a Poe API key in Settings > AI.");
+  const salary = [...common], documents = [...common];
+  if (!(profile.salaryModel || profile.generationModel || config.model).trim())
+    salary.push("Select a salary model in AI & templates.");
+  if (!(profile.generationModel || config.model).trim())
+    documents.push("Select a resume & cover letter model in AI & templates.");
+  if (!profile.salaryPrompt.trim()) salary.push("Add a salary generation prompt in AI & templates.");
+  if (!profile.tailoringPrompt.trim()) documents.push("Add a resume & cover letter generation prompt in AI & templates.");
+  for (const [kind, id] of [["resume", profile.defaultResumeTemplate], ["cover", profile.defaultCoverTemplate]])
+    if (!templates.some(t => t.id === id && t.profileId === profile.id && t.kind === kind))
+      documents.push(`Import and select a ${kind === "resume" ? "resume" : "cover letter"} HTML template in AI & templates.`);
+  if (!profile.outputFolder.trim()) documents.push("Select a local output folder in Edit connection.");
+  if (!profile.driveFolderId) documents.push("Set the matching Google Drive folder in Edit connection.");
+  return { salary, documents };
+}
+
+export const workflowMissing = (readiness?: CareerReadiness) =>
+  [...new Set([...(readiness?.salary || []), ...(readiness?.documents || [])])];

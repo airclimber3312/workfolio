@@ -70,6 +70,9 @@ export class ProfileDocuments {
     const target = this.file(id, doc);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, content);
+    // Preserve the imported HTML verbatim separately from the safe, bundled preview.
+    if (doc.kind === "html")
+      await fs.copyFile(source, target.replace(/\.html$/, ".original.html"));
     this.repo.saveProfile({
       ...this.repo.profile(id),
       profileDocuments: [...docs, doc],
@@ -172,6 +175,10 @@ export class ProfileDocuments {
     await fs.unlink(this.file(id, doc)).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== "ENOENT") throw e;
     });
+    if (doc.kind === "html")
+      await fs.unlink(this.file(id, doc).replace(/\.html$/, ".original.html")).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "ENOENT") throw e;
+      });
     return this.repo.saveProfile({
       ...this.repo.profile(id),
       profileDocuments: docs.filter((d) => d.id !== document),

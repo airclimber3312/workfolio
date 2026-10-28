@@ -100,7 +100,7 @@
 }
 .native-job-filters {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
+  grid-template-columns: 205px minmax(200px, 1fr) max-content;
   align-items: end;
   gap: 14px 20px;
   margin: 16px 0;
@@ -119,10 +119,9 @@
   min-height: 40px;
 }
 .career-job-filter-options {
-  grid-column: 1 / -1;
   display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 3px;
 }
 .native-career .career-filter-toggle {
   min-height: 40px;
@@ -847,38 +846,10 @@
   }
 }
 
-/* Give sort a visible label and one compact, aligned control. */
-.career-stack-sort {
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 7px;
-}
-.native-career .career-stack-sort label {
-  font-size: 11px;
-  font-weight: 600;
-  margin: 0;
-}
-.career-stack-sort-controls {
+.career-stack-sort-button {
   display: inline-flex;
-  align-items: stretch;
-}
-.native-career .career-stack-sort select {
-  width: 110px;
-  min-height: 40px;
-  border-radius: 7px 0 0 7px;
-  margin: 0;
-}
-.career-stack-sort-controls button {
-  min-height: 40px;
-  border-radius: 0 7px 7px 0;
-  border-left: 0;
-  background: var(--hover);
-}
-.career-stack-sort-controls select:focus-visible,
-.career-stack-sort-controls button:focus-visible {
-  position: relative;
-  z-index: 1;
+  align-items: center;
+  gap: 7px;
 }
 .career-jobs-toolbar {
   align-items: end;
@@ -1028,4 +999,30 @@
 }
 .career-activity-toggle[aria-expanded="false"] svg {
   transform: rotate(-90deg);
+}
+
+.career-company-import {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  gap: 6px;
+}
+
+.career-batch-profiles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.career-batch-profiles h3, .career-batch-profiles .button-row { margin: 0; }
+.career-date-filter { display: flex; flex-direction: column; gap: 7px; }
+.career-date-control { display: flex; align-items: center; gap: 8px; }
+.career-date-control input { min-width: 0; flex: 1; }
+.career-date-control button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 10px; }
+.career-job-filter-options .career-filter-toggle { min-height: 24px; padding: 3px 7px; }
+@media (max-width: 850px) {
+  .native-job-filters { grid-template-columns: minmax(0, 1fr); }
+  .career-job-filter-options { flex-direction: row; flex-wrap: wrap; }
+  .career-date-filter { max-width: 205px; }
 }

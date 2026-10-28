@@ -1,4 +1,5 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
+import { workflowMissing } from "../../../../shared/careerReadiness";
 import { ChevronDown } from "lucide-react";
 import {
   startTransition,
@@ -45,7 +46,7 @@ export function CareerWorkspace({
 }) {
   const [snapshot, setSnapshot] = useState<CareerSnapshot>(),
     [batch, setBatch] = useState<CareerBatchSnapshot>(),
-    [activityExpanded, setActivityExpanded] = useState(true),
+    [activityExpanded, setActivityExpanded] = useState(false),
     [current, setCurrent] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState("batch"),
@@ -60,6 +61,19 @@ export function CareerWorkspace({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }),
     );
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const chooseProfiles = (next: string[]) => {
+    setSelected(next);
+    selectedRef.current = next;
+    void window.desktop
+      .careerSaveWorkspacePreferences({ selectedProfiles: next })
+      .catch((error) =>
+        state.setError(
+          "Could not save batch profile selection: " + error.message,
+        ),
+      );
+  };
   const activityId = useId();
   const viewKey = mode + ":" + current + ":" + section;
   const [mountedView, setMountedView] = useState("");
@@ -79,8 +93,8 @@ export function CareerWorkspace({
     };
   }, [viewKey]);
   const targets = useMemo(
-    () => snapshot?.profiles.filter((p) => selected.includes(p.id)) || [],
-    [snapshot?.profiles, selected],
+    () => snapshot?.profiles.filter((p) => selected.includes(p.id) && !workflowMissing(snapshot.config.readiness?.[p.id]).length) || [],
+    [snapshot, selected],
   );
   const currentProfiles = useMemo(
     () => snapshot?.profiles.filter((p) => p.id === current) || [],
@@ -138,7 +152,14 @@ export function CareerWorkspace({
     if (!alive.current || requested !== currentRef.current) return;
     if (!initialized.current) {
       initialized.current = true;
-      setSelected(snap.profiles.filter((p) => p.sheetId).map((p) => p.id));
+      const saved = snap.config.workspace;
+      const ids = new Set(snap.profiles.map((p) => p.id));
+      setSelected(
+        saved?.selectedProfiles === undefined
+          ? snap.profiles.filter((p) => p.sheetId).map((p) => p.id)
+          : saved.selectedProfiles.filter((id) => ids.has(id)),
+      );
+      setActivityExpanded(saved?.activityExpanded ?? false);
     }
     const id = snap.profiles.some((p) => p.id === requested)
       ? requested
@@ -414,22 +435,22 @@ export function CareerWorkspace({
         <fieldset className="career-content-lock">
           {mode === "batch" && contentReady && (
             <>
-              <section className="card">
+              <section className="card career-batch-profiles">
                 <h3>Profiles included in batch actions</h3>
                 <div className="button-row">
                   <label className="native-check">
                     <input
                       type="checkbox"
                       aria-label="Select all profiles"
-                      disabled={busy}
+                      disabled={busy || !snapshot.profiles.some(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length)}
                       checked={
-                        !!snapshot.profiles.length &&
-                        snapshot.profiles.every((p) => selected.includes(p.id))
+                        !!snapshot.profiles.filter(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length).length &&
+                        snapshot.profiles.filter(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length).every((p) => selected.includes(p.id))
                       }
                       onChange={(e) =>
-                        setSelected(
+                        chooseProfiles(
                           e.target.checked
-                            ? snapshot.profiles.map((p) => p.id)
+                            ? snapshot.profiles.filter(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length).map((p) => p.id)
                             : [],
                         )
                       }
@@ -437,34 +458,32 @@ export function CareerWorkspace({
                     All profiles
                   </label>
                   {snapshot.profiles.map((p) => (
-                    <label className="native-check" key={p.id}>
+                    <label className="native-check" key={p.id} title={workflowMissing(snapshot.config.readiness?.[p.id]).join("\n")}>
                       <input
                         type="checkbox"
                         aria-label={
                           "Select profile " +
                           (p.label || p.preferredName || p.name)
                         }
-                        disabled={busy}
-                        checked={selected.includes(p.id)}
+                        disabled={busy || !!workflowMissing(snapshot.config.readiness?.[p.id]).length}
+                        checked={selected.includes(p.id) && !workflowMissing(snapshot.config.readiness?.[p.id]).length}
                         onChange={(e) =>
-                          setSelected((prev) =>
+                          chooseProfiles(
                             e.target.checked
-                              ? [...prev, p.id]
-                              : prev.filter((id) => id !== p.id),
+                              ? [...selectedRef.current, p.id]
+                              : selectedRef.current.filter((id) => id !== p.id),
                           )
                         }
                       />
                       {p.label || p.preferredName || p.name}
+                      {!!workflowMissing(snapshot.config.readiness?.[p.id]).length && <small> (Setup incomplete)</small>}
                     </label>
                   ))}
                 </div>
-                <p>
-                  Generate documents and salaries, retry failures, run the
-                  workflow, or paste job rows into these profiles.
-                </p>
               </section>
               <BatchWorkspace
                 syncOnDateChange={snapshot.config.syncOnDateChange}
+                readiness={snapshot.config.readiness}
                 profiles={targets}
                 onFormatting={updateFormatting}
                 applications={targetJobs}
@@ -586,8 +605,15 @@ export function CareerWorkspace({
                 ))}
               </nav>
               {profile.syncError && <p role="alert">{profile.syncError}</p>}
+              {!!workflowMissing(snapshot.config.readiness?.[profile.id]).length && (
+                <section className="card career-readiness-alert" role="alert">
+                  <strong>Complete workflow setup</strong>
+                  <ul>{workflowMissing(snapshot.config.readiness?.[profile.id]).map(message => <li key={message}>{message}</li>)}</ul>
+                </section>
+              )}
               {contentReady && section === "links" && (
                 <SheetJobs
+                  readiness={snapshot.config.readiness}
                   syncOnDateChange={snapshot.config.syncOnDateChange}
                   key={profile.id}
                   batchMode={false}
@@ -667,8 +693,8 @@ export function CareerWorkspace({
                       if (
                         await window.desktop.careerDeleteProfile(profile.id)
                       ) {
-                        setSelected((ids) =>
-                          ids.filter((id) => id !== profile.id),
+                        chooseProfiles(
+                          selectedRef.current.filter((id) => id !== profile.id),
                         );
                         currentRef.current = "";
                         setCurrent("");
@@ -706,7 +732,20 @@ export function CareerWorkspace({
                     className="career-activity-toggle"
                     aria-expanded={activityExpanded}
                     aria-controls={activityId}
-                    onClick={() => setActivityExpanded((value) => !value)}
+                    onClick={() => {
+                      const next = !activityExpanded;
+                      setActivityExpanded(next);
+                      void window.desktop
+                        .careerSaveWorkspacePreferences({
+                          activityExpanded: next,
+                        })
+                        .catch((error) =>
+                          state.setError(
+                            "Could not save batch activity preference: " +
+                              error.message,
+                          ),
+                        );
+                    }}
                   >
                     <ChevronDown size={18} aria-hidden="true" />
                     Batch activity
@@ -779,7 +818,8 @@ export function CareerWorkspace({
               setEditing(undefined);
               currentRef.current = p.id;
               setCurrent(p.id);
-              setSelected((prev) => [...new Set([...prev, p.id])]);
+              if (!snapshot.profiles.some((profile) => profile.id === p.id))
+                chooseProfiles([...new Set([...selectedRef.current, p.id])]);
               await refresh();
             })
           }

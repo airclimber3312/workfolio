@@ -147,12 +147,34 @@ it("removes legacy Google-user configuration and credentials on startup while pr
       onlyFailed: false,
       searchAcrossDates: true,
     });
+    expect(handlers.get("career:snapshot")!().config.workspace).toEqual({
+      activityExpanded: false,
+    });
+    const saveWorkspace = handlers.get("career:workspace:preferences:save")!;
+    saveWorkspace({
+      selectedProfiles: [legacyProfile.id, legacyProfile.id],
+      activityExpanded: true,
+    });
+    expect(handlers.get("career:snapshot")!().config.workspace).toEqual({
+      selectedProfiles: [legacyProfile.id],
+      activityExpanded: true,
+    });
+    saveWorkspace({ selectedProfiles: [] });
+    expect(handlers.get("career:snapshot")!().config.workspace).toEqual({
+      selectedProfiles: [],
+      activityExpanded: true,
+    });
     const reloaded = new Map<string, Function>();
     registerCareer(
       (key, fn) => reloaded.set(key, fn),
       db,
       () => null as any,
     );
+    expect(reloaded.get("career:snapshot")!().config.workspace).toEqual({
+      selectedProfiles: [],
+      activityExpanded: true,
+    });
+    expect(() => saveWorkspace({ activityExpanded: "yes" })).toThrow();
     expect(reloaded.get("career:jobs:preferences")!()).toEqual(read());
     expect(reloaded.get("career:jobs:preferences")!(legacyProfile.id)).toEqual(
       read(legacyProfile.id),

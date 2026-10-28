@@ -107,6 +107,20 @@ it("migrates legacy HTML once and persists named documents across service restar
   await restarted.rename(f.profile.id, docs[0].id, "Work profile");
   expect((await restarted.list(f.profile.id))[0].name).toBe("Work profile");
 });
+it("preserves exact original HTML separately from the cleaned preview", async () => {
+  const f = await setup();
+  const source = path.join(f.root, "Original.html");
+  const original = Buffer.from('<html><body><h1>Profile</h1><script>' + "ignored payload ".repeat(500) + '</script></body></html>');
+  await fs.writeFile(source, original);
+  const doc = await f.service.add(f.profile.id, source);
+  const storedOriginal = path.join(f.repo.db.root, "career", "profile-documents", f.profile.id, doc.id + ".original.html");
+  expect(await fs.readFile(storedOriginal)).toEqual(original);
+  expect((await f.service.read(f.profile.id, doc.id)).content).not.toContain("ignored payload");
+  await fs.unlink(source);
+  expect(await fs.readFile(storedOriginal)).toEqual(original);
+  await f.service.remove(f.profile.id, doc.id);
+  await expect(fs.stat(storedOriginal)).rejects.toMatchObject({ code: "ENOENT" });
+});
 it("imports multiple documents, serves PDF ranges, and removes only the stored copy", async () => {
   const f = await setup(),
     source = path.join(f.root, "Resume.pdf");

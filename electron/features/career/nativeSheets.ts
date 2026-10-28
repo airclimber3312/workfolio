@@ -3219,6 +3219,21 @@ export class NativeCareerSheets {
             values: [[rows[index]?.[column] || ""]],
           });
         }
+    const property = this.property(id, names.Blacklist);
+    if (data.length && rows.length > property.gridProperties.rowCount) {
+      await this.google.request(id, this.url(id) + ":batchUpdate", "POST", {
+        requests: [
+          {
+            appendDimension: {
+              sheetId: property.sheetId,
+              dimension: "ROWS",
+              length: rows.length - property.gridProperties.rowCount,
+            },
+          },
+        ],
+      });
+      property.gridProperties.rowCount = rows.length;
+    }
     await this.write(id, data);
     await this.refreshProfileFields(id, "Blacklist");
   }

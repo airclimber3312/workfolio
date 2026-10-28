@@ -3018,3 +3018,19 @@ it("does not paint a different job when a row moves before its background format
   );
   expect(f.repo.application(f.p.id, app.id).excluded).toBe(app.excluded);
 });
+
+it("extends the blacklist grid when saving a large profile TXT import without overwriting shared columns", async () => {
+  const f = fixture();
+  const expected = await f.service.readBlacklist(f.p.id),
+    rows = expected.map((row) => [...row]);
+  for (let index = 0; index < 1100; index++) {
+    rows[index + 2] ||= [];
+    rows[index + 2][2] = "Imported company " + index;
+  }
+  await f.service.writeBlacklist(f.p.id, rows, expected);
+  expect(f.transport.files["native-sheet"].rowCounts[f.names[1]]).toBe(1102);
+  expect(f.tables[f.names[1]][1101][2]).toBe("Imported company 1099");
+  expect(f.tables[f.names[1]][2][0]).toBe(expected[2][0]);
+  expect(f.tables[f.names[1]][2][1]).toBe(expected[2][1]);
+  expect(f.tables[f.names[1]][2][4]).toBe("Python");
+});
