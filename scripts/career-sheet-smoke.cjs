@@ -905,12 +905,17 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page
       .getByLabel("Email address", { exact: true })
       .fill("changed@example.com");
+    await page.getByRole("button",{name:"Identity",exact:true}).click();
+    await expect(page.getByLabel("Enable profile editing",{exact:true})).toBeChecked();
+    await page.getByRole("button",{name:"Contact",exact:true}).click();
+    await expect(page.getByLabel("Enable profile editing",{exact:true})).toBeChecked();
+    await expect(page.getByLabel("Email address",{exact:true})).toHaveValue("changed@example.com");
     await page
       .getByRole("button", { name: "Save profile", exact: true })
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     await expect
       .poll(() =>
         app.evaluate(
@@ -1663,7 +1668,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     remote = await app.evaluate(() => globalThis.sheetFixture.tables);
     expect(remote.Beta["Beta - Info"][3][1]).toBe("profile@example.com");
     expect(remote.Beta["Beta - Info"].some((r) => r[0] === "Phone:")).toBe(
@@ -1704,7 +1709,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     await page.getByRole("button", { name: "Identity", exact: true }).click();
     const regeneratePassword = page.getByRole("button", {
       name: "Regenerate application password",
@@ -1765,7 +1770,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", { name: "Save profile", exact: true }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     const privateSnapshot = await page.evaluate(async () => {
       const s = await window.desktop.careerSnapshot();
       const p = s.profiles.find((p) => p.sheetId === "Beta");
@@ -1783,6 +1788,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     expect(remote.Beta["Beta - Info"].find((row) => row[0] === "DOB:")[1]).toBe(
       "08/15",
     );
+    await page.getByLabel("Enable profile editing",{exact:true}).check();
     await page
       .getByLabel("Birthday sync to Google Sheets", { exact: true })
       .selectOption("full");
@@ -1800,6 +1806,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         ),
       )
       .toBe("1990-08-15");
+    await page.getByLabel("Enable profile editing",{exact:true}).check();
     await page
       .getByLabel("Birthday sync to Google Sheets", { exact: true })
       .selectOption("month-day");

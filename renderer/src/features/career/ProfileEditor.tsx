@@ -195,6 +195,7 @@ export function ProfileEditor({
                   privateSchema.parse(secret),
                 );
                 setDirty(false);
+                setEditingEnabled(false);
                 await refresh();
               })
             }
@@ -216,10 +217,7 @@ export function ProfileEditor({
             <button
               key={v}
               className={section === v ? "active" : ""}
-              onClick={() => {
-                setEditingEnabled(false);
-                setSection(v);
-              }}
+              onClick={() => setSection(v)}
             >
               {v}
             </button>
