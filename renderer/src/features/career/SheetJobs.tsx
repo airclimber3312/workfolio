@@ -1,7 +1,8 @@
 import { useJobPreferences } from "./useJobPreferences";
+import { workflowMissing, type CareerReadiness } from "../../../../shared/careerReadiness";
 import { useJobRules } from "./useJobRules";
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowDownWideNarrow } from "lucide-react";
+import { ArrowDownAZ, ArrowUpZA, RefreshCw } from "lucide-react";
 import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
   applyStatuses,
@@ -29,6 +30,7 @@ export function SheetJobs({
   onDateChange,
   batchAutoWorkflowAfterCopy = false,
   syncOnDateChange = true,
+  readiness,
 }: {
   profiles: CareerProfile[];
   applications: CareerApplication[];
@@ -42,6 +44,7 @@ export function SheetJobs({
   onDateChange?: (date: string) => void;
   batchAutoWorkflowAfterCopy?: boolean;
   syncOnDateChange?: boolean;
+  readiness?: Record<string, CareerReadiness>;
 }) {
   const jobOptions = useJobPreferences(batchMode ? undefined : profiles[0]?.id);
   const {
@@ -81,7 +84,7 @@ export function SheetJobs({
         ? batchAutoWorkflowAfterCopy
         : !!profiles[0]?.autoWorkflowAfterCopy,
     );
-  const sortControlId = useId();
+  const dateControlId = useId();
   const savedCopyPreference = batchMode
     ? batchAutoWorkflowAfterCopy
     : !!profiles[0]?.autoWorkflowAfterCopy;
@@ -117,6 +120,7 @@ export function SheetJobs({
     : applications;
   const rows = searched.filter(
     (a) =>
+      ids.includes(a.profileId) &&
       (searchAcrossDates || a.date === date) &&
       (!onlyFailed ||
         a.processingStatus === "Failed" ||
@@ -220,8 +224,10 @@ export function SheetJobs({
     }
   };
   const missingTemplates = profiles.some(
-    (p) => !p.defaultResumeTemplate || !p.defaultCoverTemplate,
+    (p) => !p.defaultResumeTemplate || !p.defaultCoverTemplate || !!readiness?.[p.id]?.documents.length,
   );
+  const missingSalarySetup = profiles.some(p => !!readiness?.[p.id]?.salary.length);
+  const missingWorkflowSetup = profiles.some(p => !!workflowMissing(readiness?.[p.id]).length);
   const alreadyRunning = (action: "salary" | "tailor") =>
     activeTasks.some((t) => t.action === action || t.action === "workflow");
   const clearGenerated = (kind: "salary" | "documents" | "all") => {
@@ -334,7 +340,7 @@ export function SheetJobs({
           });
       }, 5000);
     }
-    if (runAfterCopy && !missingTemplates && result.applications.length) {
+    if (runAfterCopy && !missingTemplates && !missingWorkflowSetup && result.applications.length) {
       const failedProfiles = new Set(
         (result.errors || []).map((e) => e.profileId),
       );
@@ -356,7 +362,7 @@ export function SheetJobs({
     return result.errors?.length
       ? "Some Google Sheets could not receive the copied links. See the per-profile errors."
       : importResultMessage(result, profiles) +
-          (runAfterCopy && !missingTemplates && result.applications.length
+          (runAfterCopy && !missingTemplates && !missingWorkflowSetup && result.applications.length
             ? " Complete workflow queued for copied jobs."
             : "");
   };
@@ -434,9 +440,7 @@ export function SheetJobs({
           </label>
           {missingTemplates && (
             <p role="status">
-              Import and select both resume and cover letter HTML templates in
-              each selected profile's AI & templates tab to enable document
-              generation and the complete workflow.
+              Complete the missing document-generation settings listed on the profile to enable resumes, cover letters and the complete workflow.
             </p>
           )}
           {!!activeTasks.length && (
@@ -514,7 +518,7 @@ export function SheetJobs({
           )}
           <div className="button-row">
             <button
-              disabled={busy || !selection.length || alreadyRunning("salary")}
+              disabled={busy || !selection.length || alreadyRunning("salary") || missingSalarySetup}
               onClick={() => start("salary")}
             >
               Generate salaries
@@ -537,7 +541,7 @@ export function SheetJobs({
                 !selection.length ||
                 !ids.length ||
                 hasActive ||
-                missingTemplates
+                missingTemplates || missingWorkflowSetup
               }
               onClick={() => start("workflow")}
             >
@@ -547,6 +551,7 @@ export function SheetJobs({
               disabled={
                 busy ||
                 hasActive ||
+                missingWorkflowSetup || missingTemplates ||
                 !selection.some(
                   (id) =>
                     tasks.some(
@@ -596,34 +601,68 @@ export function SheetJobs({
           </div>
         )}
         <div className="native-job-filters">
-          <label className="career-date-filter">
-            Date
-            <input
-              type="date"
-              aria-label={batchMode ? "Batch date" : "Job date"}
-              value={date}
-              disabled={searchAcrossDates || busy}
-              onChange={(e) => {
-                const nextDate = e.target.value;
-                setDate(nextDate);
-                setPage(0);
-                setSelected([]);
-                if (autoSync && /^\d{4}-\d{2}-\d{2}$/.test(nextDate))
-                  void perform("", async () => {
-                    await Promise.all(
-                      profiles
-                        .filter((profile) => profile.sheetId)
-                        .map((profile) =>
-                          window.desktop.careerSyncDate(profile.id, nextDate, {
-                            ifChanged: true,
-                          }),
-                        ),
+          <div className="career-date-filter">
+            <label htmlFor={dateControlId}>Date</label>
+            <div className="career-date-control">
+              <input
+                id={dateControlId}
+                type="date"
+                aria-label={batchMode ? "Batch date" : "Job date"}
+                value={date}
+                disabled={searchAcrossDates || busy}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setDate(nextDate);
+                  setPage(0);
+                  setSelected([]);
+                  if (autoSync && /^\d{4}-\d{2}-\d{2}$/.test(nextDate))
+                    void perform("", async () => {
+                      await Promise.all(
+                        profiles
+                          .filter((profile) => profile.sheetId)
+                          .map((profile) =>
+                            window.desktop.careerSyncDate(
+                              profile.id,
+                              nextDate,
+                              {
+                                ifChanged: true,
+                              },
+                            ),
+                          ),
+                      );
+                      await refresh();
+                    });
+                }}
+              />
+              {batchMode && (
+                <button
+                  type="button"
+                  aria-label="Refresh selected date"
+                  title="Show and refresh Links for the selected profiles and date"
+                  disabled={busy || hasActive || !date || !ids.length}
+                  onClick={() => {
+                    if (searchAcrossDates)
+                      jobOptions.update("searchAcrossDates", false);
+                    setPage(0);
+                    setSelected([]);
+                    void perform(
+                      "Selected profiles' date links refreshed.",
+                      async () => {
+                        await Promise.all(
+                          profiles.map((profile) =>
+                            window.desktop.careerSyncDate(profile.id, date),
+                          ),
+                        );
+                        await refresh();
+                      },
                     );
-                    await refresh();
-                  });
-              }}
-            />
-          </label>
+                  }}
+                >
+                  <RefreshCw size={16} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
           <div className="career-search-field">
             <label className="career-search-filter">
               Search jobs
@@ -741,64 +780,39 @@ export function SheetJobs({
               Select all filtered jobs
             </button>
             <button onClick={() => setSelected([])}>Clear selection</button>
-            <div
-              className="career-stack-sort"
-              role="group"
-              aria-label="Sort jobs within selected date"
+            <button
+              className="career-stack-sort-button"
+              aria-label="Sort by tech stack"
               title={
                 searchAcrossDates
-                  ? "Switch to the date view to sort jobs."
-                  : "Sort only jobs on the selected date."
+                  ? "Switch to the date view to sort jobs"
+                  : `Sort this date by tech stack: ${sortDirection === "asc" ? "A to Z" : "Z to A"}`
+              }
+              disabled={
+                busy || hasActive || !date || !ids.length || searchAcrossDates
+              }
+              onClick={() =>
+                void perform(
+                  "Selected date sorted by tech stack.",
+                  async () => {
+                    await window.desktop.careerSortByStack(
+                      ids,
+                      date,
+                      sortDirection,
+                    );
+                    setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+                    await refresh();
+                  },
+                )
               }
             >
-              <label htmlFor={sortControlId}>Sort by tech stack</label>
-              <div className="career-stack-sort-controls">
-                <select
-                  id={sortControlId}
-                  aria-label="Tech stack sort direction"
-                  value={sortDirection}
-                  disabled={
-                    busy ||
-                    hasActive ||
-                    !date ||
-                    !ids.length ||
-                    searchAcrossDates
-                  }
-                  onChange={(e) =>
-                    setSortDirection(e.target.value as "asc" | "desc")
-                  }
-                >
-                  <option value="asc">A to Z</option>
-                  <option value="desc">Z to A</option>
-                </select>
-                <button
-                  aria-label="Sort by tech stack"
-                  disabled={
-                    busy ||
-                    hasActive ||
-                    !date ||
-                    !ids.length ||
-                    searchAcrossDates
-                  }
-                  onClick={() =>
-                    void perform(
-                      "Selected date sorted by tech stack.",
-                      async () => {
-                        await window.desktop.careerSortByStack(
-                          ids,
-                          date,
-                          sortDirection,
-                        );
-                        await refresh();
-                      },
-                    )
-                  }
-                >
-                  <ArrowDownWideNarrow size={16} aria-hidden="true" />
-                  Sort
-                </button>
-              </div>
-            </div>
+              {sortDirection === "asc" ? (
+                <ArrowDownAZ size={16} aria-hidden="true" />
+              ) : (
+                <ArrowUpZA size={16} aria-hidden="true" />
+              )}
+              Sort by tech stack
+            </button>
             <button
               disabled={busy || hasActive || !selection.length}
               title="Use the saved rules in Shared lists / URL cleaning rules"

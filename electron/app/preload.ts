@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
+  careerSaveWorkspacePreferences: (value) =>
+    ipcRenderer.invoke("career:workspace:preferences:save", value),
   careerRefreshFormatting: (profile, copiedJobs) =>
     ipcRenderer.invoke("career:formatting:refresh", profile, copiedJobs),
   careerSyncSharedLists: (profile) =>

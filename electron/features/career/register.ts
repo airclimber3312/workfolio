@@ -1,3 +1,5 @@
+import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
+import { careerReadiness } from "../../../shared/careerReadiness";
 import { careerJobPreferencesSchema } from "../../../shared/careerJobPreferences";
 import { careerResponseLogger } from "./responseLog";
 import {
@@ -152,8 +154,39 @@ export function registerCareer(
         .run();
     }
   });
+  const workspacePreferences = () => {
+    const row = db.connection
+      .prepare(
+        "SELECT data FROM career_settings WHERE key='workspace:preferences'",
+      )
+      .get();
+    return careerWorkspacePreferencesSchema.parse(
+      row ? JSON.parse(String(row.data)) : {},
+    );
+  };
+  handle("career:workspace:preferences:save", (value) => {
+    const patch = careerWorkspacePreferencesSchema
+      .partial()
+      .strict()
+      .parse(value);
+    if (patch.selectedProfiles)
+      patch.selectedProfiles = [...new Set(patch.selectedProfiles)];
+    return db.transaction(() => {
+      const next = careerWorkspacePreferencesSchema.parse({
+        ...workspacePreferences(),
+        ...patch,
+      });
+      db.connection
+        .prepare(
+          "INSERT INTO career_settings(key,data) VALUES('workspace:preferences',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+        )
+        .run(JSON.stringify(next));
+      return next;
+    });
+  });
   const config = () => ({
     ...repo.config(),
+    workspace: workspacePreferences(),
     syncOnDateChange:
       db.connection
         .prepare(
@@ -323,8 +356,14 @@ export function registerCareer(
       .optional()
       .parse(optionsValue);
     const id = value === undefined ? undefined : uuid.parse(value);
+    const profiles = repo.profiles();
+    const currentConfig = config();
+    // Read only template identity metadata; never send every profile's HTML to the renderer.
+    const templateIds = db.connection.prepare(
+      "SELECT id, profile_id AS profileId, json_extract(data,'$.kind') AS kind FROM career_templates",
+    ).all() as unknown as { id: string; profileId: string; kind: string }[];
     return {
-      profiles: repo.profiles(),
+      profiles,
       applications:
         id && options?.includeApplications !== false
           ? sheets.applications(id, true)
@@ -332,7 +371,11 @@ export function registerCareer(
       documents: [],
       templates: id ? repo.templates(id) : [],
       googleConnected: id ? google.connected(id) : false,
-      config: { ...config(), choices: choices() },
+      config: { ...currentConfig, choices: choices(), readiness: Object.fromEntries(profiles.map(p => [p.id, careerReadiness(p, {
+        poeConfigured: currentConfig.poeConfigured,
+        serviceAccountConfigured: !!currentConfig.serviceAccountEmail,
+        model: currentConfig.model,
+      }, templateIds)])) },
       sheet: id ? sheets.summary(id) : undefined,
     };
   });

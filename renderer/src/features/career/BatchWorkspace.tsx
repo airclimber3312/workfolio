@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { CareerReadiness } from "../../../../shared/careerReadiness";
 import type {
   CareerApplication,
   CareerFormattingUpdate,
@@ -18,6 +19,7 @@ export function BatchWorkspace({
   onFormatting,
   autoWorkflowAfterCopy = false,
   syncOnDateChange = true,
+  readiness,
 }: {
   profiles: CareerProfile[];
   applications: CareerApplication[];
@@ -28,6 +30,7 @@ export function BatchWorkspace({
   onFormatting?: (updates: CareerFormattingUpdate[]) => void;
   autoWorkflowAfterCopy?: boolean;
   syncOnDateChange?: boolean;
+  readiness?: Record<string, CareerReadiness>;
 }) {
   const [date, setDate] = useState(() =>
     profileToday(
@@ -38,30 +41,8 @@ export function BatchWorkspace({
   );
   return (
     <>
-      <div className="button-row">
-        <button
-          disabled={
-            busy ||
-            !date ||
-            !profiles.length ||
-            tasks.some(
-              (t) =>
-                profiles.some((p) => p.id === t.profileId) &&
-                ["Queued", "Running"].includes(t.state),
-            )
-          }
-          onClick={() =>
-            void perform("Selected date refreshed.", async () => {
-              for (const profile of profiles)
-                await window.desktop.careerSyncDate(profile.id, date);
-              await refresh();
-            })
-          }
-        >
-          Refresh selected date
-        </button>
-      </div>
       <SheetJobs
+        readiness={readiness}
         profiles={profiles}
         applications={applications}
         tasks={tasks}

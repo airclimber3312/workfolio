@@ -180,7 +180,9 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       const {WorkspaceDatabase}=require(path.join(app.getAppPath(),"dist-electron/electron/infrastructure/database"));
       const {CareerRepository}=require(path.join(app.getAppPath(),"dist-electron/electron/features/career/repository"));
       const db=new WorkspaceDatabase(app.getPath("userData")), repo=new CareerRepository(db);
-      repo.setGlobalBlacklist(["Saved common"]); repo.setCommonTemporaryBlacklist(["Saved temporary"]); db.close();
+      repo.setGlobalBlacklist(["Saved common"]); repo.setCommonTemporaryBlacklist(["Saved temporary"]);
+      repo.setSecret("google-service-account",JSON.stringify({client_email:"fixture@example.iam.gserviceaccount.com"}));
+      db.close();
     });
     for (const name of ["Alpha", "Beta"]) {
       await page
@@ -245,6 +247,15 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         (p) => !p.defaultResumeTemplate && !p.defaultCoverTemplate,
       ),
     ).toBe(true);
+    await expect(page.locator(".career-readiness-alert")).toContainText("Add a Poe API key");
+    await page.getByRole("button",{name:"Batch workspace",exact:true}).click();
+    await expect(page.getByRole("checkbox",{name:"Select profile Alpha",exact:true})).toBeDisabled();
+    await expect(page.getByRole("checkbox",{name:"Select profile Beta",exact:true})).toBeDisabled();
+    await page.evaluate(async()=>{
+      await window.desktop.careerConfig({model:"GPT-5",poeKey:"fixture-poe-api-key"});
+      for(const p of (await window.desktop.careerSnapshot()).profiles)
+        await window.desktop.careerSaveProfile({...p,tailoringPrompt:"Generate using verified facts only."});
+    });
     await page
       .getByRole("button", { name: "Open profile Alpha", exact: true })
       .click();
@@ -354,22 +365,9 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByRole("button", { name: "Refresh selected date", exact: true })
       .click();
     await expect(page.locator(".native-job-table")).toHaveCount(1);
-    const stackSort = page.getByRole("group", {
-      name: "Sort jobs within selected date",
-    });
-    await expect(stackSort.getByRole("combobox")).toHaveValue("asc");
-    await expect(
-      stackSort.getByRole("option", { name: "A to Z", exact: true }),
-    ).toHaveCount(1);
-    const selectBox = await stackSort.getByRole("combobox").boundingBox(),
-      buttonBox = await stackSort.getByRole("button").boundingBox();
-    expect(
-      Math.abs(
-        selectBox.y +
-          selectBox.height / 2 -
-          (buttonBox.y + buttonBox.height / 2),
-      ),
-    ).toBeLessThan(3);
+    const stackSort = page.getByRole("button", { name: "Sort by tech stack", exact: true });
+    await expect(stackSort).toHaveAttribute("title", /A to Z/);
+    await expect(stackSort.locator("svg")).toHaveCount(1);
     await stackSort.screenshot({
       path: path.join(root, "tech-stack-sort.png"),
     });
@@ -2003,7 +2001,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("button", {
-        name: "Import service-account JSON",
+        name: "Replace JSON key",
         exact: true,
       }),
     ).toBeVisible();
@@ -2234,6 +2232,12 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         .map((row) => row[6] || "");
       expect(stacks).toEqual([...stacks].sort((a, b) => a.localeCompare(b)));
     }
+    await expect(page.getByRole("combobox",{name:"Tech stack sort direction",exact:true})).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Sort by tech stack",exact:true})).toHaveAttribute("title",/Z to A/);
+    await page.getByRole("button",{name:"Sort by tech stack",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    automatic=await app.evaluate(()=>globalThis.sheetFixture.tables);
+    for(const name of ["Alpha","Beta"]){const stacks=automatic[name][name+" - Links"].filter(row=>row[1]==="10/24/2026"&&row[4]).map(row=>row[6]||"");expect(stacks).toEqual([...stacks].sort((a,b)=>b.localeCompare(a)));}
     await page.screenshot({
       path: path.join(root, "automatic-workflow.png"),
       fullPage: true,
@@ -2802,13 +2806,13 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     })).toEqual({label:"Beta bids",name:"Changed sheet full name",preferredName:"Candidate name"});
     await expect(page.getByRole("button", {name:"Open profile Beta bids",exact:true})).toBeVisible();
     const activityToggle=page.getByRole("button",{name:"Batch activity",exact:true});
-    await expect(activityToggle).toHaveAttribute("aria-expanded","true");
-    await activityToggle.click();
     await expect(activityToggle).toHaveAttribute("aria-expanded","false");
     await expect(page.locator(".native-task")).toHaveCount(0);
-    await activityToggle.press("Enter");
+    await activityToggle.click();
     await expect(activityToggle).toHaveAttribute("aria-expanded","true");
     await expect(page.locator(".native-task").first()).toBeVisible();
+    await activityToggle.press("Enter");
+    await expect(activityToggle).toHaveAttribute("aria-expanded","false");
     await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Links",exact:true}).click();
     const autoAfterCopy=page.getByRole("checkbox",{name:"Run complete workflow for copied jobs after clipboard copying",exact:true});
     if(await autoAfterCopy.isChecked()) await autoAfterCopy.uncheck();
@@ -2827,11 +2831,87 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       file.red["Beta - Links"].add(rows.findIndex(row=>row[4]==="https://example.com/late-formatting")+1);
     });
     await expect(lateRedRow).toHaveClass(/native-red-row/,{timeout:15000});
+    await page.getByRole("button",{name:"Shared lists",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Import into Common blacklist companies",exact:true})).toBeDisabled();
+    await page.getByLabel("Enable shared blacklist editing",{exact:true}).check();
+    await page.getByLabel("TXT file for Common blacklist companies",{exact:true}).setInputFiles({name:"companies.txt",mimeType:"text/plain",buffer:Buffer.from("\ufeffTXT Company\r\nTXT COMPANY\r\nA C\r\nAC\r\n\r\n")});
+    const txtCommonEntries=page.getByRole("list",{name:"Common blacklist companies entries",exact:true});
+    await expect(txtCommonEntries.getByText("TXT Company",{exact:true})).toHaveCount(1);
+    await expect(txtCommonEntries.getByText("A C",{exact:true})).toBeVisible();
+    await expect(txtCommonEntries.getByText("AC",{exact:true})).toBeVisible();
+    const exportPath=path.join(root,"exported-common-blacklist.txt");
+    await app.evaluate(({session},filePath)=>{
+      globalThis.blacklistExportState="waiting";
+      session.defaultSession.once("will-download",(_event,item)=>{
+        item.setSavePath(filePath);
+        item.once("done",(_event,state)=>{globalThis.blacklistExportState=state;});
+      });
+    },exportPath);
+    await page.getByRole("searchbox",{name:"Search Common blacklist companies",exact:true}).fill("TXT");
+    await page.getByRole("button",{name:"Export Common blacklist companies",exact:true}).click();
+    await expect.poll(()=>app.evaluate(()=>globalThis.blacklistExportState)).toBe("completed");
+    const exportedCompanies=fs.readFileSync(exportPath,"utf8").replace(/^\ufeff/,"").trim().split(/\r?\n/);
+    expect(exportedCompanies).toContain("TXT Company");
+    expect(exportedCompanies).toContain("A C");
+    expect(exportedCompanies).toContain("AC");
+    expect(exportedCompanies.filter(name=>name.toLowerCase()==="txt company")).toHaveLength(1);
+    await page.getByLabel("TXT file for Common temporary blacklist companies",{exact:true}).setInputFiles({name:"temporary.txt",mimeType:"text/plain",buffer:Buffer.concat([Buffer.from([255,254]),Buffer.from("TXT Temp\nTXT TEMP\n","utf16le")])});
+    await expect(page.getByRole("list",{name:"Common temporary blacklist companies entries",exact:true}).getByText("TXT Temp",{exact:true})).toHaveCount(1);
+    await page.getByRole("button",{name:"Save common blacklists to all profiles",exact:true}).click();
+    await expect.poll(()=>app.evaluate(()=>globalThis.sheetFixture.tables.Alpha["Alpha - Blacklist"].slice(2).map(row=>row[0]).includes("TXT Company"))).toBe(true);
+    await expect.poll(()=>app.evaluate(()=>globalThis.sheetFixture.tables.Beta["Beta - Blacklist"].slice(2).map(row=>row[1]).includes("TXT Temp"))).toBe(true);
+    await page.getByRole("button",{name:"Open profile Beta bids",exact:true}).click();
+    await page.getByRole("navigation",{name:"Google Sheet profile sections"}).getByRole("button",{name:"Blacklist & eligibility",exact:true}).click();
+    await page.getByLabel("Enable blacklist editing",{exact:true}).check();
+    const profileTxt=page.getByLabel("TXT file for Profile blacklist companies",{exact:true});
+    await profileTxt.setInputFiles({name:"profile.txt",mimeType:"text/plain",buffer:Buffer.from("TXT Profile Co\nTXT PROFILE CO\n")});
+    await expect(page.getByRole("list",{name:"Profile blacklist companies entries",exact:true}).getByText("TXT Profile Co",{exact:true})).toHaveCount(1);
+    await page.getByRole("button",{name:"Save blacklist to Google Sheets",exact:true}).click();
+    await expect.poll(()=>app.evaluate(()=>globalThis.sheetFixture.tables.Beta["Beta - Blacklist"].slice(2).map(row=>row[2]).includes("TXT Profile Co"))).toBe(true);
+    expect(await app.evaluate(()=>globalThis.sheetFixture.tables.Alpha["Alpha - Blacklist"].slice(2).map(row=>row[2]).includes("TXT Profile Co"))).toBe(false);
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    await page.getByLabel("Enable blacklist editing",{exact:true}).check();
+    await profileTxt.setInputFiles({name:"too-long.txt",mimeType:"text/plain",buffer:Buffer.from("x".repeat(501))});
+    await expect(page.getByRole("alert").filter({hasText:"Each company name must be 500 characters or fewer."})).toBeVisible();
+    await page.getByRole("button",{name:"Batch workspace",exact:true}).click();
+    const scopeIds=await page.evaluate(async()=>{
+      const profiles=(await window.desktop.careerSnapshot()).profiles;
+      const alpha=profiles.find(p=>p.sheetId==="Alpha").id,beta=profiles.find(p=>p.sheetId==="Beta").id;
+      await window.desktop.careerBatchImport([alpha],"https://example.com/scope-alpha","","2026-10-24");
+      await window.desktop.careerBatchImport([beta],"https://example.com/scope-beta","","2026-10-24");
+      await window.desktop.careerBatchImport([alpha],"https://example.com/scope-other-date","","2026-10-23");
+      return {alpha,beta};
+    });
+    await page.getByRole("checkbox",{name:"Select all profiles",exact:true}).check();
+    await page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true}).uncheck();
+    for(const name of ["Search across all dates","Failed jobs only"]){const item=page.getByRole("checkbox",{name,exact:true});if(await item.isChecked())await item.uncheck();}
+    await page.getByLabel("Batch date",{exact:true}).fill("2026-10-24");
+    await page.getByRole("button",{name:"Refresh selected date",exact:true}).click();
+    await page.getByRole("textbox",{name:"Search Google Sheet jobs",exact:true}).fill("scope-");
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-alpha"]')).toBeVisible();
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-beta"]')).toHaveCount(0);
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-other-date"]')).toHaveCount(0);
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.workspace.selectedProfiles)).toEqual([scopeIds.alpha]);
+    await page.getByRole("button",{name:"Batch activity",exact:true}).click();
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.workspace.activityExpanded)).toBe(true);
+    await page.reload();
+    await page.getByRole("navigation").getByRole("button",{name:"Profiles & applications",exact:true}).click();
+    await expect(page.getByRole("checkbox",{name:"Select profile Alpha",exact:true})).toBeChecked();
+    await expect(page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true})).not.toBeChecked();
+    await expect(page.getByRole("button",{name:"Batch activity",exact:true})).toHaveAttribute("aria-expanded","true");
+    await page.getByRole("button",{name:"Batch activity",exact:true}).click();
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.workspace.activityExpanded)).toBe(false);
+    await page.screenshot({path:path.join(root,"compact-batch-workspace.png"),fullPage:true});
     expect(errors).toEqual([]);
     console.log(
       "PASS: native Sheets IPC/UI with simulated Google transport: two profiles, direct append, common blacklist, stack checkboxes, Info cell edits, date-scoped red deletion, preserved layout. " +
         root,
     );
+  } catch (error) {
+    const page = await app.firstWindow();
+    await page.screenshot({path:path.join(root,"failure.png"),fullPage:true}).catch(()=>{});
+    fs.writeFileSync(path.join(root,"failure-ui.txt"),await page.locator("body").innerText().catch(()=>""));
+    throw error;
   } finally {
     await app
       .evaluate(({ BrowserWindow }) =>
