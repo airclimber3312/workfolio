@@ -1,6 +1,6 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
 import { workflowMissing } from "../../../../shared/careerReadiness";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, TriangleAlert } from "lucide-react";
 import {
   startTransition,
   useCallback,
@@ -606,9 +606,12 @@ export function CareerWorkspace({
               </nav>
               {profile.syncError && <p role="alert">{profile.syncError}</p>}
               {!!workflowMissing(snapshot.config.readiness?.[profile.id]).length && (
-                <section className="card career-readiness-alert" role="alert">
-                  <strong>Complete workflow setup</strong>
-                  <ul>{workflowMissing(snapshot.config.readiness?.[profile.id]).map(message => <li key={message}>{message}</li>)}</ul>
+                <section className="career-readiness-alert" role="alert">
+                  <TriangleAlert size={17} aria-hidden="true" />
+                  <div>
+                    <strong>Complete workflow setup</strong>
+                    <ul>{workflowMissing(snapshot.config.readiness?.[profile.id]).map(message => <li key={message}>{message}</li>)}</ul>
+                  </div>
                 </section>
               )}
               {contentReady && section === "links" && (

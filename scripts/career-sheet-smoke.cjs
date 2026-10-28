@@ -248,6 +248,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       ),
     ).toBe(true);
     await expect(page.locator(".career-readiness-alert")).toContainText("Add a Poe API key");
+    await page.locator(".career-readiness-alert").screenshot({path:path.join(root,"workflow-setup-alert.png")});
     await page.getByRole("button",{name:"Batch workspace",exact:true}).click();
     await expect(page.getByRole("checkbox",{name:"Select profile Alpha",exact:true})).toBeDisabled();
     await expect(page.getByRole("checkbox",{name:"Select profile Beta",exact:true})).toBeDisabled();
