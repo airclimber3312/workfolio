@@ -390,12 +390,15 @@ export function SheetAI({
             </small>
           </label>
         ))}
-        <AIRequestEditor profile={draft} onChange={edit} templates={selectedTemplates}/>
+        <details className="career-ai-advanced">
+          <summary>Advanced settings</summary>
+          <AIRequestEditor profile={draft} onChange={edit} templates={selectedTemplates}/>
+        </details>
         <p className="muted">
           AI responses must be JSON. The accepted structure alongside follows
           this profile's selected HTML templates. No template is supplied
-          automatically. Select the values to send, and adjust the request
-          layout and additional instructions below.
+          automatically. Expand Advanced settings to select values and adjust
+          request layouts and instructions.
         </p>
 
         <button

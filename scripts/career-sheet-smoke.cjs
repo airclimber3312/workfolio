@@ -2982,6 +2982,8 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     expect(customizedInfo.findIndex(r=>r[0]==="EU work rights")).toBeLessThan(customizedInfo.findIndex(r=>r[0]==="Current company"));
     await page.screenshot({path:path.join(root,"custom-profile-fields.png"),fullPage:true});
     await profileSections.getByRole("button",{name:"AI & templates",exact:true}).click();
+    await expect(page.getByLabel("documents additional instructions",{exact:true})).not.toBeVisible();
+    await page.getByText("Advanced settings",{exact:true}).click();
     const salaryRequest=page.getByRole("group",{name:"Salary request",exact:true});
     const documentsRequest=page.getByRole("group",{name:"Resume & cover letter request",exact:true});
     const documentInstructionsBefore=await page.getByLabel("documents additional instructions",{exact:true}).inputValue();
