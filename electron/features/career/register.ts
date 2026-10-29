@@ -374,7 +374,7 @@ export function registerCareer(
       documents: [],
       templates: id ? repo.templates(id) : [],
       googleConnected: id ? google.connected(id) : false,
-      config: { ...currentConfig, choices: choices(), readiness: Object.fromEntries(profiles.map(p => [p.id, careerReadiness(p, {
+      config: { ...currentConfig, dataWarnings: id ? { [id]: repo.profileDataWarnings(id) } : {}, choices: choices(), readiness: Object.fromEntries(profiles.map(p => [p.id, careerReadiness(p, {
         poeConfigured: currentConfig.poeConfigured,
         serviceAccountConfigured: !!currentConfig.serviceAccountEmail,
         model: currentConfig.model,

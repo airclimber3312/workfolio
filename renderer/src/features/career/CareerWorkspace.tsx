@@ -1,4 +1,5 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
+import { RenderErrorBoundary } from "../../components/RenderErrorBoundary";
 import { workflowMissing } from "../../../../shared/careerReadiness";
 import { ChevronDown, TriangleAlert } from "lucide-react";
 import {
@@ -291,6 +292,7 @@ export function CareerWorkspace({
     resumeTypes: defaultResumeTypes,
     applyStatuses: [...applyStatuses],
   };
+  const viewName = (profile?.label || profile?.name || "Workspace") + " / " + (mode === "profile" ? section : mode);
   const go = (nextMode: string, id?: string) => {
     if (!leaveSheetEditor()) return;
     setMode(nextMode);
@@ -481,7 +483,8 @@ export function CareerWorkspace({
                   ))}
                 </div>
               </section>
-              <BatchWorkspace
+              <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
+<BatchWorkspace
                 syncOnDateChange={snapshot.config.syncOnDateChange}
                 readiness={snapshot.config.readiness}
                 profiles={targets}
@@ -495,10 +498,12 @@ export function CareerWorkspace({
                   snapshot.config.batchAutoWorkflowAfterCopy
                 }
               />
+</RenderErrorBoundary>
             </>
           )}
           {mode === "shared" && contentReady && (
-            <SharedLists
+            <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
+<SharedLists
               profiles={snapshot.profiles}
               choices={choices}
               busy={disabled}
@@ -506,6 +511,7 @@ export function CareerWorkspace({
               refresh={refresh}
               onResults={setResults}
             />
+</RenderErrorBoundary>
           )}
           {mode === "profile" && profile && (
             <>
@@ -605,6 +611,26 @@ export function CareerWorkspace({
                 ))}
               </nav>
               {profile.syncError && <p role="alert">{profile.syncError}</p>}
+              {!!snapshot.config.dataWarnings?.[profile.id]?.length && (
+                <section className="career-readiness-alert" role="alert">
+                  <TriangleAlert size={17} aria-hidden="true" />
+                  <div>
+                    <strong>Some profile data needs attention</strong>
+                    <ul>{snapshot.config.dataWarnings[profile.id].map((message) => <li key={message}>{message}</li>)}</ul>
+                    <div className="button-row">
+                      <button type="button" onClick={() => { if (leaveSheetEditor()) setSection("profile"); }}>Review profile</button>
+                      <button type="button" disabled={busy || !profile.sheetId} onClick={() => {
+                        if (!leaveSheetEditor()) return;
+                        operationLabels.current.set(viewKey, "Refreshing Info");
+                        void perform("Info refreshed.", async () => {
+                          await window.desktop.careerRefreshTab(profile.id, "Info");
+                          await refresh(false);
+                        });
+                      }}>Refresh Info from Sheets</button>
+                    </div>
+                  </div>
+                </section>
+              )}
               {!!workflowMissing(snapshot.config.readiness?.[profile.id]).length && (
                 <section className="career-readiness-alert" role="alert">
                   <TriangleAlert size={17} aria-hidden="true" />
@@ -615,7 +641,8 @@ export function CareerWorkspace({
                 </section>
               )}
               {contentReady && section === "links" && (
-                <SheetJobs
+                <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
+<SheetJobs
                   readiness={snapshot.config.readiness}
                   syncOnDateChange={snapshot.config.syncOnDateChange}
                   key={profile.id}
@@ -630,6 +657,7 @@ export function CareerWorkspace({
                   perform={perform}
                   refresh={refresh}
                 />
+</RenderErrorBoundary>
               )}
               {contentReady && section === "overview" && (
                 <section className="card">
@@ -654,7 +682,8 @@ export function CareerWorkspace({
                 </section>
               )}
               {contentReady && section === "blacklist" && (
-                <SheetBlacklists
+                <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
+<SheetBlacklists
                   key={profile.id + ":" + editorEpoch}
                   profile={profile}
                   resumeTypes={choices.resumeTypes}
@@ -662,10 +691,12 @@ export function CareerWorkspace({
                   perform={perform}
                   refresh={refresh}
                 />
+</RenderErrorBoundary>
               )}
               {contentReady &&
                 (section === "profile" || section === "fields") && (
-                  <ProfileEditor
+                  <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
+<ProfileEditor
                     key={profile.id + ":" + section + ":" + editorEpoch}
                     profile={profile}
                     initialSection={
@@ -676,9 +707,11 @@ export function CareerWorkspace({
                     perform={perform}
                     refresh={refresh}
                   />
+</RenderErrorBoundary>
                 )}
               {contentReady && section === "ai" && (
-                <SheetAI
+                <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
+<SheetAI
                   key={profile.id + ":" + editorEpoch}
                   profile={profile}
                   templates={snapshot.templates}
@@ -686,6 +719,7 @@ export function CareerWorkspace({
                   perform={perform}
                   refresh={refresh}
                 />
+</RenderErrorBoundary>
               )}
               {contentReady && section === "profile" && (
                 <button

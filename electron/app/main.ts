@@ -1,4 +1,5 @@
 import {completedActionNotice} from '../features/notifications/actions';
+import {attachRendererDiagnostics} from './rendererDiagnostics';
 import {renameTranscriptSource} from '../features/transcription/rename';
 import {createRecordingToolbar} from '../features/recordings/toolbar';
 import {registerTranscriptPlayback} from '../features/transcription/playback';
@@ -323,6 +324,7 @@ app.whenReady().then(async () => {
   const createWindow = () => {
     const icon = app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico');
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon, backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, plugins: true, backgroundThrottling:false}});
+    attachRendererDiagnostics(window.webContents, message => log(message));
     if (process.platform === 'win32') window.setAppDetails({appId:'local.meetingtranscriber.desktop',appIconPath:icon,appIconIndex:0,relaunchDisplayName:'Workfolio',relaunchCommand:app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.once('ready-to-show',()=>{window?.show();window?.focus();});

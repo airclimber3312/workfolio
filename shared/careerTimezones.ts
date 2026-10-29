@@ -44,13 +44,43 @@ const aliases: Record<string, string> = {
 const shortCodes: Record<string, string> = Object.fromEntries(
   commonProfileTimezones.map(([zone, label]) => [label.split(" ")[0], zone]),
 );
+const descriptiveZones: Record<string, string> = {};
+for (const [name, zone] of Object.entries({
+  PACIFIC: "America/Los_Angeles",
+  MOUNTAIN: "America/Denver",
+  CENTRAL: "America/Chicago",
+  EASTERN: "America/New_York",
+})) {
+  for (const suffix of [
+    "",
+    " TIME",
+    " TIMEZONE",
+    " TIME ZONE",
+    " STANDARD TIME",
+    " DAYLIGHT TIME",
+  ])
+    descriptiveZones[name + suffix] = zone;
+}
+for (const [zone, label] of commonProfileTimezones)
+  descriptiveZones[label.toUpperCase()] = zone;
+const validatedZones = new Map<string, string>();
 export function normalizeProfileTimezone(value: string) {
-  return (
-    aliases[value.trim().toUpperCase()] ||
-    shortCodes[value.trim().toUpperCase()] ||
-    value.trim() ||
-    "UTC"
-  );
+  const raw =
+    typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  const key = raw.toUpperCase();
+  const zone =
+    aliases[key] || shortCodes[key] || descriptiveZones[key] || raw || "UTC";
+  const cached = validatedZones.get(zone);
+  if (cached) return cached;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    validatedZones.set(zone, zone);
+    return zone;
+  } catch {
+    // Legacy/free-text sheet values must never crash date formatting or rendering.
+    validatedZones.set(zone, "UTC");
+    return "UTC";
+  }
 }
 /** Use the selector's short code in Sheets; retain regional IDs for date calculations. */
 export function profileTimezoneForSheet(value: string) {

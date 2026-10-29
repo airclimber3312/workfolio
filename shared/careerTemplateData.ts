@@ -1,5 +1,6 @@
 import type { CareerProfile } from "./career";
 import { getProfileFields } from "./careerProfileFields";
+import { normalizeProfileTimezone } from "./careerTimezones";
 export const contactTemplateKeys = [
   "name",
   "firstName",
@@ -90,7 +91,7 @@ export function profileTemplateValues(
         typeof value === "object" ? JSON.stringify(value) : String(value);
   }
   values.today = new Intl.DateTimeFormat("en-US", {
-    timeZone: profile?.timezone || "America/Los_Angeles",
+    timeZone: normalizeProfileTimezone(profile?.timezone || "America/Los_Angeles"),
     month: "long",
     day: "numeric",
     year: "numeric",

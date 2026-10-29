@@ -1,4 +1,5 @@
 import type { CareerProfile, CareerApplication } from "./career";
+import { normalizeProfileTimezone } from "./careerTimezones";
 export const visibleLogHeaders = [
   "Num",
   "Date",
@@ -22,7 +23,7 @@ export const displayDate = (iso: string) => {
 };
 export function profileToday(p: Pick<CareerProfile, "timezone">) {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: p.timezone,
+    timeZone: normalizeProfileTimezone(p.timezone),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

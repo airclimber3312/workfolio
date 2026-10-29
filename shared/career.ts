@@ -451,6 +451,7 @@ export interface CareerImportMatch {
   sheetRow: number;
 }
 export interface CareerConfig {
+  dataWarnings?: Record<string, string[]>;
   readiness?: Record<string, import("./careerReadiness").CareerReadiness>;
   workspace?: import("./careerWorkspacePreferences").CareerWorkspacePreferences;
   generationConcurrency?: number;

@@ -3,6 +3,7 @@ import { uniqueCompanies } from "../../../shared/careerCompanies";
 import { hostCipher } from "./workerHost";
 import { normalizeTemplate } from "./templateImport";
 import { salaryPromptForEditing } from "../../../shared/careerSalaryPrompt";
+import { normalizeProfileTimezone } from "../../../shared/careerTimezones";
 import { randomInt } from "node:crypto";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 import {
@@ -150,6 +151,18 @@ export class CareerRepository {
         }))(JSON.parse(String(row.data))),
       ),
     );
+  }
+  profileDataWarnings(id: string): string[] {
+    const row = this.db.connection.prepare("SELECT json_extract(data,'$.timezone') AS timezone FROM career_profiles WHERE id=?").get(id);
+    const value = row?.timezone;
+    if (typeof value !== "string" || !value.trim()) return [];
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: value });
+      return [];
+    } catch {
+      const resolved = normalizeProfileTimezone(value);
+      return [`Saved time zone "${value}" was interpreted as ${resolved}. Other profile data is still available. Review the time zone or refresh Info from Google Sheets.`];
+    }
   }
   saveProfile(input: CareerProfile, privateData?: PrivateProfile) {
     return this.prepareProfileSave(input, privateData)();
