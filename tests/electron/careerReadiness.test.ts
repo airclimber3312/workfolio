@@ -17,3 +17,15 @@ it("reports missing workflow settings and distinguishes salary from documents", 
   expect(careerReadiness(configured, config, templates.map(t => ({...t, profileId: randomUUID()}))).documents).toHaveLength(2);
   expect(careerReadiness({...configured, salaryPrompt: " "}, config, templates).salary).toEqual(["Add a salary generation prompt in AI & templates."]);
 });
+
+it("accepts explicit response-only instructions as a configured prompt", () => {
+  const p = profileSchema.parse({ id: randomUUID(), name: "Test", salaryPrompt: "", createdAt: 1, updatedAt: 1,
+    aiRequests: {
+      salary: { inputs: [], instructions: "", userPrompt: "", responsePrompt: "Estimate pay and return JSON" },
+      documents: { inputs: [], instructions: "", userPrompt: "", responsePrompt: "Create document content as JSON" },
+    },
+  });
+  const ready = careerReadiness(p, { poeConfigured: true, serviceAccountConfigured: true, model: "model" }, []);
+  expect(ready.salary.join(" ")).not.toContain("generation prompt");
+  expect(ready.documents.join(" ")).not.toContain("generation prompt");
+});

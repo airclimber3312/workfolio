@@ -506,8 +506,8 @@ it("applies document input selection and preserves the selected template respons
   expect(sent.messages[0].content).toContain(
     "Write for Engineer. Excluded JD: ",
   );
-  expect(sent.messages[1].content).toContain("Use concise German text.");
-  expect(JSON.parse(sent.messages[2].content)).toEqual({
+  expect(sent.messages[0].content).toContain("Use concise German text.");
+  expect(JSON.parse(sent.messages[1].content)).toEqual({
     job: { title: "Engineer" },
     profile: { firstName: "First" },
   });

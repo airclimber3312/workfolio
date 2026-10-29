@@ -1,5 +1,4 @@
 import { applicationRow } from "../../electron/features/career/tabular";
-import { effectiveSalaryPrompt } from "../../shared/careerSalaryPrompt";
 import { it, expect, vi, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { profileSchema, applicationSchema } from "../../shared/career";
@@ -302,17 +301,10 @@ it("saves and displays the final AI range unchanged even when it differs from th
   );
   expect(row[7]).toBe("Est: $153,432.1 - $177,876.5");
   expect(sent.messages[0].content).toContain("final salary expectation range");
-  expect(sent.messages[0].content).toContain("not a raw baseline");
+  expect(sent.messages[0].content).not.toContain("FINAL SALARY RANGE:");
   expect(sent.messages[0].content).toContain("If spread >= 100");
   expect(sent.messages[0].content).toContain("bidMin=maxK-30");
   expect(sent.messages[0].content).toContain("floor(minK/10)*10");
   expect(sent.messages[0].content).toContain("100-210 => 160-180");
-  expect(sent.messages[0].content).toContain(
-    "Preserve meaningful numeric precision",
-  );
-  expect(
-    effectiveSalaryPrompt(
-      "You are a salary data extractor. Extract exactly what is written.",
-    ),
-  ).not.toContain("Extract exactly what is written.");
+
 });

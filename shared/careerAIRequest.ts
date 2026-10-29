@@ -6,6 +6,24 @@ import type {
 } from "./career";
 import { getProfileFields, profileFieldValue } from "./careerProfileFields";
 import { profileTemplateValues } from "./careerTemplateData";
+import {
+  aiStatusInstructions,
+  documentMarkdownInstructions,
+  salaryJson,
+  resumeJsonContract,
+} from "./careerJson";
+import { salaryJsonOnlyInstructions } from "./careerSalaryPrompt";
+
+export const defaultDocumentResponsePrompt = `${aiStatusInstructions}
+${documentMarkdownInstructions}
+Required response structure:
+{{request.responseJson}}
+Array fields: {{request.arrayFields}}. All other dynamic fields must be strings.`;
+export const defaultSalaryResponsePrompt = `${aiStatusInstructions}
+${salaryJsonOnlyInstructions}
+Accepted salary currencies (JSON list; empty means any): {{request.acceptedCurrencies}}. Return Not Valid for an applicable currency outside a nonempty accepted list.
+Required response structure (example amounts only):
+{{request.responseJson}}`;
 
 const settings = z.object({
   inputs: z
@@ -13,6 +31,7 @@ const settings = z.object({
     .max(500),
   instructions: z.string().max(100000),
   userPrompt: z.string().max(100000).default(""),
+  responsePrompt: z.string().max(100000).optional(),
   maxTokens: z.number().int().min(128).max(32000).optional(),
   temperature: z.number().min(0).max(2).optional(),
 });
@@ -40,34 +59,38 @@ export function aiRequestSettings(p: CareerProfile): AIRequestSettings {
   const fields = defaults
     .filter((k) => available.has(k) || k === "educationRecords")
     .map((k) => "profile." + k);
-  return (
-    p.aiRequests ?? {
-      salary: {
-        inputs: [
-          ...fields,
-          "profile.city",
-          "profile.state",
-          "job.title",
-          "job.company",
-          "job.description",
-          "profile.country",
-        ],
-        instructions: defaultSalaryInstructions,
-        userPrompt: "",
-      },
-      documents: {
-        inputs: [
-          ...fields,
-          "job.title",
-          "job.company",
-          "job.description",
-          "job.stack",
-        ],
-        instructions: defaultDocumentInstructions,
-        userPrompt: "",
-      },
-    }
-  );
+  return {
+    salary: {
+      inputs: [
+        ...fields,
+        "profile.city",
+        "profile.state",
+        "job.title",
+        "job.company",
+        "job.description",
+        "profile.country",
+      ],
+      instructions: defaultSalaryInstructions,
+      userPrompt: "",
+      ...p.aiRequests?.salary,
+      responsePrompt:
+        p.aiRequests?.salary.responsePrompt ?? defaultSalaryResponsePrompt,
+    },
+    documents: {
+      inputs: [
+        ...fields,
+        "job.title",
+        "job.company",
+        "job.description",
+        "job.stack",
+      ],
+      instructions: defaultDocumentInstructions,
+      userPrompt: "",
+      ...p.aiRequests?.documents,
+      responsePrompt:
+        p.aiRequests?.documents.responsePrompt ?? defaultDocumentResponsePrompt,
+    },
+  };
 }
 export function aiInputCatalog(p: CareerProfile) {
   return [
@@ -143,12 +166,13 @@ export function selectedAiInputs(
 export function renderAIRequestPrompt(
   prompt: string,
   inputs: ReturnType<typeof selectedAiInputs>,
+  request: Record<string, unknown> = {},
 ) {
   return prompt.replace(
-    /\{\{\s*((?:profile|job|template)\.[a-z][a-zA-Z0-9]*)\s*\}\}/g,
+    /\{\{\s*((?:profile|job|template|request)\.[a-z][a-zA-Z0-9]*)\s*\}\}/g,
     (_match, path) => {
       const [group, key] = path.split("."),
-        value = inputs[group]?.[key];
+        value = group === "request" ? request[key] : inputs[group]?.[key];
       return value === undefined
         ? ""
         : typeof value === "string"
@@ -156,4 +180,57 @@ export function renderAIRequestPrompt(
           : JSON.stringify(value);
     },
   );
+}
+
+/** The UI preview and network sender use exactly the same prompt construction. */
+export function buildCareerAIMessages(
+  profile: CareerProfile,
+  kind: "salary" | "documents",
+  inputs: ReturnType<typeof selectedAiInputs>,
+  templates?: { resume?: string; cover?: string },
+) {
+  const settings = aiRequestSettings(profile)[kind];
+  const contract = resumeJsonContract(
+    templates?.resume,
+    templates?.cover,
+    profile,
+  );
+  const currencies = profile.salaryCurrencies;
+  const request = {
+    responseJson: JSON.stringify(
+      kind === "documents"
+        ? contract.example
+        : {
+            ...salaryJson,
+            data: {
+              ...salaryJson.data,
+              currency:
+                currencies === undefined ? "USD" : currencies[0] || "EUR",
+            },
+          },
+      null,
+      2,
+    ),
+    arrayFields: JSON.stringify(
+      kind === "documents" ? contract.arrayFields : [],
+    ),
+    acceptedCurrencies: JSON.stringify(currencies ?? ["USD"]),
+  };
+  const system = [
+    kind === "documents" ? profile.tailoringPrompt : profile.salaryPrompt,
+    settings.instructions,
+    settings.responsePrompt ?? "",
+  ]
+    .map((text) => renderAIRequestPrompt(text, inputs, request))
+    .filter((text) => text.length > 0)
+    .join("\n\n");
+  return [
+    ...(system ? [{ role: "system" as const, content: system }] : []),
+    {
+      role: "user" as const,
+      content: settings.userPrompt.trim()
+        ? renderAIRequestPrompt(settings.userPrompt, inputs, request)
+        : JSON.stringify(inputs),
+    },
+  ];
 }

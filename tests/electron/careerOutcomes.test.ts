@@ -499,10 +499,10 @@ it("accepts one complete fenced salary result surrounded by provider prose and s
       source: "Job description",
     });
     expect(sent.temperature).toBe(0);
-    expect(sent.messages[1].content).toContain(
-      "Do not search or browse the web",
+    expect(sent.messages[0].content).toContain(
+      "Do not browse or claim external research.",
     );
-    expect(sent.messages[1].content).toContain(
+    expect(sent.messages[0].content).toContain(
       "Return exactly ONE valid raw JSON object",
     );
   } finally {

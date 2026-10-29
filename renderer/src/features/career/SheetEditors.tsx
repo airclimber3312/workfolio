@@ -390,7 +390,7 @@ export function SheetAI({
             </small>
           </label>
         ))}
-        <AIRequestEditor profile={draft} onChange={edit}/>
+        <AIRequestEditor profile={draft} onChange={edit} templates={selectedTemplates}/>
         <p className="muted">
           AI responses must be JSON. The accepted structure alongside follows
           this profile's selected HTML templates. No template is supplied
