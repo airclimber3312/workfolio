@@ -1,6 +1,7 @@
 import { profileTemplateValues } from "../../../../shared/careerTemplateData";
 import { CompanyListEditor } from "./CompanyListEditor";
 import { AIRequestEditor } from "./AIRequestEditor";
+import { TemplateInstructions } from "./TemplateInstructions";
 import { aiRequestSettings } from "../../../../shared/careerAIRequest";
 import {
   resumeJsonContract,
@@ -419,6 +420,7 @@ export function SheetAI({
         className="card career-json-format career-ai-json"
         aria-label="Accepted AI response format"
       >
+        <TemplateInstructions profile={draft} />
         <h3>Accepted resume & cover letter JSON</h3>
         {contract.kind === "missing" ? (
           <p>
@@ -451,7 +453,7 @@ export function SheetAI({
               values such as URLs stay plain text. The app renders the
               formatting inside your HTML template; return no full HTML
               documents or nested objects. For arrays, use
-              {" {{#each data.experience}}<li>{{this}}</li>{{/each}}"}.
+              {" {{#each data.experience}}<p>{{this}}</p>{{/each}}"}.
               Loop fields appear as arrays in the accepted JSON above.
             </p>
             {contract.localKeys.length > 0 && (
