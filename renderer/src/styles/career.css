@@ -429,7 +429,7 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--panel, var(--bg));
+  background: var(--card);
   padding: 10px 0;
   display: flex;
   flex-wrap: wrap;
@@ -1076,3 +1076,9 @@
   .career-job-filter-options { flex-direction: row; flex-wrap: wrap; }
   .career-date-filter { max-width: 205px; }
 }
+
+.career-profile-link-filter { position: relative; min-width: 180px; max-width: 100%; margin: 0; padding: 0; border: 0; }
+.career-profile-link-filter > summary { margin: 0; cursor: pointer; border: 1px solid var(--border); background: var(--input); border-radius: 8px; padding: 9px 12px; font-size: 12px; }
+.career-profile-link-menu { position: absolute; top: calc(100% + 6px); right: 0; width: min(340px, 80vw); padding: 14px; z-index: 30; display: grid; gap: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: 0 12px 32px #0006; }
+.career-profile-link-options { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; }
+.career-profile-link-options .native-check { margin: 0; }

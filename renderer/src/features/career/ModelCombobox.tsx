@@ -1,3 +1,4 @@
+import { matchesSearch } from "../../../../shared/search";
 import { useEffect, useId, useState } from "react";
 
 /** Typing filters the catalog; only choosing a listed model changes the value. */
@@ -24,7 +25,7 @@ export function ModelCombobox({
   const catalog = [...new Set([value, ...models])].filter(Boolean);
   const options = [
     ...(!query ? [""] : []),
-    ...catalog.filter((m) => m.toLowerCase().includes(query.toLowerCase())),
+    ...catalog.filter((m) => matchesSearch(query, [m])),
   ];
   const choose = (model: string) => {
     onChange(model);

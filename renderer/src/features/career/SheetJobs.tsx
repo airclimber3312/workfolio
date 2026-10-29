@@ -1,3 +1,5 @@
+import { matchesSearch } from "../../../../shared/search";
+import { ProfileLinkFilter } from "./ProfileLinkFilter";
 import { useJobPreferences } from "./useJobPreferences";
 import { workflowMissing, type CareerReadiness } from "../../../../shared/careerReadiness";
 import { useJobRules } from "./useJobRules";
@@ -84,6 +86,7 @@ export function SheetJobs({
         ? batchAutoWorkflowAfterCopy
         : !!profiles[0]?.autoWorkflowAfterCopy,
     );
+  const [linkProfileIds, setLinkProfileIds] = useState<string[] | null>(null);
   const dateControlId = useId();
   const savedCopyPreference = batchMode
     ? batchAutoWorkflowAfterCopy
@@ -106,9 +109,11 @@ export function SheetJobs({
     setLocalDate(value);
     onDateChange?.(value);
   };
-  const ids = profiles.map((p) => p.id);
+  const allIds = profiles.map((p) => p.id);
+  const visibleProfiles = batchMode && linkProfileIds !== null ? profiles.filter((p) => linkProfileIds.includes(p.id)) : profiles;
+  const ids = visibleProfiles.map((p) => p.id);
   const rules = useJobRules(profiles, applications);
-  const searchKey = ids.join("|") + "\n" + query.trim().toLowerCase();
+  const searchKey = allIds.join("|") + "\n" + query.trim().toLowerCase();
   const currentSearch =
     searchResult?.key === searchKey ? searchResult : undefined;
   const liveJobs = new Map(applications.map((a) => [a.id, a]));
@@ -126,10 +131,7 @@ export function SheetJobs({
         a.processingStatus === "Failed" ||
         tasks.some((t) => t.applicationId === a.id && t.state === "Error")) &&
       (searchAcrossDates ||
-        [a.title, a.company, a.stack, a.url]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.toLowerCase())),
+        matchesSearch(query, [a.title, a.company, a.stack, a.url])),
   );
   const visible = rows.slice(page * JOBS_PER_PAGE, (page + 1) * JOBS_PER_PAGE),
     days = [...new Set(visible.map((a) => a.date))].sort().reverse(),
@@ -288,7 +290,7 @@ export function SheetJobs({
     });
   const importRows = async (value: string, html = "") => {
     const result = await window.desktop.careerBatchImport(
-      ids,
+      allIds,
       value,
       html,
       date || undefined,
@@ -344,7 +346,7 @@ export function SheetJobs({
       const failedProfiles = new Set(
         (result.errors || []).map((e) => e.profileId),
       );
-      const targets = ids.filter((id) => !failedProfiles.has(id));
+      const targets = allIds.filter((id) => !failedProfiles.has(id));
       if (targets.length)
         await window.desktop.careerBatchStart(
           "workflow",
@@ -403,7 +405,7 @@ export function SheetJobs({
               <button
                 className="primary"
                 disabled={
-                  busy || hasActive || !ids.length || !date || searchAcrossDates
+                  busy || tasks.some(t => allIds.includes(t.profileId) && ["Queued", "Running"].includes(t.state)) || !allIds.length || !date || searchAcrossDates
                 }
                 onClick={copyClipboard}
               >
@@ -600,6 +602,10 @@ export function SheetJobs({
             </button>
           </div>
         )}
+        {batchMode && <div className="native-section-heading">
+          <h3>Links</h3>
+          <ProfileLinkFilter profiles={profiles} value={linkProfileIds} onChange={(value) => { setLinkProfileIds(value); setSelected([]); setPage(0); }} />
+        </div>}
         <div className="native-job-filters">
           <div className="career-date-filter">
             <label htmlFor={dateControlId}>Date</label>
@@ -618,7 +624,7 @@ export function SheetJobs({
                   if (autoSync && /^\d{4}-\d{2}-\d{2}$/.test(nextDate))
                     void perform("", async () => {
                       await Promise.all(
-                        profiles
+                        visibleProfiles
                           .filter((profile) => profile.sheetId)
                           .map((profile) =>
                             window.desktop.careerSyncDate(
@@ -649,7 +655,7 @@ export function SheetJobs({
                       "Selected profiles' date links refreshed.",
                       async () => {
                         await Promise.all(
-                          profiles.map((profile) =>
+                          visibleProfiles.map((profile) =>
                             window.desktop.careerSyncDate(profile.id, date),
                           ),
                         );
@@ -682,7 +688,7 @@ export function SheetJobs({
                   setPage(0);
                   setSelected([]);
                 }}
-                placeholder="Title, company, stack or link"
+                placeholder="All words, any order: senior full stack"
               />
             </label>
             {searchAcrossDates && (
@@ -773,7 +779,7 @@ export function SheetJobs({
         </p>
         <div className="native-section-heading career-jobs-toolbar">
           <span>
-            {rows.length} jobs / {profiles.length} selected profiles
+            {rows.length} jobs / {visibleProfiles.length} {batchMode ? "visible" : "selected"} profiles
           </span>
           <div className="button-row career-job-actions">
             <button onClick={() => setSelected(rows.map((a) => a.id))}>

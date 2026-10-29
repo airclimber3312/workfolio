@@ -1,3 +1,4 @@
+import { matchesSearch } from "../../../../shared/search";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Download, Plus, Upload, X } from "lucide-react";
 import { uniqueCompanies } from "../../../../shared/careerCompanies";
@@ -43,7 +44,7 @@ export function CompanyListEditor({
   const matches = items
     .map((company, index) => ({ company, index }))
     .filter(({ company }) =>
-      company.toLowerCase().includes(query.trim().toLowerCase()),
+      matchesSearch(query, [company]),
     );
   const add = (text = draft) => {
     if (!text.trim()) return;

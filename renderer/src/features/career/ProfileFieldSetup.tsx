@@ -1,3 +1,4 @@
+import { matchesSearch } from "../../../../shared/search";
 import { useState } from "react";
 import { ArrowUp, ArrowDown, Trash2 } from "lucide-react";
 import type { CareerProfile } from "../../../../shared/career";
@@ -147,7 +148,7 @@ export function ProfileFieldSetup({
               .filter(
                 ({ f }) =>
                   (tab === "All tabs" || f.tab === tab) &&
-                  (f.label + f.key).toLowerCase().includes(query.toLowerCase()),
+                  matchesSearch(query, [f.label, f.key]),
               )
               .map(({ f, index }) => (
                 <tr key={f.key} aria-label={"Configure " + f.key}>

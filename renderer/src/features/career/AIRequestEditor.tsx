@@ -1,3 +1,4 @@
+import { matchesSearch } from "../../../../shared/search";
 import { useState } from "react";
 import type { CareerProfile } from "../../../../shared/career";
 import {
@@ -102,9 +103,7 @@ export function AIRequestEditor({
               <div className="career-ai-input-list">
                 {catalog
                   .filter((v) =>
-                    (v.label + v.key)
-                      .toLowerCase()
-                      .includes(query.toLowerCase()),
+                    matchesSearch(query, [v.label, v.key]),
                   )
                   .map((v) => (
                     <label className="native-check" key={v.key}>

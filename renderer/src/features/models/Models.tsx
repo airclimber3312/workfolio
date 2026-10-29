@@ -1,3 +1,4 @@
+import { matchesSearch } from "../../../../shared/search";
 import {useState} from 'react';
 import {Database,RefreshCw,Download,Search,Trash2} from 'lucide-react';
 import type {DesktopState} from '../../hooks/useDesktop';
@@ -10,8 +11,7 @@ export function Models({state}:{state:DesktopState}){
  const pending=state.modelDownloads;
  const refresh=async()=>{setLoading(true);try{await state.run(state.refreshModelLibrary);}finally{setLoading(false);}};
  const label=(model:DesktopState['modelLibrary'][number])=>model.category==='support'?(model.name==='silero'?'Voice detection support (Silero)':'Word alignment support ('+model.name.slice(10)+')'):model.category==='notes'?noteModels.find(m=>m.id===model.name)?.label||model.name:model.category==='live'?liveModels.find(m=>m.id===model.name)?.label||model.name:model.name;
- const terms=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
- const shown=state.modelLibrary.filter(m=>(category==='all'||m.category===category)&&(status==='all'||m.installed===(status==='installed'))&&terms.every(term=>[label(m),m.name,categories[m.category],m.detail].join(' ').toLowerCase().includes(term)));
+ const shown=state.modelLibrary.filter(m=>(category==='all'||m.category===category)&&(status==='all'||m.installed===(status==='installed'))&&matchesSearch(query,[label(m),m.name,categories[m.category],m.detail]));
  const download=async(id:string)=>{await state.run(async()=>{await state.downloadLibraryModel(id);state.setNotice('Model downloaded and ready to select.');});};
  return <Card title="Model library" description="Download models here, then select them anywhere in Workfolio. All inference runs locally." actions={<button disabled={loading||!state.loaded} onClick={()=>void refresh()}><RefreshCw size={16}/>{loading?'Checking...':'Refresh'}</button>}>
  <div className="history-toolbar"><label className="search-box"><Search size={16}/><input aria-label="Search models" placeholder="Search models, providers or features..." value={query} onChange={e=>setQuery(e.target.value)}/></label><select aria-label="Model category" value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All features</option>{Object.entries(categories).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select><select aria-label="Model download status" value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All models</option><option value="installed">Downloaded</option><option value="missing">Not downloaded</option></select></div>

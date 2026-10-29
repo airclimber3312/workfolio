@@ -11,21 +11,27 @@ export function PoeSettings({
   const [config, setConfig] = useState<CareerConfig>(),
     [key, setKey] = useState(""),
     [model, setModel] = useState(""),
-    [concurrency, setConcurrency] = useState(30),
+    [concurrency, setConcurrency] = useState("30"),
     [models, setModels] = useState<string[]>([]);
   useEffect(() => {
     void window.desktop.careerSnapshot().then((s) => {
       setConfig(s.config);
       setModel(s.config.model);
-      setConcurrency(s.config.generationConcurrency ?? 30);
+      setConcurrency(String(s.config.generationConcurrency ?? 30));
     });
   }, []);
+  const concurrencyValid =
+    /^\d+$/.test(concurrency) &&
+    Number(concurrency) >= 1 &&
+    Number(concurrency) <= 50;
   const save = (remove = false) => {
-    if (!config) return;
+    if (!config || (!remove && !concurrencyValid)) return;
     void run(async () => {
       const next = await window.desktop.careerConfig({
         model,
-        generationConcurrency: concurrency,
+        generationConcurrency: concurrencyValid
+          ? Number(concurrency)
+          : config.generationConcurrency,
         ...(key ? { poeKey: key } : {}),
         removePoe: remove,
       });
@@ -69,19 +75,19 @@ export function PoeSettings({
         </label>
         <label>
           Concurrent career generation tasks
-          <select
+          <input
+            type="number"
             aria-label="Concurrent career generation tasks"
+            min={1}
+            max={50}
+            step={1}
             value={concurrency}
-            onChange={(e) => setConcurrency(Number(e.target.value))}
-          >
-            {[...new Set([1, 5, 10, 15, 20, 25, 30, 40, 50, concurrency])]
-              .sort((a, b) => a - b)
-              .map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-          </select>
+            aria-invalid={!concurrencyValid}
+            onChange={(e) => setConcurrency(e.target.value)}
+          />
+          {!concurrencyValid && (
+            <small role="alert">Enter a whole number from 1 to 50.</small>
+          )}
           <small>
             Shared across profiles, salary and resume/cover-letter tasks.
             Default: 30. Applies to the next batch.
@@ -89,7 +95,7 @@ export function PoeSettings({
         </label>
       </div>
       <div className="button-row">
-        <button disabled={!config} onClick={() => save()}>
+        <button disabled={!config || !concurrencyValid} onClick={() => save()}>
           Save Poe settings
         </button>
         <button

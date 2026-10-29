@@ -342,7 +342,7 @@ class NativeSheetsFixture {
         )
           continue;
         const formula = rows[1][0],
-          query = String(rows[0][1]).toLowerCase();
+          terms = rows.map(row => String(row[3] ?? "").toLowerCase()).filter(Boolean);
         const sources = [
           ...new Set(
             [...formula.matchAll(/'((?:[^']|'')+)'!E2:E\d+/g)].map((match) =>
@@ -358,11 +358,11 @@ class NativeSheetsFixture {
             const row = sourceRows[at];
             if (
               row[4] &&
-              [row[2], row[3], row[6], row[4]]
+              terms.every(term => [row[2], row[3], row[6], row[4]]
                 .map((v) => String(v ?? ""))
                 .join(" ")
                 .toLowerCase()
-                .includes(query)
+                .includes(term))
             )
               matches.push([index + 1, at + 1]);
           }

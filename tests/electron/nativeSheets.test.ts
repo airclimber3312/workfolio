@@ -2451,8 +2451,8 @@ it("keeps search input literal, returns no match without job downloads and clean
     c[3]?.requests?.some((r: any) => r.addSheet),
   )!;
   expect(
-    create[3].requests[1].updateCells.rows[0].values[1].userEnteredValue,
-  ).toEqual({ stringValue: '=IMPORTXML("https://example.com", "*")' });
+    create[3].requests[1].updateCells.rows[0].values[3].userEnteredValue,
+  ).toEqual({ stringValue: '=importxml("https://example.com",' });
   expect(
     create[3].requests[1].updateCells.rows[1].values[0].userEnteredValue
       .formulaValue,
@@ -3051,4 +3051,32 @@ it("extends the blacklist grid when saving a large profile TXT import without ov
   expect(f.tables[f.names[1]][2][0]).toBe(expected[2][0]);
   expect(f.tables[f.names[1]][2][1]).toBe(expected[2][1]);
   expect(f.tables[f.names[1]][2][4]).toBe("Python");
+});
+
+it("searches every word across job columns on Sheets using separate literal query cells", async () => {
+  const f = clearFixture(3), rows = f.tables[f.names[2]];
+  rows[1][2] = "Full-stack Engineer"; rows[1][3] = "Senior Systems";
+  rows[2][2] = "Senior full engineer";
+  rows[3][2] = "Full stack engineer";
+  const result = await f.service.searchJobs(f.p.id, "  SENIOR  full stack  ");
+  expect(result.applications.map(a => a.company)).toEqual(["Senior Systems"]);
+  const create = f.request.mock.calls.find(c => c[3]?.requests?.some((r: any) => r.addSheet))!;
+  const updates = create[3].requests.find((r: any) => r.updateCells).updateCells;
+  expect(updates.rows.map((r: any) => r.values[3]?.userEnteredValue?.stringValue)).toEqual(["senior", "full", "stack"]);
+  const formula = updates.rows[1].values[0].userEnteredValue.formulaValue;
+  for (const cell of ["$D$1", "$D$2", "$D$3"]) expect(formula).toContain(cell);
+  expect(formula).not.toContain("SENIOR");
+  expect(f.request.mock.calls.filter(c => c[1].includes("/values/") && !c[1].includes("_Workfolio_Search_")).every(c => decodeURIComponent(c[1]).includes("!A2:O2"))).toBe(true);
+});
+
+it("keeps punctuation and formula-looking search terms literal", async () => {
+  const f = clearFixture(2), rows = f.tables[f.names[2]];
+  rows[1][2] = 'C++ .NET =HYPERLINK("x")';
+  rows[2][2] = "C developer";
+  const result = await f.service.searchJobs(f.p.id, 'C++ .NET =HYPERLINK("x")');
+  expect(result.applications).toHaveLength(1);
+  const create = f.request.mock.calls.find(c => c[3]?.requests?.some((r: any) => r.addSheet))!;
+  const updates = create[3].requests.find((r: any) => r.updateCells).updateCells;
+  expect(updates.rows[2].values[3].userEnteredValue).toEqual({ stringValue: '=hyperlink("x")' });
+  expect(updates.rows[1].values[0].userEnteredValue.formulaValue).not.toContain("hyperlink");
 });

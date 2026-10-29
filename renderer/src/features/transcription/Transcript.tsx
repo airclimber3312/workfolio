@@ -1,3 +1,4 @@
+import { matchesSearch } from "../../../../shared/search";
 import {JobNameEditor} from './JobNameEditor';
 import {isCompletedTranscript} from './transcriptAvailability';
 import {DeleteTranscript} from './DeleteTranscript';
@@ -63,7 +64,7 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   const speakers = Object.keys(data?.speakers || {});
   const rename = (raw: string,name: string) => {setData(previous => previous ? {...previous,speakers:{...previous.speakers,[raw]:name}} : previous);setDirty(true);};
   const seek = (value: number) => { if(player.current) {setFollow(true);player.current.currentTime=value;setTime(value);} };
-  const filtered=useMemo(() => data?.segments.map((segment,index) => ({segment,index})).filter(({segment}) => (!query || segment.text.toLowerCase().includes(query.toLowerCase())) && (!speakerFilter || segment.speaker === speakerFilter)) || [],[data,query,speakerFilter]);
+  const filtered=useMemo(() => data?.segments.map((segment,index) => ({segment,index})).filter(({segment}) => matchesSearch(query, [segment.text]) && (!speakerFilter || segment.speaker === speakerFilter)) || [],[data,query,speakerFilter]);
   useEffect(()=>{
     if(!follow||!data||(segmentList.current?.contains(document.activeElement)&&document.activeElement?.matches('textarea,[contenteditable]')))return;
     const active=filtered.findIndex(({segment})=>time>=segment.start&&time<segment.end);if(active<0)return;

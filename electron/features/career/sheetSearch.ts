@@ -1,3 +1,4 @@
+import { searchTerms } from "../../../shared/search";
 import { randomInt, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { quotedTab } from "./sheetTabs";
@@ -10,6 +11,7 @@ export function jobSearchFormula(
   sources: SearchSource[],
   offset: number,
   limit: number,
+  termCount = 1,
 ) {
   const arrays = sources.map(({ title, rowCount }, index) => {
     const range = (column: string) =>
@@ -17,7 +19,11 @@ export function jobSearchFormula(
     const text = ["C", "D", "G", "E"]
       .map((c) => `IFERROR(${range(c)},"")`)
       .join('&" "&');
-    return `IFERROR(FILTER(HSTACK(ROW(${range("E")})*0+${index + 1},ROW(${range("E")})),${range("E")}<>"",ISNUMBER(FIND(LOWER($B$1),LOWER(${text})))),HSTACK(0,0))`;
+    const conditions = Array.from(
+      { length: termCount },
+      (_, i) => `ISNUMBER(FIND(LOWER($D$${i + 1}),LOWER(${text})))`,
+    ).join(",");
+    return `IFERROR(FILTER(HSTACK(ROW(${range("E")})*0+${index + 1},ROW(${range("E")})),${range("E")}<>"",${conditions}),HSTACK(0,0))`;
   });
   return `=ARRAYFORMULA(IFERROR(QUERY(VSTACK(${arrays.join(",")}),"select Col1, Col2 where Col2 > 0 order by Col1, Col2 desc limit ${limit + 1} offset ${offset}",0),HSTACK(0,0)))`;
 }
@@ -53,6 +59,7 @@ export async function searchSheetPositions(options: {
   );
   let sheet = randomInt(1, 2_000_000_000);
   while (existing.has(sheet)) sheet = randomInt(1, 2_000_000_000);
+  const terms = searchTerms(query);
   let created = false;
   try {
     trace(
@@ -70,30 +77,44 @@ export async function searchSheetPositions(options: {
                 sheetId: sheet,
                 title,
                 hidden: true,
-                gridProperties: { rowCount: limit + 3, columnCount: 2 },
+                gridProperties: {
+                  rowCount: Math.max(limit + 3, terms.length),
+                  columnCount: 4,
+                },
               },
             },
           },
           {
             updateCells: {
               start: { sheetId: sheet, rowIndex: 0, columnIndex: 0 },
-              rows: [
-                {
+              rows: Array.from(
+                { length: Math.max(2, terms.length) },
+                (_, row) => ({
                   values: [
-                    { userEnteredValue: { stringValue: "Workfolio search" } },
-                    { userEnteredValue: { stringValue: query } },
+                    row === 0
+                      ? {
+                          userEnteredValue: { stringValue: "Workfolio search" },
+                        }
+                      : row === 1
+                        ? {
+                            userEnteredValue: {
+                              formulaValue: jobSearchFormula(
+                                sources,
+                                offset,
+                                limit,
+                                terms.length,
+                              ),
+                            },
+                          }
+                        : {},
+                    {},
+                    {},
+                    terms[row] === undefined
+                      ? {}
+                      : { userEnteredValue: { stringValue: terms[row] } },
                   ],
-                },
-                {
-                  values: [
-                    {
-                      userEnteredValue: {
-                        formulaValue: jobSearchFormula(sources, offset, limit),
-                      },
-                    },
-                  ],
-                },
-              ],
+                }),
+              ),
               fields: "userEnteredValue",
             },
           },

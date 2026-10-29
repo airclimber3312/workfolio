@@ -2705,7 +2705,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     ).toHaveCount(0);
     await page
       .getByRole("textbox", { name: "Search Google Sheet jobs", exact: true })
-      .fill("GLOBAL_SEARCH_ONLY");
+      .fill("only GLOBAL_SEARCH");
     await globalSearch.check();
     await expect(page.getByLabel("Job date", { exact: true })).toBeDisabled();
     await expect(page.locator(".native-job-table")).toHaveCount(0);
@@ -2782,12 +2782,16 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.getByRole("checkbox", {name: "Search across all dates", exact: true})).toBeChecked();
     await page.getByRole("navigation").getByRole("button", {name: "Settings", exact: true}).click();
     await page.getByRole("navigation", {name: "Settings sections"}).getByRole("button", {name: "AI", exact: true}).click();
-    const concurrency = page.getByRole("combobox", {name: "Concurrent career generation tasks", exact: true});
+    const concurrency = page.getByRole("spinbutton", {name: "Concurrent career generation tasks", exact: true});
     await expect(concurrency).toHaveValue("30");
-    await concurrency.selectOption("10");
+    await concurrency.fill("37");
     await page.getByRole("button", {name: "Save Poe settings", exact: true}).click();
-    await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(10);
-    await concurrency.selectOption("30");
+    await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(37);
+    for (const invalid of ["", "0", "51", "2.5"]) {
+      await concurrency.fill(invalid);
+      await expect(page.getByRole("button", {name: "Save Poe settings", exact: true})).toBeDisabled();
+    }
+    await concurrency.fill("30");
     await page.getByRole("button", {name: "Save Poe settings", exact: true}).click();
     await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(30);
     await page.getByRole("navigation").getByRole("button", {name:"Profiles & applications",exact:true}).click();
@@ -2890,6 +2894,26 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       return {alpha,beta};
     });
     await page.getByRole("checkbox",{name:"Select all profiles",exact:true}).check();
+    for(const name of ["Search across all dates","Failed jobs only"]){const item=page.getByRole("checkbox",{name,exact:true});if(await item.isChecked())await item.uncheck();}
+    await page.getByLabel("Batch date",{exact:true}).fill("2026-10-24");
+    await page.getByRole("button",{name:"Refresh selected date",exact:true}).click();
+    await page.getByRole("textbox",{name:"Search Google Sheet jobs",exact:true}).fill("scope-");
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-beta"]')).toBeVisible();
+    expect(await page.locator(".career-profile-link-filter").evaluate(el => ({
+      margin: getComputedStyle(el).marginTop, padding: getComputedStyle(el).paddingTop,
+      height: el.getBoundingClientRect().height,
+    }))).toMatchObject({margin:"0px",padding:"0px"});
+    await page.getByLabel("Filter links by profile",{exact:true}).click();
+    await page.getByRole("checkbox",{name:"Show links for Beta bids",exact:true}).uncheck();
+    await expect(page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true})).toBeChecked();
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-alpha"]')).toBeVisible();
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-beta"]')).toHaveCount(0);
+    await page.screenshot({path:path.join(root,"profile-link-multiselect.png"),fullPage:true});
+    await page.getByRole("checkbox",{name:"All included profiles",exact:true}).check();
+    await page.getByLabel("Filter links by profile",{exact:true}).click();
+    await page.getByRole("textbox",{name:"Search Google Sheet jobs",exact:true}).fill("alpha scope");
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-alpha"]')).toBeVisible();
+    await expect(page.locator('.native-job-table a[href="https://example.com/scope-beta"]')).toHaveCount(0);
     await page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true}).uncheck();
     for(const name of ["Search across all dates","Failed jobs only"]){const item=page.getByRole("checkbox",{name,exact:true});if(await item.isChecked())await item.uncheck();}
     await page.getByLabel("Batch date",{exact:true}).fill("2026-10-24");
