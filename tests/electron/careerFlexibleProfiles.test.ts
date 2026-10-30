@@ -532,3 +532,62 @@ it("persists hidden built-in/custom fields without deleting values or disabling 
   expect(selectedAiInputs(p, app(p.id), "documents").profile).toMatchObject({ phone: "555-0123", customInfo: "Saved custom value" });
   expect(getProfileFields(profile()).every(f => !f.hidden)).toBe(true);
 });
+
+
+it("defaults new and legacy profiles to Citizen and East Asian with detailed ethnicity choices and Info sync enabled", () => {
+  for(const raw of [{}, {ethnicity:undefined,citizenship:undefined}, {ethnicity:"Asian"}, {ethnicity:""}, {ethnicity:" asian ",citizenship:""}]) {
+    const p=profileSchema.parse({...profile(),...raw});
+    expect(p.ethnicity).toBe("East Asian");
+    expect(p.citizenship).toBe("Citizen");
+    const fields=getProfileFields(p);
+    expect(fields.find(f=>f.key==="citizenship")).toMatchObject({tab:"Identity",type:"text",sync:true,sheetLabel:"Citizenship"});
+    expect(fields.find(f=>f.key==="ethnicity")?.options).toEqual(expect.arrayContaining(["East Asian","South Asian","Southeast Asian","Central Asian","West Asian"]));
+    const rows=configuredInfoRows(p,privateSchema.parse({}),p,[]);
+    expect(rows).toContainEqual(["Citizenship","Citizen"]);
+    expect(rows).toContainEqual(["Ethnicity","East Asian"]);
+  }
+});
+it("preserves specific citizenship and ethnicity choices, and respects per-field sync settings", () => {
+  const p=profileSchema.parse({...profile(),citizenship:"Permanent resident",ethnicity:"South Asian",fieldDefinitions:defaultProfileFields.map(f=>({...f,sync:!["citizenship","ethnicity"].includes(f.key)&&f.sync}))});
+  expect(p.citizenship).toBe("Permanent resident");
+  expect(p.ethnicity).toBe("South Asian");
+  const rows=configuredInfoRows(p,privateSchema.parse({}),p,[]);
+  expect(rows.some(row=>["Citizenship","Ethnicity"].includes(row[0]))).toBe(false);
+  expect(profileTemplateValues(p)).toMatchObject({citizenship:"Permanent resident"});
+  expect(aiRequestSettings(p).documents.inputs).not.toContain("profile.citizenship");
+});
+it("migrates an existing custom citizenship field without duplicate keys or losing its saved value and sync choice", () => {
+  const p=profileSchema.parse({...profile(),citizenship:undefined,extraFields:{citizenship:"Permanent resident"},fieldDefinitions:[...defaultProfileFields.filter(f=>f.key!=="citizenship"),{key:"citizenship",label:"My citizenship",tab:"Identity",type:"text",source:"custom",sync:false,sheetLabel:"Citizenship"}]});
+  expect(p.citizenship).toBe("Permanent resident");
+  expect(p.extraFields.citizenship).toBeUndefined();
+  expect(getProfileFields(p).filter(f=>f.key==="citizenship")).toHaveLength(1);
+  expect(getProfileFields(p).find(f=>f.key==="citizenship")).toMatchObject({source:"profile",sync:false});
+});
+
+
+it("places Citizenship immediately before MVR for new and existing profiles while keeping later manual reordering", () => {
+  const legacyFields=defaultProfileFields.filter(f=>f.key!=="citizenship");
+  legacyFields.splice(legacyFields.findIndex(f=>f.key==="ethnicity"),0,defaultProfileFields.find(f=>f.key==="citizenship")!);
+  const legacy=profileSchema.parse({...profile(),profileLayoutVersion:undefined,fieldDefinitions:legacyFields});
+  for(const p of [profile(),legacy]) {
+    const fields=getProfileFields(p), mvr=fields.findIndex(f=>f.key==="mvr");
+    expect(fields[mvr-1].key).toBe("citizenship");
+  }
+  const edited=getProfileFields(legacy);
+  const citizen=edited.splice(edited.findIndex(f=>f.key==="citizenship"),1)[0];
+  edited.splice(edited.findIndex(f=>f.key==="ethnicity"),0,citizen);
+  const saved=profileSchema.parse({...legacy,fieldDefinitions:edited});
+  expect(getProfileFields(saved).findIndex(f=>f.key==="citizenship")).toBeLessThan(getProfileFields(saved).findIndex(f=>f.key==="ethnicity"));
+});
+it("adds County to existing address layouts with Info syncing enabled and preserves its value through sheet import", () => {
+  const p=profileSchema.parse({...profile(),county:"San Mateo County",fieldDefinitions:defaultProfileFields.filter(f=>f.key!=="county")});
+  const fields=getProfileFields(p),county=fields.find(f=>f.key==="county")!;
+  expect(county).toMatchObject({tab:"Contact",type:"text",sheetLabel:"County",sync:true});
+  expect(fields.indexOf(county)).toBeLessThan(fields.findIndex(f=>f.key==="state"));
+  expect(configuredInfoRows(p,privateSchema.parse({}),p,[])).toContainEqual(["County","San Mateo County"]);
+  expect(readConfiguredInfo(p,privateSchema.parse({}),[["County:","Cook County"]]).profile.county).toBe("Cook County");
+  expect(profileTemplateValues(p).county).toBe("San Mateo County");
+  const legacy=profileSchema.parse({...profile(),county:undefined,extraFields:{county:"Cook County"},fieldDefinitions:[...defaultProfileFields.filter(f=>f.key!=="county"),{key:"county",label:"County",tab:"Contact",type:"text",source:"custom",sync:true,sheetLabel:"County"}]});
+  expect(legacy.county).toBe("Cook County");
+  expect(getProfileFields(legacy).filter(f=>f.key==="county")).toHaveLength(1);
+});

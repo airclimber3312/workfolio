@@ -96,6 +96,7 @@ export const defaultProfileFields: ProfileField[] = [
   field("github", "GitHub URL", "Contact", "url", "Github Link"),
   field("street", "Street address", "Contact", "text", "Street Address"),
   field("city", "City", "Contact", "text", "City", ["City, state"]),
+  field("county", "County", "Contact", "text", "County"),
   field("state", "State", "Contact", "text", "State"),
   field("postalCode", "Postal code", "Contact", "text", "Postal Code"),
   field("country", "Country", "Contact", "country"),
@@ -122,7 +123,13 @@ export const defaultProfileFields: ProfileField[] = [
     [],
     "profile",
     [
-      "Asian",
+      "East Asian",
+      "South Asian",
+      "Southeast Asian",
+      "Central Asian",
+      "West Asian",
+      "Asian (other)",
+      "Middle Eastern or North African",
       "Black or African American",
       "Hispanic or Latino",
       "White",
@@ -180,6 +187,7 @@ export const defaultProfileFields: ProfileField[] = [
     [],
     "private",
   ),
+  field("citizenship", "Citizenship", "Identity", "text", "Citizenship", ["Citizenship status"]),
   field("mvr", "MVR information", "Identity", "textarea", "", [], "private"),
   {
     ...field(
@@ -254,8 +262,13 @@ export function canonicalProfileFields(
     );
     return builtin ? { ...builtin, sync: f.sync, hidden: f.hidden ?? false } : f;
   });
-  for (const builtin of defaultProfileFields)
-    if (!result.some((f) => f.key === builtin.key)) result.push({ ...builtin });
+  for (const builtin of defaultProfileFields) {
+    if (result.some((f) => f.key === builtin.key)) continue;
+    const anchor = builtin.key === "county" ? "state" : builtin.key === "citizenship" ? "mvr" : "";
+    const at = anchor ? result.findIndex(f => f.key === anchor) : -1;
+    if (at >= 0) result.splice(at, 0, { ...builtin });
+    else result.push({ ...builtin });
+  }
   return result;
 }
 export const profileFieldsSchema = z

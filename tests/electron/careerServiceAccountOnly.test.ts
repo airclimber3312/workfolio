@@ -271,7 +271,7 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
     });
   const info = vi
     .spyOn(NativeCareerSheets.prototype, "readInfo")
-    .mockResolvedValue([["Ethnicity:", "Asian"]]);
+    .mockResolvedValue([["Ethnicity:", "East Asian"], ["Citizenship", "Citizen"], ["County", ""]]);
   const refreshInfo = vi
     .spyOn(NativeCareerSheets.prototype, "refreshTab")
     .mockResolvedValue(0);
@@ -347,7 +347,7 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
   }
 });
 
-it("reconciles unchanged ethnicity on every explicit profile save without rewriting matching values", async () => {
+it("reconciles unchanged ethnicity and citizenship on every explicit profile save without rewriting matching values", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-ethnicity-")),
     db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db),
@@ -383,15 +383,21 @@ it("reconciles unchanged ethnicity on every explicit profile save without rewrit
     expect(read).toHaveBeenCalledWith(p.id, true);
     expect(rows).toEqual([
       ["Name:", "Name in Sheet"],
-      ["Ethnicity:", "Asian"],
+      ["Ethnicity:", "East Asian"],
+      ["Citizenship", "Citizen"],
+      ["County", ""],
     ]);
     expect(write).toHaveBeenCalledTimes(1);
     await handlers.get("career:profile:save")!(repo.profile(p.id));
     expect(write).toHaveBeenCalledTimes(1);
     rows[1][1] = "Hispanic or Latino";
     await handlers.get("career:profile:save")!(repo.profile(p.id));
-    expect(rows[1][1]).toBe("Asian");
+    expect(rows[1][1]).toBe("East Asian");
     expect(write).toHaveBeenCalledTimes(2);
+    rows[2][1] = "";
+    await handlers.get("career:profile:save")!(repo.profile(p.id));
+    expect(rows[2][1]).toBe("Citizen");
+    expect(write).toHaveBeenCalledTimes(3);
   } finally {
     read.mockRestore();
     write.mockRestore();

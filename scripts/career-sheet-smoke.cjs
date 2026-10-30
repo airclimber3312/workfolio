@@ -1721,8 +1721,15 @@ const { defaults } = require("../dist-electron/shared/schema.js");
 
     await expect(page.getByLabel("Sex", { exact: true })).toHaveValue("Male");
     await expect(page.getByLabel("Ethnicity", { exact: true })).toHaveValue(
-      "Asian",
+      "East Asian",
     );
+    await expect(page.getByLabel("Citizenship", { exact: true })).toHaveValue("Citizen");
+    for (const choice of ["East Asian", "South Asian", "Southeast Asian", "Central Asian", "West Asian"])
+      await expect(page.getByLabel("Ethnicity", { exact: true }).getByRole("option", {name:choice,exact:true})).toHaveCount(1);
+    const citizenBox=await page.getByLabel("Citizenship", {exact:true}).boundingBox();
+    const mvrBox=await page.getByLabel("MVR information", {exact:true}).boundingBox();
+    expect(citizenBox.y).toBeLessThan(mvrBox.y);
+    await page.screenshot({path:path.join(root,"identity-citizenship-ethnicity.png"),fullPage:true});
     await expect(
       page.getByLabel("Date of birth", { exact: true }),
     ).toHaveAttribute("type", "date");
@@ -2746,13 +2753,14 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.locator(".native-job-table")).toHaveCount(0);
     await globalSearch.uncheck();
     await expect(page.getByLabel("Job date", { exact: true })).toBeEnabled();
-    await app.evaluate(() => globalThis.sheetFixture.transport.mutate("Beta", tables => {tables["Beta - Info"].find(row => row[0] === "Ethnicity:")[1] = "";}));
+    await app.evaluate(() => globalThis.sheetFixture.transport.mutate("Beta", tables => {tables["Beta - Info"].find(row => row[0] === "Ethnicity:")[1] = "";tables["Beta - Info"].find(row => row[0] === "Citizenship")[1] = "";}));
     await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Profile",exact:true}).click();
     await page.getByRole("button", {name:"Identity",exact:true}).click();
     await page.getByLabel("Enable profile editing", {exact:true}).check();
     await expect(page.getByRole("button", {name:"Save profile",exact:true})).toBeEnabled();
     await page.getByRole("button", {name:"Save profile",exact:true}).click();
-    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row => row[0] === "Ethnicity:")[1])).toBe("Asian");
+    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row => row[0] === "Ethnicity:")[1])).toBe("East Asian");
+    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row => row[0] === "Citizenship")[1])).toBe("Citizen");
     await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Links",exact:true}).click();
     const invalidRemoval = page.getByRole("checkbox", {name: "Remove Not Valid jobs", exact: true});
     await expect(invalidRemoval).toBeChecked();
@@ -3064,9 +3072,11 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.getByRole("checkbox",{name:"Show Phone in profile",exact:true}).uncheck();
     await page.getByRole("button",{name:"Contact",exact:true}).click();
     await expect(page.getByRole("textbox",{name:"Phone",exact:true})).toHaveCount(0);
+    await page.getByLabel("County",{exact:true}).fill("San Mateo County");
     await page.getByRole("button",{name:"Save profile",exact:true}).click();
     await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
     expect(await page.evaluate(async()=> (await window.desktop.careerSnapshot()).profiles.find(p=>p.sheetId==="Beta").fieldDefinitions.find(f=>f.key==="phone").hidden)).toBe(true);
+    expect(await app.evaluate(()=>globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row=>row[0]==="County")?.[1])).toBe("San Mateo County");
     await page.getByLabel("Enable profile editing",{exact:true}).check();
     await page.getByRole("button",{name:"Field setup",exact:true}).click();
     await page.getByRole("checkbox",{name:"Show Phone in profile",exact:true}).check();

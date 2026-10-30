@@ -2,7 +2,7 @@ import { GenerationSheetProtection } from "./sheetProtection";
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
 import { careerReadiness } from "../../../shared/careerReadiness";
 import { aiRequestSettings, selectedAiInputs } from "../../../shared/careerAIRequest";
-import { fieldSheetValue, getProfileFields } from "../../../shared/careerProfileFields";
+import { fieldSheetValue, getProfileFields, normalizeInfoLabel } from "../../../shared/careerProfileFields";
 import { profileTimezoneForSheet } from "../../../shared/careerTimezones";
 import { careerJobPreferencesSchema } from "../../../shared/careerJobPreferences";
 import { careerResponseLogger } from "./responseLog";
@@ -47,6 +47,7 @@ import {
   applicationSchema,
   privateSchema,
   type CareerApplication,
+  type CareerProfile,
   type SheetActionResult,
 } from "../../../shared/career";
 import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
@@ -86,6 +87,20 @@ const uuid = z.string().uuid(),
         .max(6),
     )
     .max(50000);
+
+/** Reconcile default synced fields on legacy saves, even without value edits. */
+function defaultInfoRows(profile: CareerProfile, rows: string[][]) {
+  const result = rows.map(row => [...row]);
+  for (const key of ["citizenship", "ethnicity", "county"] as const) {
+    const field = getProfileFields(profile).find(f => f.key === key);
+    if (!field?.sync) continue;
+    const labels = [field.sheetLabel || field.label, ...field.aliases].map(normalizeInfoLabel);
+    const matches = result.filter(row => labels.includes(normalizeInfoLabel(row[0])));
+    if (matches.length) for (const row of matches) row[1] = profile[key];
+    else result.push([field.sheetLabel || field.label, profile[key]]);
+  }
+  return result;
+}
 
 export function registerCareer(
   handle: Handle,
@@ -451,6 +466,7 @@ export function registerCareer(
           streetaddress: "street",
           city: "city",
           state: "state",
+          county: "county",
           postalcode: "postalCode",
           linkedinprofile: "linkedin",
           githublink: "github",
@@ -462,6 +478,8 @@ export function registerCareer(
           noticeperiod: "noticePeriod",
           bidprompt: "bidPrompt",
           ethnicity: "ethnicity",
+          citizenship: "citizenship",
+          citizenshipstatus: "citizenship",
           summary: "summary",
           experience: "experience",
           skills: "skills",
@@ -469,7 +487,7 @@ export function registerCareer(
         const keys = Object.keys(fields).filter(
           (k) =>
             (getProfileFields(p).find(f=>f.key===fields[k])?.sync??true) &&
-            (k === "ethnicity" ||
+            (["ethnicity", "citizenship", "citizenshipstatus", "county"].includes(k) ||
             JSON.stringify(p[fields[k]]) !== JSON.stringify(old[fields[k]])),
         );
         const previousSecret = repo.privateProfile(p.id);
@@ -520,8 +538,9 @@ export function registerCareer(
                       : values[key];
             }
           }
-          if (JSON.stringify(rows) !== JSON.stringify(expected))
-            await sheets.writeInfo(p.id, rows, expected, p.birthdaySyncFormat);
+          const syncedRows = defaultInfoRows(p, rows);
+          if (JSON.stringify(syncedRows) !== JSON.stringify(expected))
+            await sheets.writeInfo(p.id, syncedRows, expected, p.birthdaySyncFormat);
         }
       }
       repo.saveProfile(p, secret);
@@ -544,12 +563,7 @@ export function registerCareer(
             return repo.profile(p.id);
           }
           const info = await sheets.readInfo(p.id, true);
-          const rows = info.map((row) =>
-            (row[0] || "").toLowerCase().replace(/[^a-z0-9]/g, "") ===
-            "ethnicity"
-              ? [row[0], p.ethnicity]
-              : [...row],
-          );
+          const rows = defaultInfoRows(p, info);
           if (JSON.stringify(rows) !== JSON.stringify(info))
             await sheets.writeInfo(p.id, rows, info, p.birthdaySyncFormat);
           else await sheets.refreshTab(p.id, "Info");

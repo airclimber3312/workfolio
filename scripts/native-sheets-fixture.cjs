@@ -26,6 +26,7 @@ class NativeSheetsFixture {
       version: 1,
       protectedRanges: [],
       namedRanges: [],
+      conditionalFormats: Object.fromEntries(Object.keys(tables).map(title => [title, []])),
       tables,
       red: Object.fromEntries(
         Object.entries(red).map(([title, rows]) => [title, new Set(rows)]),
@@ -155,12 +156,25 @@ class NativeSheetsFixture {
           rowCounts: file.rowCounts,
           protectedRanges: file.protectedRanges,
           namedRanges: file.namedRanges,
+          conditionalFormats: file.conditionalFormats,
         }),
         redBackup = Object.fromEntries(
           Object.entries(file.red).map(([t, r]) => [t, new Set(r)]),
         );
       try {
         for (const request of body.requests) {
+          if (request.deleteConditionalFormatRule || request.addConditionalFormatRule) {
+            const change = request.deleteConditionalFormatRule || request.addConditionalFormatRule;
+            const sheetId = request.deleteConditionalFormatRule ? change.sheetId : change.rule.ranges[0].sheetId;
+            const title = Object.keys(file.ids).find(t => file.ids[t] === sheetId);
+            const rules = file.conditionalFormats[title] ||= [];
+            if (request.deleteConditionalFormatRule) {
+              if (change.index < 0 || change.index >= rules.length) throw Error("Invalid rule index");
+              rules.splice(change.index, 1);
+            } else rules.splice(change.index, 0, clone(change.rule));
+            continue;
+          }
+
           if (request.updateNamedRange) {
             const change = request.updateNamedRange;
             const named = file.namedRanges.find(n => n.namedRangeId === change.namedRange.namedRangeId);
@@ -435,6 +449,7 @@ class NativeSheetsFixture {
     return {
       ...(parsed.searchParams.get("fields")?.includes("namedRanges") ? {namedRanges: clone(file.namedRanges)} : {}),
       sheets: Object.keys(file.tables).map((title) => ({
+        ...(parsed.searchParams.get("fields")?.includes("conditionalFormats") ? {conditionalFormats: clone(file.conditionalFormats[title] || [])} : {}),
         ...(parsed.searchParams.get("fields")?.includes("protectedRanges") ? {
           protectedRanges: file.protectedRanges.filter(range => range.range.sheetId === file.ids[title]),
         } : {}),

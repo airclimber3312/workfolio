@@ -105,13 +105,33 @@ export const templateFieldSchema = z.object({
 export const profileSchema = z.preprocess((value)=>{
   if(!value||typeof value!=="object"||Array.isArray(value))return value;
   const raw=value as Record<string,any>;
-  if(!Array.isArray(raw.templateFields))return raw;
-  const names=["firstName","middleName","lastName"];
   const migrated={...raw};
-  for(const key of names)if(migrated[key]===undefined){const field=raw.templateFields.find((f:any)=>f?.key===key);if(field)migrated[key]=field.value;}
-  migrated.templateFields=raw.templateFields.filter((f:any)=>!names.includes(f?.key));
+  for (const key of ["citizenship", "county"]) {
+    if (Array.isArray(migrated.fieldDefinitions) && migrated.fieldDefinitions.some((f:any)=>f?.key===key&&f.source==="custom")) {
+      migrated[key] ??= raw.extraFields?.[key];
+      migrated.fieldDefinitions=migrated.fieldDefinitions.map((f:any)=>f?.key===key?{...f,source:"profile",private:false}:f);
+      migrated.extraFields={...migrated.extraFields};
+      delete migrated.extraFields[key];
+    }
+  }
+  // Apply the requested layout once; subsequent Field setup reordering remains editable.
+  if (!raw.profileLayoutVersion && Array.isArray(migrated.fieldDefinitions)) {
+    const fields=[...migrated.fieldDefinitions];
+    const citizen=fields.findIndex((f:any)=>f?.key==="citizenship");
+    if(citizen>=0&&fields.some((f:any)=>f?.key==="mvr")) {
+      const [field]=fields.splice(citizen,1);
+      fields.splice(fields.findIndex((f:any)=>f?.key==="mvr"),0,field);
+    }
+    migrated.fieldDefinitions=fields;
+  }
+  if(Array.isArray(raw.templateFields)) {
+    const names=["firstName","middleName","lastName","county"];
+    for(const key of names)if(migrated[key]===undefined){const field=raw.templateFields.find((f:any)=>f?.key===key);if(field)migrated[key]=field.value;}
+    migrated.templateFields=raw.templateFields.filter((f:any)=>!names.includes(f?.key));
+  }
   return migrated;
 },z.object({
+  profileLayoutVersion: z.literal(1).default(1),
   fieldDefinitions: profileFieldsSchema.optional(),
   extraFields: extraFieldValuesSchema.default({}),
   aiRequests: aiRequestsSchema.optional(),
@@ -172,10 +192,13 @@ export const profileSchema = z.preprocess((value)=>{
   linkedin: linkText.default(""),
   github: linkText.default(""),
   sex: short.default("Male"),
-  ethnicity: short.default("Asian"),
+  ethnicity: short.default("East Asian").transform(value =>
+    !value || /^asian$/i.test(value) ? "East Asian" : value),
+  citizenship: short.default("Citizen").transform(value => value || "Citizen"),
   country: short.default("US"),
   street: short.default(""),
   city: short.default(""),
+  county: short.default(""),
   state: short.default(""),
   postalCode: short.default(""),
   timezone: short.default("America/Los_Angeles").transform(normalizeProfileTimezone),

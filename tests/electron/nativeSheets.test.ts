@@ -3225,3 +3225,87 @@ it("repairs named company ranges on profile blacklist saves, including saves wit
   expect(file.namedRanges[0].name).toBe(original.name);
   expect(f.tables[title][2][0]).toBe("Shared Co");
 });
+
+
+function blacklistFormattingFixture() {
+  const f=fixture(), file=f.transport.files["native-sheet"], links=f.names[2];
+  file.namedRanges=[{namedRangeId:"company-list",name:"CompanyBlacklist",range:{sheetId:file.ids[f.names[1]],startRowIndex:2,endRowIndex:3,startColumnIndex:0,endColumnIndex:1}}];
+  const rule=(formula:string,title=links)=>({ranges:[{sheetId:file.ids[title],startRowIndex:2,endRowIndex:100,startColumnIndex:4,endColumnIndex:5}],booleanRule:{condition:{type:"CUSTOM_FORMULA",values:[{userEnteredValue:formula}]},format:{backgroundColor:{red:1},textFormat:{strikethrough:true}}}});
+  file.conditionalFormats[links]=[
+    rule('=$G3="Python"'),
+    rule('=COUNTIF(INDIRECT("CompanyBlacklist"),$D3)>0'),
+    rule('=COUNTIF(CompanyBlacklistExtra,$D3)>0'),
+    rule('=COUNTIF(companyblacklist,$D3)>0'),
+  ];
+  file.conditionalFormats["O'Neil - Links - old"]=[rule('=COUNTIF(CompanyBlacklist,$D3)>0',"O'Neil - Links - old")];
+  file.conditionalFormats[f.names[3]]=[rule('=$B3="Example"',f.names[3])];
+  return {...f,file,links};
+}
+it.each(["shared","profile"])("reapplies only dependent conditional rules after the %s blacklist values are saved, preserving order and formatting", async mode => {
+  const f=blacklistFormattingFixture(), before=structuredClone(f.file.conditionalFormats);
+  if (mode==="shared") await f.service.writeCommon(f.p.id,["New company"]);
+  else {
+    const expected=await f.service.readBlacklist(f.p.id), rows=structuredClone(expected);
+    rows[2][2]="New profile company";
+    await f.service.writeBlacklist(f.p.id,rows,expected);
+  }
+  expect(f.file.conditionalFormats).toEqual(before);
+  const ruleWrites=f.request.mock.calls.filter(c=>c[3]?.requests?.some((r:any)=>r.deleteConditionalFormatRule));
+  expect(ruleWrites).toHaveLength(1);
+  const requests=ruleWrites[0][3].requests;
+  expect(requests.filter((r:any)=>r.deleteConditionalFormatRule).map((r:any)=>r.deleteConditionalFormatRule)).toEqual([
+    {sheetId:f.file.ids[f.links],index:1},
+    {sheetId:f.file.ids[f.links],index:3},
+    {sheetId:f.file.ids["O'Neil - Links - old"],index:0},
+  ]);
+  expect(requests[1].addConditionalFormatRule.rule).toEqual(before[f.links][1]);
+  const rulesAt=f.request.mock.calls.indexOf(ruleWrites[0]);
+  const valuesAt=f.request.mock.calls.findIndex(c=>c[1].includes("/values:batchUpdate"));
+  expect(rulesAt).toBeGreaterThan(valuesAt);
+  expect(ruleWrites[0][4]).toBe(false);
+});
+it("refreshes dependent rules again when named ranges are already open-ended, including a save with unchanged profile values", async () => {
+  const f=blacklistFormattingFixture();
+  delete f.file.namedRanges[0].range.endRowIndex;
+  const expected=await f.service.readBlacklist(f.p.id);
+  await f.service.writeBlacklist(f.p.id,expected,expected);
+  expect(f.request.mock.calls.some(c=>c[3]?.requests?.some((r:any)=>r.updateNamedRange))).toBe(false);
+  expect(f.request.mock.calls.some(c=>c[3]?.requests?.some((r:any)=>r.addConditionalFormatRule))).toBe(true);
+});
+it("keeps rule changes made during the blacklist save by fetching the latest conditional rules after writing values", async () => {
+  const f=blacklistFormattingFixture();
+  f.request.mockImplementation(async (...args)=>{
+    const result=await f.transport.request(...args);
+    if(args[1].includes("/values:batchUpdate")) {
+      f.file.conditionalFormats[f.links][1].booleanRule.format.textFormat.bold=true;
+      f.file.conditionalFormats[f.links][1].ranges[0].endRowIndex=500;
+    }
+    return result;
+  });
+  await f.service.writeCommon(f.p.id,["New company"]);
+  expect(f.file.conditionalFormats[f.links][1].booleanRule.format.textFormat.bold).toBe(true);
+  expect(f.file.conditionalFormats[f.links][1].ranges[0].endRowIndex).toBe(500);
+});
+it("reports formatting refresh failure separately after saving blacklist data without losing the existing rules", async () => {
+  const f=blacklistFormattingFixture(),before=structuredClone(f.file.conditionalFormats);
+  f.request.mockImplementation(async(...args)=>{
+    if(args[3]?.requests?.some((r:any)=>r.addConditionalFormatRule)) throw new Error("HTTP 503");
+    return f.transport.request(...args);
+  });
+  await expect(f.service.writeCommon(f.p.id,["Saved company"])).rejects.toThrow("Blacklist saved, but refreshing its conditional formatting failed: HTTP 503");
+  expect(f.tables[f.names[1]][2][0]).toBe("Saved company");
+  expect(f.file.conditionalFormats).toEqual(before);
+});
+
+
+it("syncs default citizenship and detailed ethnicity into Info for configured profiles without requiring value changes", async () => {
+  const f=fixture();
+  const p=f.repo.saveProfile({...f.p,fieldDefinitions:defaultProfileFields});
+  const secret=f.repo.privateProfile(p.id);
+  await f.service.syncConfiguredInfo(p.id,p,secret,p);
+  expect(f.tables[f.names[3]]).toContainEqual(["Citizenship","Citizen"]);
+  expect(f.tables[f.names[3]]).toContainEqual(["Ethnicity","East Asian"]);
+  const writes=f.request.mock.calls.filter(c=>c[1].includes("/values:batchUpdate")).length;
+  await f.service.syncConfiguredInfo(p.id,p,secret,p);
+  expect(f.request.mock.calls.filter(c=>c[1].includes("/values:batchUpdate")).length).toBe(writes);
+});

@@ -3275,17 +3275,24 @@ export class NativeCareerSheets {
     await this.readIsolatedTab(id, "Blacklist");
     return this.cache.editor(id, this.sheet(id), "Blacklist") || [];
   }
+  private blacklistCompanyNamedRanges(id: string): any[] {
+    const context = this.context(id);
+    const property = this.property(id, context.names.Blacklist);
+    return (context.metadata.namedRanges || []).filter((named: any) => {
+      const range = named.range;
+      return named.namedRangeId && range?.sheetId === property.sheetId &&
+        (range.startRowIndex || 0) <= 2 &&
+        (range.endRowIndex === undefined || range.endRowIndex > 2) &&
+        (range.startColumnIndex || 0) >= 0 && range.endColumnIndex <= 3 &&
+        range.endColumnIndex > (range.startColumnIndex || 0);
+    });
+  }
   /** Company-list names stay valid as either the list or sheet grid grows. */
   private async prepareBlacklistWrite(id: string, neededRows: number) {
     const context = this.context(id);
     const property = this.property(id, context.names.Blacklist);
-    const namedRanges = (context.metadata.namedRanges || []).filter((named: any) => {
-      const range = named.range;
-      return named.namedRangeId && range?.sheetId === property.sheetId &&
-        (range.startRowIndex || 0) <= 2 && range.endRowIndex > 2 &&
-        (range.startColumnIndex || 0) >= 0 && range.endColumnIndex <= 3 &&
-        range.endColumnIndex > (range.startColumnIndex || 0);
-    });
+    const namedRanges = this.blacklistCompanyNamedRanges(id)
+      .filter(named => named.range.endRowIndex !== undefined);
     const requests: unknown[] = [];
     if (neededRows > property.gridProperties.rowCount)
       requests.push({ appendDimension: {
@@ -3303,6 +3310,43 @@ export class NativeCareerSheets {
     await this.google.request(id, this.url(id) + ":batchUpdate", "POST", { requests });
     property.gridProperties.rowCount = Math.max(property.gridProperties.rowCount, neededRows);
     for (const named of namedRanges) delete named.range.endRowIndex;
+  }
+  /** Reset dependent rules after values/names are committed, like saving them in Sheets. */
+  private async refreshBlacklistFormatting(id: string) {
+    const names = new Set(this.blacklistCompanyNamedRanges(id)
+      .filter(named => typeof named.name === "string")
+      .map(named => named.name.toLowerCase()));
+    if (!names.size) return;
+    try {
+      // Fetch current rules after the write so we preserve their latest formulas,
+      // formatting, apply-to ranges and priority rather than using an old snapshot.
+      const metadata = await this.google.request(id, this.url(id) +
+        "?fields=sheets(properties(sheetId,title),conditionalFormats)");
+      const requests: unknown[] = [], titles: string[] = [];
+      for (const sheet of metadata.sheets || []) {
+        (sheet.conditionalFormats || []).forEach((rule: any, index: number) => {
+          if (rule.booleanRule?.condition?.type !== "CUSTOM_FORMULA") return;
+          const referencesCompanyList = (rule.booleanRule.condition.values || [])
+            .some((value: any) => typeof value.userEnteredValue === "string" &&
+              (value.userEnteredValue.match(/[\p{L}\p{N}_.]+/gu) || [])
+                .some((token: string) => names.has(token.toLowerCase())));
+          if (!referencesCompanyList) return;
+          // Each pair restores the original index before handling the next rule.
+          // The atomic batch never exposes a sheet with the rule missing.
+          requests.push(
+            { deleteConditionalFormatRule: { sheetId: sheet.properties.sheetId, index } },
+            { addConditionalFormatRule: { rule, index } },
+          );
+          titles.push(sheet.properties.title);
+        });
+      }
+      if (!requests.length) return;
+      await this.google.request(id, this.url(id) + ":batchUpdate", "POST", { requests }, false);
+      this.changedLocally(id, [...new Set(titles)]);
+      this.trace(id, `reapplied ${requests.length / 2} conditional formatting rules referencing company named ranges`);
+    } catch (error) {
+      throw new Error("Blacklist saved, but refreshing its conditional formatting failed: " + (error as Error).message);
+    }
   }
   async writeBlacklist(id: string, rows: string[][], expected: string[][]) {
     const { names } = await this.editorContext(id, true),
@@ -3328,6 +3372,7 @@ export class NativeCareerSheets {
     await this.prepareBlacklistWrite(id, data.length ? rows.length : 0);
     await this.write(id, data);
     await this.refreshProfileFields(id, "Blacklist");
+    await this.refreshBlacklistFormatting(id);
   }
   async writeCommon(id: string, companies: string[], temporary?: string[]) {
     companies = uniqueCompanies(companies);
@@ -3373,6 +3418,7 @@ export class NativeCareerSheets {
       }
       this.cache.saveEditor(id, this.sheet(id), "Blacklist", editor);
     }
+    await this.refreshBlacklistFormatting(id);
   }
 
   async remove(

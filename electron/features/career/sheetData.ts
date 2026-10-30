@@ -33,6 +33,7 @@ export function importSheetTables(
       streetaddress: "street",
       city: "city",
       state: "state",
+      county: "county",
       postalcode: "postalCode",
       linkedinprofile: "linkedin",
       githublink: "github",
@@ -47,6 +48,8 @@ export function importSheetTables(
       ssn: "ssnLast4",
       bidprompt: "bidPrompt",
       ethnicity: "ethnicity",
+      citizenship: "citizenship",
+      citizenshipstatus: "citizenship",
       citystate: "city",
     },
     patch: Record<string, unknown> = {};
@@ -57,7 +60,7 @@ export function importSheetTables(
       field &&
       (!definition||definition.sync) &&
       row.length > 1 &&
-      (row[1] !== "" || !["name", "ethnicity", "timezone"].includes(field))
+      (row[1] !== "" || !["name", "ethnicity", "citizenship", "timezone"].includes(field))
     )
       patch[field] =
         field === "skills"

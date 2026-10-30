@@ -13,6 +13,7 @@ export const contactTemplateKeys = [
   "github",
   "street",
   "city",
+  "county",
   "state",
   "postalCode",
   "country",
@@ -28,6 +29,7 @@ export const automaticTemplateKeys = [
   "company",
   "jobTitle",
   "addressHistory",
+  "citizenship",
 ] as const;
 export const protectedTemplateKeys = [
   ...contactTemplateKeys,
@@ -81,6 +83,7 @@ export function profileTemplateValues(
   values.company = runtime?.company || "";
   values.jobTitle = runtime?.jobTitle || "";
   values.addressHistory = profile?.addressHistory || "";
+  values.citizenship = profile?.citizenship || "Citizen";
   for (const field of profile?.templateFields || [])
     values[field.key] = field.value;
   for (const field of getProfileFields(profile || {})) {
