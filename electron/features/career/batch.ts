@@ -28,6 +28,8 @@ export function registerCareerBatch(
   window: () => BrowserWindow,
   ops: {
     debug?: (message: string) => void;
+    protectGeneration?: (profile: string) => Promise<void>;
+    releaseProtection?: () => Promise<void>;
     unlocked: (id: string) => void;
     locked: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
     responseLogger?: (
@@ -168,6 +170,10 @@ export function registerCareerBatch(
       task.stage = "Status sync failed";
   const currentJobs = new Set<string>();
   const syncingGroups = new Set<string>();
+  const generationProfiles = () => [...new Set([
+    ...tasks.filter(t => ["salary", "tailor", "workflow"].includes(t.action) && ["Queued", "Running"].includes(t.state)).map(t => t.profileId),
+    ...(running ? [...currentJobs, ...syncingGroups].map(key => key.split(":")[0]) : []),
+  ])];
   const pendingStatus = new Map<string, Set<string>>();
   const published = new Map<string, string>();
   const desiredStatuses = new Map<
@@ -625,6 +631,10 @@ export function registerCareerBatch(
                 );
                 const context = contextFor(t.profileId, t.applicationId);
                 try {
+                  if (["salary", "tailor", "workflow"].includes(t.action) && ops.protectGeneration && repo.config().lockSheetsDuringGeneration) {
+                    progress("Checking Google Sheet protection");
+                    await ops.protectGeneration(t.profileId);
+                  }
                   const retryable = ["salary", "tailor", "workflow"].includes(
                     t.action,
                   );
@@ -1057,7 +1067,8 @@ export function registerCareerBatch(
       await flushStatuses();
       await cleanupWorkflows(true);
     } finally {
-      await flushStatuses();
+      try { await flushStatuses(); } catch (error) { stopReason = "Final status sync failed: " + (error as Error).message; }
+      try { await ops.releaseProtection?.(); } catch (error) { stopReason = (error as Error).message + ". Uncheck Protect Google Sheets during generation to retry unlocking."; }
       running = false;
       // Completed history stays visible, but must not republish over a later Sheet refresh.
       const stillActive = new Set(
@@ -1368,6 +1379,7 @@ export function registerCareerBatch(
   });
   return {
     running: () => running,
+    generationProfiles,
     active: (id: string) =>
       tasks.some(
         (t) => t.profileId === id && ["Queued", "Running"].includes(t.state),

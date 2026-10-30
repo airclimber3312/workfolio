@@ -1,3 +1,4 @@
+import { GenerationSheetProtection } from "./sheetProtection";
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
 import { careerReadiness } from "../../../shared/careerReadiness";
 import { aiRequestSettings, selectedAiInputs } from "../../../shared/careerAIRequest";
@@ -61,7 +62,7 @@ import {
   professionalData,
 } from "./poe";
 import { renderDocument, printDocument, sanitizeDocument } from "./documents";
-import { ProfileDocuments } from "./profileDocuments";
+import { ProfileDocuments, profileDocumentFilename } from "./profileDocuments";
 import { normalizeLinkedinHtml } from "./linkedinImport";
 import { normalizeTemplate } from "./templateImport";
 import { applicationRow, serializeTsv } from "./tabular";
@@ -108,6 +109,7 @@ export function registerCareer(
     sheets = new NativeCareerSheets(repo, google, { report: emitLog, debug }),
     busy = new Set<string>();
   const profileDocuments = new ProfileDocuments(repo);
+  const protections = new GenerationSheetProtection(repo, google);
   const responseLogger = careerResponseLogger(repo, emitLog);
   // Discard credentials and configuration for the removed Google-user flow.
   db.transaction(() => {
@@ -581,6 +583,18 @@ export function registerCareer(
       ),
     ),
   );
+  handle("career:profile-documents:download", async (value, documentValue) => {
+    const id = uuid.parse(value), key = uuid.parse(documentValue);
+    const doc = (await locked(id, () => profileDocuments.list(id))).find(item => item.id === key);
+    if (!doc) throw new Error("Document not found in this profile.");
+    const result = await dialog.showSaveDialog(window(), {
+      title: "Download profile document",
+      defaultPath: profileDocumentFilename(doc),
+      filters: [{ name: doc.kind === "pdf" ? "PDF document" : "HTML document", extensions: [doc.kind] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    return locked(id, () => profileDocuments.download(id, key, result.filePath!));
+  });
   handle("career:profile-documents:remove", (id, document) =>
     locked(uuid.parse(id), () =>
       profileDocuments.remove(uuid.parse(id), uuid.parse(document)),
@@ -1077,9 +1091,11 @@ export function registerCareer(
         responseLogger(id, key, "documents", 1, body, status),
     };
     try {
+      await protections.acquire(id);
       return await generationControl.run(context, () => generate(id, key));
     } finally {
       directGenerations.delete(token);
+      if (!directGenerations.size && !batch.running()) await protections.releaseAll();
     }
   });
   handle("career:drive:upload", (value) => {
@@ -1247,6 +1263,18 @@ export function registerCareer(
       return next;
     });
   });
+  handle("career:generation-lock:save", async (value) => {
+    const enabled = z.boolean().parse(value);
+    repo.saveConfig({ ...repo.config(), lockSheetsDuringGeneration: enabled });
+    if (enabled) { for (const id of new Set([...batch.generationProfiles(), ...[...directGenerations].map(key => key.split(":")[0])])) await protections.acquire(id); }
+    else {
+      try { await protections.releaseAll(); } catch (error) {
+        repo.saveConfig({ ...repo.config(), lockSheetsDuringGeneration: true });
+        throw error;
+      }
+    }
+    return enabled;
+  });
   handle("career:config", (input) => {
     if (busy.size || batch.running())
       throw new Error("Wait for profile operations to finish.");
@@ -1315,6 +1343,8 @@ export function registerCareer(
     });
   });
   const batch = registerCareerBatch(handle, repo, window, {
+    protectGeneration: id => protections.acquire(id),
+    releaseProtection: async () => { if (!directGenerations.size) await protections.releaseAll(); },
     debug,
     responseLogger,
     summary: (id) => sheets.summary(id),
@@ -1457,6 +1487,7 @@ export function registerCareer(
       ? cleanerSchema.parse(JSON.parse(String(row.data)))
       : defaultUrlCleanerRules;
   };
+  void protections.recover().catch(error => emitLog((error as Error).message, "normal"));
   handle("career:urls:rules", cleanerRules);
   handle("career:urls:rules:save", (value) => {
     const parsed = cleanerSchema.parse(value);

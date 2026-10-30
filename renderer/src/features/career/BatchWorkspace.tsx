@@ -20,7 +20,9 @@ export function BatchWorkspace({
   autoWorkflowAfterCopy = false,
   syncOnDateChange = true,
   readiness,
+  protectDuringGeneration = false,
 }: {
+  protectDuringGeneration?: boolean;
   profiles: CareerProfile[];
   applications: CareerApplication[];
   tasks: CareerBatchTask[];
@@ -42,6 +44,7 @@ export function BatchWorkspace({
   return (
     <>
       <SheetJobs
+        protectDuringGeneration={protectDuringGeneration}
         readiness={readiness}
         profiles={profiles}
         applications={applications}

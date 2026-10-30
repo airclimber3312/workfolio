@@ -33,7 +33,9 @@ export function SheetJobs({
   batchAutoWorkflowAfterCopy = false,
   syncOnDateChange = true,
   readiness,
+  protectDuringGeneration = false,
 }: {
+  protectDuringGeneration?: boolean;
   profiles: CareerProfile[];
   applications: CareerApplication[];
   tasks: CareerBatchTask[];
@@ -470,6 +472,14 @@ export function SheetJobs({
               </button>
             </div>
           )}
+          <label className="native-check">
+            <input type="checkbox" checked={protectDuringGeneration} disabled={busy}
+              onChange={e => { const enabled = e.target.checked; void perform("Google Sheet protection preference saved.", async () => {
+                await window.desktop.careerSaveGenerationLock(enabled); await refresh();
+              }); }} />
+            Protect Google Sheets during generation
+          </label>
+          <small>Temporarily restricts other editors in Google Sheets; the owner and service account can still edit. Workfolio controls stay editable. Protections are removed after generation and syncing.</small>
           <div className="button-row">
             <label className="native-check">
               <input

@@ -494,13 +494,14 @@ export class CareerRepository {
     const concurrency = Number(value.generationConcurrency);
     return {
       model: String(value.model || ""),
+      lockSheetsDuringGeneration: value.lockSheetsDuringGeneration === true,
       generationConcurrency:
         Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 50
           ? concurrency
           : 30,
     };
   }
-  saveConfig(value: { model: string; generationConcurrency?: number }) {
+  saveConfig(value: { model: string; generationConcurrency?: number; lockSheetsDuringGeneration?: boolean }) {
     this.db.connection
       .prepare(
         "INSERT INTO career_settings(key,data) VALUES('config',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",

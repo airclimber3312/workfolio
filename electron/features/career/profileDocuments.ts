@@ -8,6 +8,18 @@ import type { CareerRepository } from "./repository";
 import { importProfileHtml, normalizeLinkedinHtml } from "./linkedinImport";
 import type { ProfileDocument } from "../../../shared/career";
 
+export function profileDocumentFilename(doc: ProfileDocument) {
+  let name =
+    doc.name
+      .replace(/\.(html?|pdf)$/i, "")
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+      .replace(/[. ]+$/g, "")
+      .slice(0, 160) || "Document";
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))
+    name = "_" + name;
+  return name + "." + doc.kind;
+}
+
 export class ProfileDocuments {
   constructor(private repo: CareerRepository) {}
   private file(profile: string, document: ProfileDocument) {
@@ -85,21 +97,36 @@ export class ProfileDocuments {
     if (!doc) throw new Error("Document not found in this profile.");
     if (doc.kind === "html" && doc.previewVersion !== 2) {
       const original = this.file(id, doc).replace(/\.html$/, ".original.html");
-      if (await fs.stat(original).then(() => true, () => false)) {
+      if (
+        await fs.stat(original).then(
+          () => true,
+          () => false,
+        )
+      ) {
         const rebuilt = await importProfileHtml(original);
         // Companion assets may exist only at the import location. Do not discard
         // already bundled assets when an old original still needs those files.
         if (!rebuilt.warnings.length) {
           await fs.writeFile(this.file(id, doc), rebuilt.html);
           const profile = this.repo.profile(id);
-          this.repo.saveProfile({ ...profile, profileDocuments: profile.profileDocuments.map(d => d.id === doc.id ? { ...d, previewVersion: 2, warnings: [] } : d) });
+          this.repo.saveProfile({
+            ...profile,
+            profileDocuments: profile.profileDocuments.map((d) =>
+              d.id === doc.id ? { ...d, previewVersion: 2, warnings: [] } : d,
+            ),
+          });
           doc.previewVersion = 2;
         }
       }
     }
     return {
       kind: doc.kind,
-      ...(doc.kind === "html" && doc.previewVersion !== 2 ? { notice: "Re-import the original HTML file to restore its styling. This older preview has already had some markup removed." } : {}),
+      ...(doc.kind === "html" && doc.previewVersion !== 2
+        ? {
+            notice:
+              "Re-import the original HTML file to restore its styling. This older preview has already had some markup removed.",
+          }
+        : {}),
       content:
         doc.kind === "pdf"
           ? `profiledoc://${id}/${doc.id}`
@@ -172,6 +199,41 @@ export class ProfileDocuments {
       return new Response(null, { status: 404 });
     }
   }
+  async download(id: string, document: string, destination: string) {
+    const doc = (await this.list(id)).find((item) => item.id === document);
+    if (!doc) throw new Error("Document not found in this profile.");
+    if (!path.isAbsolute(destination))
+      throw new Error("Choose an absolute download location.");
+    const stored = this.file(id, doc);
+    let source = stored;
+    if (doc.kind === "html") {
+      const original = stored.replace(/\.html$/, ".original.html");
+      try {
+        await fs.access(original);
+        source = original;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    // Do not overwrite the application's stored originals or previews.
+    const storage = path.resolve(
+      this.repo.db.root,
+      "career",
+      "profile-documents",
+    );
+    const relative = path.relative(storage, path.resolve(destination));
+    if (
+      !relative ||
+      (!relative.startsWith(".." + path.sep) &&
+        relative !== ".." &&
+        !path.isAbsolute(relative))
+    )
+      throw new Error(
+        "Choose a download location outside the app's document storage.",
+      );
+    await fs.copyFile(source, destination);
+    return destination;
+  }
   async rename(id: string, document: string, name: string) {
     name = z.string().trim().min(1).max(500).parse(name);
     const docs = await this.list(id);
@@ -192,9 +254,11 @@ export class ProfileDocuments {
       if (e.code !== "ENOENT") throw e;
     });
     if (doc.kind === "html")
-      await fs.unlink(this.file(id, doc).replace(/\.html$/, ".original.html")).catch((e: NodeJS.ErrnoException) => {
-        if (e.code !== "ENOENT") throw e;
-      });
+      await fs
+        .unlink(this.file(id, doc).replace(/\.html$/, ".original.html"))
+        .catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== "ENOENT") throw e;
+        });
     return this.repo.saveProfile({
       ...this.repo.profile(id),
       profileDocuments: docs.filter((d) => d.id !== document),

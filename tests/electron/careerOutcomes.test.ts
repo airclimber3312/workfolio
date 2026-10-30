@@ -1573,3 +1573,68 @@ it("stops aggressive retries for a profile when its required Not Valid cleanup f
     f.close();
   }
 });
+
+it("keeps Google Sheet protection through parallel salary/document generation, final sync and verification", async () => {
+  const f = fixture(); let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const events: string[] = [];
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+    const batch = registerCareerBatch((k, fn) => f.handlers.set(k, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(),
+      protectGeneration: async () => { events.push("protect"); },
+      releaseProtection: async () => { events.push("unlock"); },
+      salary: async () => { events.push("salary"); await gate; },
+      generate: async () => { events.push("documents"); await gate; return {}; },
+      sync: async () => {}, generationResults: async () => { events.push("results"); },
+      generationStatuses: async () => { events.push("status"); },
+      reconcile: async (id, key) => { events.push("verify"); return f.repo.application(id, key); },
+    });
+    f.handlers.get("career:batch:start")!("salary", [f.profile.id], [f.apps[0].id]);
+    f.handlers.get("career:batch:start")!("tailor", [f.profile.id], [f.apps[0].id]);
+    await vi.waitFor(() => { expect(events).toContain("salary"); expect(events).toContain("documents"); });
+    expect(events.indexOf("protect")).toBeLessThan(events.indexOf("salary"));
+    expect(events).not.toContain("unlock");
+    finish();
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(events).toContain("results"); expect(events).toContain("verify");
+    expect(events.at(-1)).toBe("unlock");
+  } finally { finish(); f.close(); }
+});
+
+it("fails safely before AI on protection errors and attempts cleanup", async () => {
+  const f = fixture(), salary = vi.fn(async () => {}), release = vi.fn(async () => {});
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+    const batch = registerCareerBatch((k, fn) => f.handlers.set(k, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(), generate: async () => ({}), salary, sync: async () => {},
+      protectGeneration: async () => { throw new Error("Cannot protect sheet"); }, releaseProtection: release,
+    });
+    f.handlers.get("career:batch:start")!("salary", [f.profile.id], [f.apps[0].id]);
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(salary).not.toHaveBeenCalled(); expect(release).toHaveBeenCalledOnce();
+    expect(f.handlers.get("career:batch:snapshot")!().tasks[0]).toMatchObject({ state: "Error", error: "Cannot protect sheet" });
+  } finally { f.close(); }
+});
+
+
+it("removes temporary Google Sheet protection when a running generation is cancelled", async () => {
+  const f = fixture();
+  const release = vi.fn(async () => {});
+  let started = false, finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
+    unlocked: () => {}, locked: async (_id, fn) => fn(), sync: async () => {},
+    generate: async () => ({}), protectGeneration: async () => {}, releaseProtection: release,
+    salary: async () => { started = true; await gate; },
+  });
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+    f.handlers.get("career:batch:start")!("salary", [f.profile.id], [f.apps[0].id]);
+    await vi.waitFor(() => expect(started).toBe(true));
+    f.handlers.get("career:batch:cancel")!();
+    finish();
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(release).toHaveBeenCalledOnce();
+  } finally { finish(); f.close(); }
+});

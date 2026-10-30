@@ -455,6 +455,7 @@ export interface CareerConfig {
   readiness?: Record<string, import("./careerReadiness").CareerReadiness>;
   workspace?: import("./careerWorkspacePreferences").CareerWorkspacePreferences;
   generationConcurrency?: number;
+  lockSheetsDuringGeneration?: boolean;
   syncOnDateChange?: boolean;
   batchAutoWorkflowAfterCopy?: boolean;
   choices?: CareerChoices;
@@ -556,6 +557,7 @@ export interface CareerAPI {
   careerReadPrivate(profile: string): Promise<PrivateProfile>;
   careerProfileDocuments(profile: string): Promise<ProfileDocument[]>;
   careerImportProfileDocuments(profile: string): Promise<ProfileDocument[]>;
+  careerDownloadProfileDocument(profile: string, document: string): Promise<string | null>;
   careerReadProfileDocument(
     profile: string,
     document: string,
@@ -581,6 +583,7 @@ export interface CareerAPI {
     poeKey?: string;
     removePoe?: boolean;
   }): Promise<CareerConfig>;
+  careerSaveGenerationLock(enabled: boolean): Promise<boolean>;
   careerTestPoe(): Promise<string[]>;
   careerServiceAccount(action: "import" | "remove"): Promise<{ email: string }>;
   careerSheet(

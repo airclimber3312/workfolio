@@ -1,0 +1,87 @@
+import { afterEach, expect, it, vi } from "vitest";
+vi.mock("electron", () => ({ safeStorage: {} }));
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { WorkspaceDatabase } from "../../electron/infrastructure/database";
+import { CareerRepository } from "../../electron/features/career/repository";
+import { GenerationSheetProtection } from "../../electron/features/career/sheetProtection";
+import { profileSchema } from "../../shared/career";
+const cleanup: (() => void)[] = [];
+afterEach(() => { for (const close of cleanup.splice(0)) close(); });
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sheet-protection-"));
+  const db = new WorkspaceDatabase(root), repo = new CareerRepository(db, { seal: s => s, open: s => s });
+  cleanup.push(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const p = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "Example", sheetId: "sheet-one", createdAt: 1, updatedAt: 1 }));
+  repo.setSecret("google-service-account", JSON.stringify({ client_email: "service@example.iam.gserviceaccount.com" }));
+  const sheets: any[] = [
+    { properties: { sheetId: 1, title: "Links" }, protectedRanges: [{ protectedRangeId: 7, description: "User protection" }] },
+    { properties: { sheetId: 2, title: "Info" }, protectedRanges: [] },
+    { properties: { sheetId: 3, title: "_Workfolio_Index" }, protectedRanges: [] },
+  ];
+  const state = { lostResponse: false, failDelete: false };
+  const request = vi.fn(async (_id: string, _url: string, method = "GET", body?: any) => {
+    if (method === "GET") return { sheets: structuredClone(sheets) };
+    for (const operation of body.requests) {
+      if (operation.addProtectedRange) {
+        const range = structuredClone(operation.addProtectedRange.protectedRange);
+        sheets.find(s => s.properties.sheetId === range.range.sheetId).protectedRanges.push(range);
+      }
+      if (operation.deleteProtectedRange) {
+        if (state.failDelete) throw new Error("Temporary API failure");
+        for (const sheet of sheets) sheet.protectedRanges = sheet.protectedRanges.filter((r: any) => r.protectedRangeId !== operation.deleteProtectedRange.protectedRangeId);
+      }
+    }
+    if (state.lostResponse && body.requests.some((r: any) => r.addProtectedRange)) throw new Error("Response lost after write");
+    return {};
+  });
+  return { repo, p, sheets, request, state, manager: new GenerationSheetProtection(repo, { request } as any) };
+}
+it("is opt-in, protects real sheet tabs for the service account, and preserves existing restrictions", async () => {
+  const f = fixture();
+  await f.manager.acquire(f.p.id);
+  expect(f.request).not.toHaveBeenCalled();
+  f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+  await Promise.all([f.manager.acquire(f.p.id), f.manager.acquire(f.p.id)]);
+  const writes = f.request.mock.calls.filter(c => c[2] === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][3].requests).toHaveLength(2);
+  expect(writes[0][3].requests[0].addProtectedRange.protectedRange).toMatchObject({
+    range: { sheetId: 1 }, warningOnly: false,
+    editors: { users: ["service@example.iam.gserviceaccount.com"], groups: [], domainUsersCanEdit: false },
+  });
+  const duplicate = f.repo.saveProfile(profileSchema.parse({ ...f.p, id: randomUUID() }));
+  await f.manager.acquire(duplicate.id);
+  expect(f.request.mock.calls.filter(c => c[2] === "POST")).toHaveLength(1);
+  await f.manager.releaseAll();
+  expect(f.sheets[0].protectedRanges).toEqual([{ protectedRangeId: 7, description: "User protection" }]);
+  expect(f.sheets[1].protectedRanges).toEqual([]);
+  expect(f.sheets[2].protectedRanges).toEqual([]);
+});
+it("journals before sending and recovers only its own protections after an interrupted app", async () => {
+  const f = fixture();
+  f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+  await f.manager.acquire(f.p.id);
+  f.sheets[0].protectedRanges.push({ protectedRangeId: 8, description: "Another user's added restriction" });
+  const restarted = new GenerationSheetProtection(f.repo, { request: f.request } as any);
+  await restarted.recover();
+  expect(f.sheets[0].protectedRanges.map((r: any) => r.protectedRangeId)).toEqual([7, 8]);
+  await restarted.acquire(f.p.id);
+  expect(f.sheets[0].protectedRanges).toHaveLength(3);
+  await restarted.releaseAll();
+});
+it("does not treat a failed or lost protection response as successful, and retains failed cleanup for retry", async () => {
+  const f = fixture();
+  f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+  f.state.lostResponse = true;
+  await expect(f.manager.acquire(f.p.id)).rejects.toThrow("Could not protect");
+  await expect(f.manager.acquire(f.p.id)).rejects.toThrow("Could not protect");
+  f.state.failDelete = true;
+  await expect(f.manager.releaseAll()).rejects.toThrow("Could not remove temporary");
+  expect(f.sheets[0].protectedRanges).toHaveLength(2);
+  f.state.failDelete = false;
+  await f.manager.releaseAll();
+  expect(f.sheets[0].protectedRanges).toHaveLength(1);
+});

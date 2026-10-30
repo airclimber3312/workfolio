@@ -2,6 +2,7 @@ import { isMainThread, parentPort } from "node:worker_threads";
 import type {
   BrowserWindow,
   OpenDialogOptions,
+  SaveDialogOptions,
   MessageBoxOptions,
 } from "electron";
 
@@ -49,6 +50,10 @@ export function hostCipher(method: "seal" | "open", value: string): string {
   return result.value;
 }
 export const careerDialog = {
+  showSaveDialog: (window: BrowserWindow, options: SaveDialogOptions) =>
+    isMainThread
+      ? (require("electron") as typeof import("electron")).dialog.showSaveDialog(window, options)
+      : hostCall("saveDialog", options),
   showOpenDialog: (window: BrowserWindow, options: OpenDialogOptions) =>
     isMainThread
       ? (

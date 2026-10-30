@@ -6,7 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
-import { ProfileDocuments } from "../../electron/features/career/profileDocuments";
+import { ProfileDocuments, profileDocumentFilename } from "../../electron/features/career/profileDocuments";
 import { profileSchema } from "../../shared/career";
 import { profilePreviewHtml } from "../../shared/careerProfilePreview";
 import {
@@ -187,4 +187,34 @@ it("preserves embedded SVG CSS with quotes, parentheses and markup-like content"
   expect(result.html).toContain("hidden");
   expect(result.html).not.toContain("<script");
   expect(result.warnings).toEqual([]);
+});
+
+it("downloads the byte-identical original HTML and PDF and checks document ownership", async () => {
+  const f = await setup();
+  const html = Buffer.from('<!DOCTYPE html><style>p{color:red}</style><p>Saved original</p><script>original()</script>');
+  const pdf = Buffer.from('%PDF-1.7\nOriginal PDF bytes');
+  const htmlSource = path.join(f.root, "original.html"), pdfSource = path.join(f.root, "original.pdf");
+  await fs.writeFile(htmlSource, html); await fs.writeFile(pdfSource, pdf);
+  for (const [source, bytes, ext] of [[htmlSource, html, "html"], [pdfSource, pdf, "pdf"]] as const) {
+    const doc = await f.service.add(f.profile.id, source);
+    const destination = path.join(f.root, "downloaded." + ext);
+    await f.service.download(f.profile.id, doc.id, destination);
+    expect(await fs.readFile(destination)).toEqual(bytes);
+    await expect(f.service.download(f.profile.id, randomUUID(), destination)).rejects.toThrow("Document not found");
+    const other = f.repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "Other", createdAt: 1, updatedAt: 1 }));
+    await expect(f.service.download(other.id, doc.id, destination)).rejects.toThrow("Document not found");
+    await expect(f.service.download(f.profile.id, doc.id, path.join(f.repo.db.root, "career", "profile-documents", "overwrite." + ext))).rejects.toThrow("outside the app");
+    expect(profileDocumentFilename({ ...doc, name: '../Unsafe:name.' })).not.toMatch(/[<>:"/\\|?*]/);
+  }
+});
+
+it("downloads the stored preview when a legacy document has no preserved original", async () => {
+  const f = await setup(), source = path.join(f.root, "legacy.html");
+  await fs.writeFile(source, '<p>Legacy document</p>');
+  const doc = await f.service.add(f.profile.id, source);
+  const stored = path.join(f.repo.db.root, "career", "profile-documents", f.profile.id, doc.id + ".html");
+  await fs.unlink(stored.replace(/\.html$/, ".original.html"));
+  const target = path.join(f.root, "legacy-download.html");
+  await f.service.download(f.profile.id, doc.id, target);
+  expect(await fs.readFile(target)).toEqual(await fs.readFile(stored));
 });

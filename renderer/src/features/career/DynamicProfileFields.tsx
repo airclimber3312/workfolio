@@ -45,7 +45,7 @@ export function DynamicProfileFields({
   return (
     <div className="native-info-grid">
       {getProfileFields(profile)
-        .filter((f) => f.tab === tab)
+        .filter((f) => f.tab === tab && !f.hidden)
         .map((f) => {
           const value = profileFieldValue(profile, secret, f),
             privateValue = f.private || f.source === "private";

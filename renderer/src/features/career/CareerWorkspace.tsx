@@ -485,6 +485,7 @@ export function CareerWorkspace({
               </section>
               <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
 <BatchWorkspace
+                protectDuringGeneration={snapshot.config.lockSheetsDuringGeneration}
                 syncOnDateChange={snapshot.config.syncOnDateChange}
                 readiness={snapshot.config.readiness}
                 profiles={targets}
@@ -647,6 +648,7 @@ export function CareerWorkspace({
                   syncOnDateChange={snapshot.config.syncOnDateChange}
                   key={profile.id}
                   batchMode={false}
+                  protectDuringGeneration={snapshot.config.lockSheetsDuringGeneration}
                   selectedDate={linksDate}
                   onDateChange={setLinksDate}
                   profiles={currentProfiles}

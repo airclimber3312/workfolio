@@ -58,6 +58,8 @@ export async function registerCareerWorker(
             );
       case "openDialog":
         return dialog.showOpenDialog(window(), value);
+      case "saveDialog":
+        return dialog.showSaveDialog(window(), value);
       case "messageBox":
         return dialog.showMessageBox(window(), value);
       case "openPath":

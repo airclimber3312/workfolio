@@ -24,6 +24,7 @@ class NativeSheetsFixture {
   add(id, tables, red = {}) {
     this.files[id] = {
       version: 1,
+      protectedRanges: [],
       tables,
       red: Object.fromEntries(
         Object.entries(red).map(([title, rows]) => [title, new Set(rows)]),
@@ -151,12 +152,16 @@ class NativeSheetsFixture {
           tables: file.tables,
           ids: file.ids,
           rowCounts: file.rowCounts,
+          protectedRanges: file.protectedRanges,
         }),
         redBackup = Object.fromEntries(
           Object.entries(file.red).map(([t, r]) => [t, new Set(r)]),
         );
       try {
         for (const request of body.requests) {
+          if (request.addProtectedRange) file.protectedRanges.push(clone(request.addProtectedRange.protectedRange));
+          if (request.deleteProtectedRange) file.protectedRanges = file.protectedRanges.filter(range => range.protectedRangeId !== request.deleteProtectedRange.protectedRangeId);
+
           if (request.addSheet) {
             const p = request.addSheet.properties;
             file.tables[p.title] = [];
@@ -418,6 +423,9 @@ class NativeSheetsFixture {
     }
     return {
       sheets: Object.keys(file.tables).map((title) => ({
+        ...(parsed.searchParams.get("fields")?.includes("protectedRanges") ? {
+          protectedRanges: file.protectedRanges.filter(range => range.range.sheetId === file.ids[title]),
+        } : {}),
         properties: {
           title,
           sheetId: file.ids[title],

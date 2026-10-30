@@ -50,6 +50,29 @@ const {defaults}=require('../dist-electron/shared/schema');
   await page.evaluate(id=>window.desktop.finishRecording(id),recording.id);
   await page.getByRole("navigation").getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Recording",exact:true}).click();
+  await app.evaluate(({app,dialog})=>{
+    const require=process.mainModule.require.bind(process.mainModule),fs=require('node:fs'),path=require('node:path');
+    const folder=app.getPath('userData');
+    fs.writeFileSync(path.join(folder,'download-source.html'),'<h1>Original HTML</h1><script>preserved()</script>');
+    fs.writeFileSync(path.join(folder,'download-source.pdf'),'%PDF-1.7\nOriginal worker PDF');
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path.join(folder,'download-source.html'),path.join(folder,'download-source.pdf')]});
+    dialog.showSaveDialog=async(_window,options)=>({canceled:false,filePath:path.join(folder,'export-'+options.defaultPath)});
+  });
+  const downloads=await page.evaluate(async id=>{
+    const docs=await window.desktop.careerImportProfileDocuments(id);
+    const values=[];
+    for(const doc of docs) values.push({kind:doc.kind,path:await window.desktop.careerDownloadProfileDocument(id,doc.id)});
+    return values;
+  },profile.id);
+  for(const doc of downloads){
+    const bytes=fs.readFileSync(doc.path),original=fs.readFileSync(path.join(root,'download-source.'+doc.kind));
+    expect(bytes.equals(original)).toBe(true);
+  }
+  await app.evaluate(({dialog})=>{dialog.showSaveDialog=async()=>({canceled:true,filePath:undefined});});
+  expect(await page.evaluate(async id=>{
+    const doc=(await window.desktop.careerProfileDocuments(id))[0];
+    return window.desktop.careerDownloadProfileDocument(id,doc.id);
+  },profile.id)).toBeNull();
   const captions=page.getByRole("checkbox",{name:"Enable live captions for recordings",exact:true});
   await expect(captions).not.toBeChecked();
   await captions.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(root,"recording-captions-setting.png")});

@@ -152,7 +152,7 @@ export function ProfileEditor({
         </nav>
       )}
       <p className="muted">
-        Manage field order and sheet syncing, or add custom fields, in Field
+        Manage field visibility, order and sheet syncing, or add custom fields, in Field
         setup. First, middle and last name stay local unless syncing is enabled
         for them.
       </p>

@@ -55,6 +55,7 @@ export const profileFieldSchema = z.object({
   type: z.enum(profileFieldTypes),
   source: z.enum(["profile", "private", "custom"]),
   private: z.boolean().default(false),
+  hidden: z.boolean().default(false),
   sync: z.boolean().default(false),
   sheetLabel: z.string().trim().max(120).default(""),
   options: z.array(z.string().max(500)).max(1000).default([]),
@@ -77,6 +78,7 @@ const field = (
   type,
   source,
   private: source === "private",
+  hidden: false,
   sync: !!sheetLabel,
   sheetLabel,
   aliases,
@@ -241,7 +243,7 @@ export const defaultProfileFields: ProfileField[] = [
     "textarea",
   ),
 ];
-/** Built-in identity behavior is fixed. Only sync and relative order are configurable. */
+/** Built-in identity behavior is fixed; visibility, sync and order are configurable. */
 export function canonicalProfileFields(
   fields: ProfileField[] = defaultProfileFields,
 ) {
@@ -250,7 +252,7 @@ export function canonicalProfileFields(
     const builtin = defaultProfileFields.find(
       (d) => d.key === f.key && d.source === f.source,
     );
-    return builtin ? { ...builtin, sync: f.sync } : f;
+    return builtin ? { ...builtin, sync: f.sync, hidden: f.hidden ?? false } : f;
   });
   for (const builtin of defaultProfileFields)
     if (!result.some((f) => f.key === builtin.key)) result.push({ ...builtin });

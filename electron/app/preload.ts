@@ -43,6 +43,8 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:profile-documents:import", id),
   careerReadProfileDocument: (id, document) =>
     ipcRenderer.invoke("career:profile-documents:read", id, document),
+  careerDownloadProfileDocument: (id, document) =>
+    ipcRenderer.invoke("career:profile-documents:download", id, document),
   careerRenameProfileDocument: (id, document, name) =>
     ipcRenderer.invoke("career:profile-documents:rename", id, document, name),
   careerRemoveProfileDocument: (id, document) =>
@@ -51,6 +53,7 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:profile:save", profile, privateData),
   careerDeleteProfile: (id) => ipcRenderer.invoke("career:profile:delete", id),
   careerConfig: (value) => ipcRenderer.invoke("career:config", value),
+  careerSaveGenerationLock: (enabled) => ipcRenderer.invoke("career:generation-lock:save", enabled),
   careerTestPoe: () => ipcRenderer.invoke("career:poe:test"),
   careerServiceAccount: (action) =>
     ipcRenderer.invoke("career:serviceAccount", action),

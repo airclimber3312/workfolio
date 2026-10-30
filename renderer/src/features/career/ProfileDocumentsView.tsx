@@ -18,7 +18,11 @@ export function ProfileDocumentsView({
   const [documents, setDocuments] = useState<ProfileDocument[]>([]),
     [selected, setSelected] = useState(""),
     [name, setName] = useState(""),
-    [content, setContent] = useState<{ kind: "html" | "pdf"; value: string; notice?: string }>(),
+    [content, setContent] = useState<{
+      kind: "html" | "pdf";
+      value: string;
+      notice?: string;
+    }>(),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
   const current = documents.find((d) => d.id === selected);
@@ -65,7 +69,11 @@ export function ProfileDocumentsView({
       .careerReadProfileDocument(profileId, selected)
       .then((result) => {
         if (!active) return;
-        setContent({ kind: result.kind, value: result.content, notice: result.notice });
+        setContent({
+          kind: result.kind,
+          value: result.content,
+          notice: result.notice,
+        });
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -195,30 +203,49 @@ export function ProfileDocumentsView({
                     }}
                   />
                 </label>
-                <button
-                  disabled={busy || !editingEnabled}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        'Remove "' +
-                          current.name +
-                          '" from this profile? The original file will be kept.',
-                      )
-                    )
-                      void perform("Document removed.", async () => {
-                        setDocuments(
-                          await window.desktop.careerRemoveProfileDocument(
+                <div className="button-row">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title="Save a copy of the original imported HTML or PDF"
+                    onClick={() =>
+                      void perform("", async () => {
+                        const saved =
+                          await window.desktop.careerDownloadProfileDocument(
                             profileId,
                             current.id,
-                          ),
-                        );
-                        await reload();
-                        await refresh();
-                      });
-                  }}
-                >
-                  Remove document
-                </button>
+                          );
+                        return saved ? "Document downloaded." : undefined;
+                      })
+                    }
+                  >
+                    Download
+                  </button>
+                  <button
+                    disabled={busy || !editingEnabled}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Remove "' +
+                            current.name +
+                            '" from this profile? The original file will be kept.',
+                        )
+                      )
+                        void perform("Document removed.", async () => {
+                          setDocuments(
+                            await window.desktop.careerRemoveProfileDocument(
+                              profileId,
+                              current.id,
+                            ),
+                          );
+                          await reload();
+                          await refresh();
+                        });
+                    }}
+                  >
+                    Remove document
+                  </button>
+                </div>
               </div>
               {current.warnings.map((warning) => (
                 <p className="warning-text" key={warning}>
@@ -233,7 +260,11 @@ export function ProfileDocumentsView({
               Loading document...
             </p>
           )}
-          {!loading && content?.notice && <p className="warning-text" role="status">{content.notice}</p>}
+          {!loading && content?.notice && (
+            <p className="warning-text" role="status">
+              {content.notice}
+            </p>
+          )}
           {!loading && content?.kind === "html" && (
             <iframe
               title="Profile document preview"

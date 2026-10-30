@@ -48,7 +48,8 @@ export function ProfileFieldSetup({
       <h3>Profile field setup</h3>
       <p>
         Built-in fields keep their labels, types and special handling. Change
-        their order and sheet-sync setting here. New fields can also be edited
+        their visibility, order and sheet-sync setting here. Hiding a field keeps
+        its value and sync setting. New fields can also be edited
         or removed. Order within each tab is used for the Info sheet.
       </p>
       <div className="career-field-setup-toolbar">
@@ -112,6 +113,7 @@ export function ProfileFieldSetup({
                 label: key,
                 source: "custom",
                 private: false,
+                hidden: false,
                 tab:
                   tab === "All tabs" ? "Contact" : (tab as ProfileField["tab"]),
                 type: "text",
@@ -137,6 +139,7 @@ export function ProfileFieldSetup({
               <th>Field</th>
               <th>Type</th>
               <th>Tab</th>
+              <th>Show</th>
               <th>Sync to Info</th>
               <th>Sheet label</th>
               <th>Order</th>
@@ -240,6 +243,14 @@ export function ProfileFieldSetup({
                     ) : (
                       <small>{f.tab}</small>
                     )}
+                  </td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={"Show " + f.label + " in profile"}
+                      checked={!f.hidden}
+                      onChange={(e) => edit(index, { hidden: !e.target.checked })}
+                    />
                   </td>
                   <td>
                     <input

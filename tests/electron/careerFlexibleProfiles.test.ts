@@ -324,6 +324,7 @@ it("builds ordered managed Info rows, removes disabled fields and retains unrela
   }));
   const custom: ProfileField = {
     key: "workAuthorization",
+    hidden: false,
     label: "Work authorization",
     sheetLabel: "EU work rights",
     source: "custom",
@@ -512,4 +513,22 @@ it("applies document input selection and preserves the selected template respons
     profile: { firstName: "First" },
   });
   expect(JSON.stringify(sent)).not.toContain(a.description);
+});
+
+it("persists hidden built-in/custom fields without deleting values or disabling sheet sync and AI inputs", () => {
+  const original = profileSchema.parse({ ...profile(), phone: "555-0123", extraFields: { customInfo: "Saved custom value" }, fieldDefinitions: [
+    ...defaultProfileFields.map(f => ({ ...f, hidden: f.key === "phone" })),
+    { key: "customInfo", label: "Custom info", tab: "Contact", source: "custom", type: "text", hidden: true, sync: true, sheetLabel: "Custom Info" },
+  ] });
+  const p = profileSchema.parse(JSON.parse(JSON.stringify(original)));
+  const fields = getProfileFields(p);
+  expect(fields.find(f => f.key === "phone")).toMatchObject({ hidden: true, sync: true, type: "text" });
+  expect(fields.filter(f => !f.hidden).some(f => f.key === "customInfo")).toBe(false);
+  const rows = configuredInfoRows(p, privateSchema.parse({}), p, []);
+  expect(rows).toContainEqual(["Phone", "555-0123"]);
+  expect(rows).toContainEqual(["Custom Info", "Saved custom value"]);
+  p.aiRequests = aiRequestSettings(p);
+  p.aiRequests.documents.inputs = ["profile.phone", "profile.customInfo"];
+  expect(selectedAiInputs(p, app(p.id), "documents").profile).toMatchObject({ phone: "555-0123", customInfo: "Saved custom value" });
+  expect(getProfileFields(profile()).every(f => !f.hidden)).toBe(true);
 });
