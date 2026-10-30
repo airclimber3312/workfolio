@@ -25,6 +25,7 @@ class NativeSheetsFixture {
     this.files[id] = {
       version: 1,
       protectedRanges: [],
+      namedRanges: [],
       tables,
       red: Object.fromEntries(
         Object.entries(red).map(([title, rows]) => [title, new Set(rows)]),
@@ -153,12 +154,22 @@ class NativeSheetsFixture {
           ids: file.ids,
           rowCounts: file.rowCounts,
           protectedRanges: file.protectedRanges,
+          namedRanges: file.namedRanges,
         }),
         redBackup = Object.fromEntries(
           Object.entries(file.red).map(([t, r]) => [t, new Set(r)]),
         );
       try {
         for (const request of body.requests) {
+          if (request.updateNamedRange) {
+            const change = request.updateNamedRange;
+            const named = file.namedRanges.find(n => n.namedRangeId === change.namedRange.namedRangeId);
+            if (!named) throw Error("Named range not found");
+            if (change.fields !== "range") throw Error("Unsupported named-range field mask");
+            named.range = clone(change.namedRange.range);
+            continue;
+          }
+
           if (request.addProtectedRange) file.protectedRanges.push(clone(request.addProtectedRange.protectedRange));
           if (request.deleteProtectedRange) file.protectedRanges = file.protectedRanges.filter(range => range.protectedRangeId !== request.deleteProtectedRange.protectedRangeId);
 
@@ -422,6 +433,7 @@ class NativeSheetsFixture {
       return { values };
     }
     return {
+      ...(parsed.searchParams.get("fields")?.includes("namedRanges") ? {namedRanges: clone(file.namedRanges)} : {}),
       sheets: Object.keys(file.tables).map((title) => ({
         ...(parsed.searchParams.get("fields")?.includes("protectedRanges") ? {
           protectedRanges: file.protectedRanges.filter(range => range.range.sheetId === file.ids[title]),

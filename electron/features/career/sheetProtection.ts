@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { CareerRepository } from "./repository";
 import type { CareerGoogle } from "./google";
+import { resolveWorkbookTabs } from "./sheetTabs";
 
 const journalSchema = z.array(
   z.object({
@@ -62,7 +63,7 @@ export class GenerationSheetProtection {
     return this.google.request(
       entry.profileId,
       this.url(entry.sheetId) +
-        "?fields=sheets(properties(sheetId,title),protectedRanges(protectedRangeId,description))",
+        "?fields=sheets(properties(sheetId,title),protectedRanges(protectedRangeId,description,range,warningOnly))",
     );
   }
   private async releaseEntries() {
@@ -146,12 +147,27 @@ export class GenerationSheetProtection {
           ),
         ),
       );
+      const linksTitle = resolveWorkbookTabs(metadata).Links;
       const sheets = (metadata.sheets || []).filter(
-        (sheet: any) =>
-          !String(sheet.properties?.title || "").startsWith("_Workfolio_"),
+        (sheet: any) => sheet.properties?.title === linksTitle,
       );
       if (!sheets.length)
-        throw new Error("No Google Sheet tabs are available to protect.");
+        throw new Error("No Links sheet is available to protect.");
+      const existing = (sheets[0].protectedRanges || []).find((range: any) =>
+        range.range?.sheetId === sheets[0].properties.sheetId &&
+        !range.range.startRowIndex && !range.range.startColumnIndex &&
+        range.range.endRowIndex === undefined && range.range.endColumnIndex === undefined,
+      );
+      if (existing) {
+        if (existing.warningOnly)
+          throw new Error("Links already has warning-only sheet protection. Change it to restrict editing in Google Sheets before enabling generation protection.");
+        // Sheets permits only one whole-sheet protection. Keep the user's
+        // existing protection and permissions; never replace or remove it.
+        this.entries.push(entry);
+        this.persist();
+        this.activeSheets.add(profile.sheetId);
+        return;
+      }
       const requests = sheets.map((sheet: any) => {
         let id = randomInt(1, 2_000_000_000);
         while (occupied.has(id)) id = randomInt(1, 2_000_000_000);

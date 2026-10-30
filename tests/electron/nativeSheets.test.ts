@@ -1677,6 +1677,7 @@ it("sorts tech stacks inside the selected date without moving separators, other 
     "Python",
     "React",
   ]);
+  expect(f.tables[title].slice(2, 4).map(row => row[0])).toEqual([1, 2]);
   expect(f.tables[title][2][3]).toBe("Two");
   expect(f.tables[title][2][16]).toBe("Two extra column");
   const ordered = f.service
@@ -1702,6 +1703,7 @@ it("sorts tech stacks inside the selected date without moving separators, other 
     "React",
     "Python",
   ]);
+  expect(f.tables[title].slice(2, 4).map(row => row[0])).toEqual([1, 2]);
   expect(f.tables[title][1]).toEqual(separator);
   expect(f.tables[title][4]).toEqual(otherDate);
 });
@@ -3079,4 +3081,147 @@ it("keeps punctuation and formula-looking search terms literal", async () => {
   const updates = create[3].requests.find((r: any) => r.updateCells).updateCells;
   expect(updates.rows[2].values[3].userEnteredValue).toEqual({ stringValue: '=hyperlink("x")' });
   expect(updates.rows[1].values[0].userEnteredValue.formulaValue).not.toContain("hyperlink");
+});
+
+
+it.each([false, true])("closes a fully empty gap before the target date section (existing separator: %s)", async (existing) => {
+  const f = fixture(), title = f.names[2];
+  const previous = [1, "10/23/2026", "Previous", "Yesterday", "https://example.com/yesterday"];
+  const later = [1, "10/25/2026", "Later", "Tomorrow", "https://example.com/tomorrow"];
+  f.tables[title].splice(1, Infinity, previous, ...Array.from({length:6}, () => []),
+    ["", "", existing ? "10/24/2026" : "10/25/2026"],
+    ...(existing ? [] : [later]));
+  const app = applicationSchema.parse({id:randomUUID(), profileId:f.p.id, date:"2026-10-24", title:"New", company:"Today", url:"https://example.com/today", createdAt:1, updatedAt:1});
+  await f.service.append(f.p.id, [app]);
+  expect(f.tables[title][2][2]).toBe("10/24/2026");
+  expect(f.tables[title][3][4]).toBe(app.url);
+  expect(f.tables[title][1]).toEqual(previous);
+  if (!existing) expect(f.tables[title].find(row => row[3] === "Tomorrow")).toEqual(later);
+  expect(f.repo.application(f.p.id, app.id).sheetRow).toBe(4);
+});
+
+it("preserves formulas and extra-column data before an existing date separator while closing only the empty gap", async () => {
+  const f = fixture(), title = f.names[2];
+  const occupied: string[] = [];
+  occupied[16] = '=IF(TRUE,"","")';
+  f.tables[title].splice(1, Infinity,
+    [1,"10/23/2026","Previous","Yesterday","https://example.com/yesterday"],
+    occupied, [], [], [], [], [], ["","","10/24/2026"]);
+  const app = applicationSchema.parse({id:randomUUID(), profileId:f.p.id, date:"2026-10-24", title:"New", company:"Today", url:"https://example.com/today", createdAt:1, updatedAt:1});
+  await f.service.append(f.p.id, [app]);
+  expect(f.tables[title][2][16]).toBe(occupied[16]);
+  expect(f.tables[title][3][2]).toBe("10/24/2026");
+  expect(f.tables[title][4][4]).toBe(app.url);
+});
+
+
+it("uses fresh sheet positions after yesterday's last jobs are cleared and keeps cached later jobs bound correctly", async () => {
+  const f = fixture(), title = f.names[2];
+  const yesterday = Array.from({length:7}, (_,i) => [i+1,"10/23/2026","Old job","Yesterday",`https://example.com/old-${i}`]);
+  f.tables[title].splice(1, Infinity, ...yesterday, ["","","10/24/2026"],
+    [1,"10/24/2026","Existing","Today","https://example.com/existing-today"],
+    ["","","10/25/2026"], [1,"10/25/2026","Later","Tomorrow","https://example.com/later"]);
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  await f.service.syncDate(f.p.id, "2026-10-25");
+  const existing = f.service.applications(f.p.id).find(a => a.url === "https://example.com/existing-today")!;
+  const later = f.service.applications(f.p.id).find(a => a.url === "https://example.com/later")!;
+  f.transport.mutate("native-sheet", (tables: any) => {
+    for (let i=2;i<=7;i++) tables[title][i]=[];
+  });
+  const app = applicationSchema.parse({...existing,id:randomUUID(),url:"https://example.com/added-today"});
+  await f.service.append(f.p.id, [app]);
+  expect(f.tables[title][2][2]).toBe("10/24/2026");
+  expect(f.tables[title][3][4]).toBe(existing.url);
+  expect(f.tables[title][4][4]).toBe(app.url);
+  expect(f.tables[title][6][4]).toBe(later.url);
+  expect(f.repo.application(f.p.id, existing.id).sheetRow).toBe(4);
+  expect(f.repo.application(f.p.id, app.id).sheetRow).toBe(5);
+  expect(f.repo.application(f.p.id, later.id).sheetRow).toBe(7);
+});
+
+
+it("checks blank space after the target section at its original row before atomically closing the preceding gap", async () => {
+  const f = fixture(), title = f.names[2];
+  const occupied: string[] = [];
+  occupied[16] = "Keep this extra-column data";
+  f.tables[title].splice(1, Infinity,
+    [1,"10/23/2026","Previous","Yesterday","https://example.com/yesterday"],
+    [], [], [], [], [], [], ["","","10/24/2026"],
+    [1,"10/24/2026","Existing","Today","https://example.com/existing"],
+    occupied, ["","","10/25/2026"]);
+  const app = applicationSchema.parse({id:randomUUID(), profileId:f.p.id, date:"2026-10-24", title:"New", company:"Today", url:"https://example.com/today", createdAt:1, updatedAt:1});
+  await f.service.append(f.p.id, [app]);
+  expect(f.tables[title][2][2]).toBe("10/24/2026");
+  expect(f.tables[title][4][4]).toBe(app.url);
+  expect(f.tables[title][5][16]).toBe(occupied[16]);
+  expect(f.tables[title][6][2]).toBe("10/25/2026");
+});
+
+
+it("sorts and renumbers date jobs atomically across separated groups without numbering separators or blank rows", async () => {
+  const f = fixture(), title = f.names[2];
+  f.tables[title].splice(1, Infinity,
+    ["","","10/24/2026"],
+    [90,"10/24/2026","Z","Zed","https://example.com/z","","React"],
+    [80,"10/24/2026","A","Alpha","https://example.com/a","","Python"],
+    [], ["","","10/24/2026"],
+    [60,"10/24/2026","Only","Only","https://example.com/only","","Java"],
+    [99,"10/23/2026","Other","Other","https://example.com/other","","Go"]);
+  const beforeOther=[...f.tables[title][7]];
+  await f.service.sortByStack(f.p.id,"2026-10-24");
+  expect([2,3,6].map(row=>f.tables[title][row][0])).toEqual([1,2,3]);
+  expect(f.tables[title][2][3]).toBe("Alpha");
+  expect(f.tables[title][4]).toEqual([]);
+  expect(f.tables[title][1]).toEqual(["","","10/24/2026"]);
+  expect(f.tables[title][5]).toEqual(["","","10/24/2026"]);
+  expect(f.tables[title][7]).toEqual(beforeOther);
+  const writes=f.request.mock.calls.filter(c=>c[3]?.requests?.some((r:any)=>r.sortRange));
+  expect(writes).toHaveLength(1);
+  expect(writes[0][3].requests.some((r:any)=>r.updateCells?.start.columnIndex===0)).toBe(true);
+});
+it("repairs the sequence number when sorting a date with only one job", async () => {
+  const f=fixture(),title=f.names[2];
+  f.tables[title][4][0]=75;
+  await f.service.sortByStack(f.p.id,"2026-10-23","desc");
+  expect(f.tables[title][4][0]).toBe(1);
+  expect(f.tables[title][2][0]).toBe(1);
+  expect(f.tables[title][3][0]).toBe(2);
+});
+
+
+it("makes existing company-list named ranges open-ended when saving shared blacklists and growing the grid", async () => {
+  const f=fixture(),title=f.names[1], file=f.transport.files["native-sheet"];
+  const range=(column:number)=>({sheetId:file.ids[title],startRowIndex:2,endRowIndex:3,startColumnIndex:column,endColumnIndex:column+1});
+  const managed=[0,1,2].map(column=>({namedRangeId:"company-"+column,name:"Companies"+column,range:range(column)}));
+  const other=[
+    {namedRangeId:"stacks",name:"AllowedStacks",range:range(4)},
+    {namedRangeId:"header",name:"Header",range:{...range(0),startRowIndex:0,endRowIndex:2}},
+    {namedRangeId:"subset",name:"SpecificSubset",range:{...range(0),startRowIndex:10,endRowIndex:20}},
+    {namedRangeId:"other-sheet",name:"OtherSheet",range:{...range(0),sheetId:file.ids[f.names[3]]}},
+    {namedRangeId:"already-open",name:"AlreadyOpen",range:{sheetId:file.ids[title],startRowIndex:2,startColumnIndex:0,endColumnIndex:1}},
+  ];
+  file.namedRanges=structuredClone([...managed,...other]);
+  await f.service.writeCommon(f.p.id,Array.from({length:1100},(_,i)=>"Company "+i),["Temporary"]);
+  for (const named of managed) {
+    const {endRowIndex,...openRange}=named.range;
+    expect(file.namedRanges.find((n:any)=>n.namedRangeId===named.namedRangeId)).toEqual({...named,range:openRange});
+  }
+  expect(file.namedRanges.slice(3)).toEqual(other);
+  const writes=f.request.mock.calls.filter(c=>c[3]?.requests?.some((r:any)=>r.updateNamedRange));
+  expect(writes).toHaveLength(1);
+  expect(writes[0][3].requests.some((r:any)=>r.appendDimension)).toBe(true);
+  expect(file.rowCounts[title]).toBe(1102);
+  f.request.mockClear();
+  await f.service.writeCommon(f.p.id,["Another company"]);
+  expect(f.request.mock.calls.some(c=>c[3]?.requests?.some((r:any)=>r.updateNamedRange))).toBe(false);
+});
+it("repairs named company ranges on profile blacklist saves, including saves with unchanged values", async () => {
+  const f=fixture(),title=f.names[1], file=f.transport.files["native-sheet"];
+  const original={namedRangeId:"profile",name:"AccountCompanies",range:{sheetId:file.ids[title],startRowIndex:2,endRowIndex:3,startColumnIndex:2,endColumnIndex:3}};
+  file.namedRanges=[structuredClone(original)];
+  const expected=await f.service.readBlacklist(f.p.id);
+  await f.service.writeBlacklist(f.p.id,expected,expected);
+  expect(file.namedRanges[0].range).toEqual({sheetId:file.ids[title],startRowIndex:2,startColumnIndex:2,endColumnIndex:3});
+  expect(file.namedRanges[0].name).toBe(original.name);
+  expect(f.tables[title][2][0]).toBe("Shared Co");
 });

@@ -113,9 +113,10 @@ export function SheetJobs({
   };
   const allIds = profiles.map((p) => p.id);
   const visibleProfiles = batchMode && linkProfileIds !== null ? profiles.filter((p) => linkProfileIds.includes(p.id)) : profiles;
-  const ids = visibleProfiles.map((p) => p.id);
+  const visibleIds = visibleProfiles.map((p) => p.id);
+  const ids = allIds;
   const rules = useJobRules(profiles, applications);
-  const searchKey = allIds.join("|") + "\n" + query.trim().toLowerCase();
+  const searchKey = visibleIds.join("|") + "\n" + query.trim().toLowerCase();
   const currentSearch =
     searchResult?.key === searchKey ? searchResult : undefined;
   const liveJobs = new Map(applications.map((a) => [a.id, a]));
@@ -127,7 +128,7 @@ export function SheetJobs({
     : applications;
   const rows = searched.filter(
     (a) =>
-      ids.includes(a.profileId) &&
+      visibleIds.includes(a.profileId) &&
       (searchAcrossDates || a.date === date) &&
       (!onlyFailed ||
         a.processingStatus === "Failed" ||
@@ -135,13 +136,21 @@ export function SheetJobs({
       (searchAcrossDates ||
         matchesSearch(query, [a.title, a.company, a.stack, a.url])),
   );
+  // Display/search filters never narrow batch action targets. Only the batch
+  // profile selection, action date and explicitly checked jobs determine them.
+  const actionSource = searchAcrossDates
+    ? [...liveJobs.values(), ...(searchResult?.applications || []).filter(a => !liveJobs.has(a.id))]
+    : applications;
+  const actionRows = batchMode
+    ? actionSource.filter(a => allIds.includes(a.profileId) && (searchAcrossDates || a.date === date))
+    : rows;
   const visible = rows.slice(page * JOBS_PER_PAGE, (page + 1) * JOBS_PER_PAGE),
     days = [...new Set(visible.map((a) => a.date))].sort().reverse(),
-    selectedRows = rows.filter((a) => selected.includes(a.id)),
+    selectedRows = actionRows.filter((a) => selected.includes(a.id)),
     selection = selected.length
       ? selectedRows.map((a) => a.id)
       : !searchAcrossDates && date
-        ? rows.map((a) => a.id)
+        ? actionRows.map((a) => a.id)
         : [];
   useEffect(() => {
     const ids = new Set(applications.map((app) => app.id));
@@ -172,14 +181,14 @@ export function SheetJobs({
     !!currentSearch &&
     Object.values(currentSearch.next).some((value) => value !== null);
   const searchJobs = async (more = false) => {
-    if (busy || query.trim().length < 2 || !ids.length) return;
+    if (busy || query.trim().length < 2 || !visibleIds.length) return;
     const sequence = ++searchSequence.current;
     const previous = more ? currentSearch : undefined;
     setSearchBusy(true);
     setSearchError("");
     try {
       const results = await Promise.all(
-        profiles.map(async (profile) => {
+        visibleProfiles.map(async (profile) => {
           if (previous?.next[profile.id] === null)
             return { id: profile.id, result: null };
           return {
@@ -399,7 +408,7 @@ export function SheetJobs({
               </h2>
               <p>
                 {batchMode
-                  ? "Copy clipboard rows into the selected profiles using this date. Every row is kept, including duplicates."
+                  ? "Actions use checked jobs, or all jobs on this date across the profiles included above. Links filters affect searching and display only."
                   : "Run actions on checked jobs, or all jobs on the selected date. Flagged jobs are included."}
               </p>
             </div>
@@ -479,7 +488,7 @@ export function SheetJobs({
               }); }} />
             Protect Google Sheets during generation
           </label>
-          <small>Temporarily restricts other editors in Google Sheets; the owner and service account can still edit. Workfolio controls stay editable. Protections are removed after generation and syncing.</small>
+          <small>Temporarily protects only Links; the owner and service account can still edit. Workfolio controls stay editable. Protections are removed after generation and syncing.</small>
           <div className="button-row">
             <label className="native-check">
               <input
@@ -614,7 +623,13 @@ export function SheetJobs({
         )}
         {batchMode && <div className="native-section-heading">
           <h3>Links</h3>
-          <ProfileLinkFilter profiles={profiles} value={linkProfileIds} onChange={(value) => { setLinkProfileIds(value); setSelected([]); setPage(0); }} />
+          <ProfileLinkFilter profiles={profiles} value={linkProfileIds} onChange={(value) => {
+            searchSequence.current++;
+            setSearchBusy(false);
+            setSearchError("");
+            setLinkProfileIds(value);
+            setPage(0);
+          }} />
         </div>}
         <div className="native-job-filters">
           <div className="career-date-filter">
@@ -654,8 +669,8 @@ export function SheetJobs({
                 <button
                   type="button"
                   aria-label="Refresh selected date"
-                  title="Show and refresh Links for the selected profiles and date"
-                  disabled={busy || hasActive || !date || !ids.length}
+                  title="Show and refresh Links for the visible profiles and date"
+                  disabled={busy || hasActive || !date || !visibleIds.length}
                   onClick={() => {
                     if (searchAcrossDates)
                       jobOptions.update("searchAcrossDates", false);
@@ -704,7 +719,7 @@ export function SheetJobs({
             {searchAcrossDates && (
               <button
                 className="career-search-submit"
-                disabled={busy || query.trim().length < 2 || !ids.length}
+                disabled={busy || query.trim().length < 2 || !visibleIds.length}
                 onClick={() => void searchJobs()}
               >
                 {searchBusy ? "Searching Sheets..." : "Search Sheets"}

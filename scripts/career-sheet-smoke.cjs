@@ -18,6 +18,11 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     bootstrap,
     `
     const {app}=require('electron');app.setAppPath(${JSON.stringify(process.cwd())});
+    const {ipcMain}=require('electron'),handle=ipcMain.handle.bind(ipcMain);
+    ipcMain.handle=(channel,fn)=>handle(channel,async(event,...args)=>{
+      if(channel==='career:batch:start'&&globalThis.captureBatchTargets){globalThis.lastBatchTargets=args;return;}
+      return fn(event,...args);
+    });
     const {registerCareer}=require(${JSON.stringify(path.resolve("dist-electron/electron/features/career/register.js"))});
     require(${JSON.stringify(path.resolve("dist-electron/electron/features/career/workerService.js"))}).registerCareerWorker=async (...args)=>({...registerCareer(...args),close:async()=>{},reload:async()=>{}});
     require(${JSON.stringify(path.resolve("dist-electron/electron/app/main.js"))});
@@ -2903,6 +2908,14 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       margin: getComputedStyle(el).marginTop, padding: getComputedStyle(el).paddingTop,
       height: el.getBoundingClientRect().height,
     }))).toMatchObject({margin:"0px",padding:"0px"});
+    await app.evaluate(()=>{globalThis.captureBatchTargets=true;});
+    await page.getByRole("button",{name:"Run complete workflow",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    const unfilteredWorkflow=await app.evaluate(()=>globalThis.lastBatchTargets);
+    expect([...unfilteredWorkflow[1]].sort()).toEqual([scopeIds.alpha,scopeIds.beta].sort());
+    const workflowLabels=page.locator(".native-jobs-actions > .native-check");
+    const firstToggle=await workflowLabels.nth(0).boundingBox(),secondToggle=await workflowLabels.nth(1).boundingBox();
+    expect(secondToggle.y-(firstToggle.y+firstToggle.height)).toBeGreaterThanOrEqual(10);
     await page.getByLabel("Filter links by profile",{exact:true}).click();
     await page.getByRole("checkbox",{name:"Show links for Beta bids",exact:true}).uncheck();
     await expect(page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true})).toBeChecked();
@@ -2911,6 +2924,28 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.screenshot({path:path.join(root,"profile-link-multiselect.png"),fullPage:true});
     await page.getByRole("checkbox",{name:"All included profiles",exact:true}).check();
     await page.getByLabel("Filter links by profile",{exact:true}).click();
+    await page.getByRole("button",{name:"Run complete workflow",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    expect(await app.evaluate(()=>globalThis.lastBatchTargets)).toEqual(unfilteredWorkflow);
+    await page.getByRole("button",{name:"Select all filtered jobs",exact:true}).click();
+    await page.getByRole("button",{name:"Run complete workflow",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    const checkedWorkflow=await app.evaluate(()=>globalThis.lastBatchTargets);
+    expect([...checkedWorkflow[1]].sort()).toEqual([scopeIds.alpha,scopeIds.beta].sort());
+    expect(checkedWorkflow[2].length).toBeGreaterThan(0);
+    expect(checkedWorkflow[3].allForDate).toBe(false);
+    await page.getByLabel("Filter links by profile",{exact:true}).click();
+    await page.getByRole("checkbox",{name:"Show links for Beta bids",exact:true}).check();
+    await page.getByLabel("Filter links by profile",{exact:true}).click();
+    await page.getByRole("button",{name:"Run complete workflow",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    expect(await app.evaluate(()=>globalThis.lastBatchTargets)).toEqual(checkedWorkflow);
+    await page.getByRole("button",{name:"Clear selection",exact:true}).click();
+    await page.getByLabel("Filter links by profile",{exact:true}).click();
+    await page.getByRole("checkbox",{name:"Show links for Beta bids",exact:true}).uncheck();
+    await page.getByLabel("Filter links by profile",{exact:true}).click();
+    await app.evaluate(()=>{globalThis.captureBatchTargets=false;});
+    await page.locator(".native-jobs-actions").screenshot({path:path.join(root,"workflow-preference-spacing.png")});
     await page.getByRole("textbox",{name:"Search Google Sheet jobs",exact:true}).fill("alpha scope");
     await expect(page.locator('.native-job-table a[href="https://example.com/scope-alpha"]')).toBeVisible();
     await expect(page.locator('.native-job-table a[href="https://example.com/scope-beta"]')).toHaveCount(0);

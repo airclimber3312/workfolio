@@ -17,9 +17,12 @@ function fixture() {
   const p = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "Example", sheetId: "sheet-one", createdAt: 1, updatedAt: 1 }));
   repo.setSecret("google-service-account", JSON.stringify({ client_email: "service@example.iam.gserviceaccount.com" }));
   const sheets: any[] = [
-    { properties: { sheetId: 1, title: "Links" }, protectedRanges: [{ protectedRangeId: 7, description: "User protection" }] },
+    { properties: { sheetId: 1, title: "Links" }, protectedRanges: [{ protectedRangeId: 7, description: "User protection", range: {sheetId:1, startRowIndex:0, endRowIndex:1} }] },
     { properties: { sheetId: 2, title: "Info" }, protectedRanges: [] },
     { properties: { sheetId: 3, title: "_Workfolio_Index" }, protectedRanges: [] },
+    { properties: { sheetId: 4, title: "Overview" }, protectedRanges: [{protectedRangeId:9,description:"User Overview protection",range:{sheetId:4}}] },
+    { properties: { sheetId: 5, title: "Blacklist" }, protectedRanges: [] },
+    { properties: { sheetId: 6, title: "Links - old" }, protectedRanges: [] },
   ];
   const state = { lostResponse: false, failDelete: false };
   const request = vi.fn(async (_id: string, _url: string, method = "GET", body?: any) => {
@@ -39,7 +42,7 @@ function fixture() {
   });
   return { repo, p, sheets, request, state, manager: new GenerationSheetProtection(repo, { request } as any) };
 }
-it("is opt-in, protects real sheet tabs for the service account, and preserves existing restrictions", async () => {
+it("is opt-in, protects only Links for the service account, and preserves existing restrictions", async () => {
   const f = fixture();
   await f.manager.acquire(f.p.id);
   expect(f.request).not.toHaveBeenCalled();
@@ -47,7 +50,7 @@ it("is opt-in, protects real sheet tabs for the service account, and preserves e
   await Promise.all([f.manager.acquire(f.p.id), f.manager.acquire(f.p.id)]);
   const writes = f.request.mock.calls.filter(c => c[2] === "POST");
   expect(writes).toHaveLength(1);
-  expect(writes[0][3].requests).toHaveLength(2);
+  expect(writes[0][3].requests).toHaveLength(1);
   expect(writes[0][3].requests[0].addProtectedRange.protectedRange).toMatchObject({
     range: { sheetId: 1 }, warningOnly: false,
     editors: { users: ["service@example.iam.gserviceaccount.com"], groups: [], domainUsersCanEdit: false },
@@ -56,9 +59,12 @@ it("is opt-in, protects real sheet tabs for the service account, and preserves e
   await f.manager.acquire(duplicate.id);
   expect(f.request.mock.calls.filter(c => c[2] === "POST")).toHaveLength(1);
   await f.manager.releaseAll();
-  expect(f.sheets[0].protectedRanges).toEqual([{ protectedRangeId: 7, description: "User protection" }]);
+  expect(f.sheets[0].protectedRanges).toEqual([{ protectedRangeId: 7, description: "User protection", range: {sheetId:1, startRowIndex:0, endRowIndex:1} }]);
   expect(f.sheets[1].protectedRanges).toEqual([]);
   expect(f.sheets[2].protectedRanges).toEqual([]);
+  expect(f.sheets[3].protectedRanges).toEqual([{protectedRangeId:9,description:"User Overview protection",range:{sheetId:4}}]);
+  expect(f.sheets[4].protectedRanges).toEqual([]);
+  expect(f.sheets[5].protectedRanges).toEqual([]);
 });
 it("journals before sending and recovers only its own protections after an interrupted app", async () => {
   const f = fixture();
@@ -84,4 +90,32 @@ it("does not treat a failed or lost protection response as successful, and retai
   f.state.failDelete = false;
   await f.manager.releaseAll();
   expect(f.sheets[0].protectedRanges).toHaveLength(1);
+});
+
+it("resolves profile-prefixed Links without protecting its archive or other tabs", async () => {
+  const f=fixture();
+  f.sheets[0].properties.title="Aaron - Links";
+  f.sheets[5].properties.title="Aaron - Links - old";
+  f.repo.saveConfig({model:"",lockSheetsDuringGeneration:true});
+  await f.manager.acquire(f.p.id);
+  const writes=f.request.mock.calls.filter(c=>c[2]==="POST");
+  expect(writes[0][3].requests.map((r:any)=>r.addProtectedRange.protectedRange.range.sheetId)).toEqual([1]);
+  await f.manager.releaseAll();
+});
+it("reuses existing Links sheet protection without changing or deleting it", async () => {
+  const f=fixture();
+  const existing={protectedRangeId:10,description:"User Links protection",range:{sheetId:1},warningOnly:false};
+  f.sheets[0].protectedRanges.push(existing);
+  f.repo.saveConfig({model:"",lockSheetsDuringGeneration:true});
+  await f.manager.acquire(f.p.id);
+  await f.manager.releaseAll();
+  expect(f.request.mock.calls.filter(c=>c[2]==="POST")).toHaveLength(0);
+  expect(f.sheets[0].protectedRanges).toContainEqual(existing);
+});
+it("explains existing warning-only Links protection instead of adding a conflicting sheet protection", async () => {
+  const f=fixture();
+  f.sheets[0].protectedRanges.push({protectedRangeId:10,range:{sheetId:1},warningOnly:true});
+  f.repo.saveConfig({model:"",lockSheetsDuringGeneration:true});
+  await expect(f.manager.acquire(f.p.id)).rejects.toThrow("warning-only");
+  expect(f.request.mock.calls.filter(c=>c[2]==="POST")).toHaveLength(0);
 });

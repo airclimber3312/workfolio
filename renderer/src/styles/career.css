@@ -1085,3 +1085,12 @@
 
 .career-ai-advanced > summary { margin-bottom: 0; font-weight: 600; color: var(--text); }
 .career-ai-advanced > .career-ai-request-editor { margin: 16px 0 0; padding: 0; border: 0; }
+
+/* Keep the two full-width workflow preferences visually separated. */
+.native-jobs-actions > .native-check {
+  margin: 0 0 12px;
+}
+.native-jobs-actions > small {
+  display: block;
+  margin: -4px 0 12px;
+}

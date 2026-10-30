@@ -223,12 +223,13 @@ export class NativeCareerSheets {
           a.sheetRow - b.sheetRow,
       );
   }
-  async tabs(id: string) {
+  async tabs(id: string, includeNamedRanges = false) {
     this.trace(id, "loading workbook tab metadata");
     const metadata = await this.google.request(
         id,
         this.url(id) +
-          "?fields=sheets.properties,properties(locale,spreadsheetTheme.themeColors)",
+          "?fields=sheets.properties,properties(locale,spreadsheetTheme.themeColors)" +
+          (includeNamedRanges ? ",namedRanges(namedRangeId,name,range)" : ""),
       ),
       names = resolveWorkbookTabs(metadata),
       missing = workbookTabs.filter((tab) => !names[tab]);
@@ -1591,11 +1592,11 @@ export class NativeCareerSheets {
       titles = [...new Set(apps.map((a) => a.sheetTab))];
     for (const title of titles) {
       const property = this.property(id, title);
+      let number = 1;
       for (const group of groups(
         apps.filter((a) => a.sheetTab === title).map((a) => a.sheetRow - 1),
       )) {
-        if (group.end - group.start < 2) continue;
-        requests.push({
+        if (group.end - group.start >= 2) requests.push({
           sortRange: {
             range: {
               sheetId: property.sheetId,
@@ -1612,6 +1613,21 @@ export class NativeCareerSheets {
             ],
           },
         });
+        // Sorting moves the original A values with their jobs. Rewrite only A
+        // afterward in the same atomic update, continuing across row groups.
+        for (let at = group.start; at < group.end; at += 512) {
+          const length = Math.min(512, group.end - at);
+          requests.push({
+            updateCells: {
+              start: { sheetId: property.sheetId, rowIndex: at, columnIndex: 0 },
+              rows: Array.from({ length }, (_, index) => ({
+                values: [{ userEnteredValue: { numberValue: number + index } }],
+              })),
+              fields: "userEnteredValue",
+            },
+          });
+          number += length;
+        }
       }
     }
     if (!requests.length) return;
@@ -1720,8 +1736,8 @@ export class NativeCareerSheets {
     });
     return rows.length;
   }
-  private async editorContext(id: string) {
-    const context = await this.tabs(id);
+  private async editorContext(id: string, includeNamedRanges = false) {
+    const context = await this.tabs(id, includeNamedRanges);
     context.editor = true;
     this.loading.delete(id);
     context.revision = await this.version(id);
@@ -2634,9 +2650,48 @@ export class NativeCareerSheets {
       const next = dated.find((v) =>
         ascending ? v.date > date : v.date < date,
       );
+      const property = this.property(id, title),
+        sheetId = property.sheetId;
+      let column = property.gridProperties?.columnCount || 26,
+        lastColumn = "";
+      while (column > 0) {
+        column--;
+        lastColumn = String.fromCharCode(65 + (column % 26)) + lastColumn;
+        column = Math.floor(column / 26);
+      }
+      // Deleting yesterday's values can leave a gap before an existing date
+      // separator. Verify the entire gap, including formulas/extra columns,
+      // before reusing it or moving the existing section up atomically.
+      const sectionStart = same.length
+        ? (!index[same[0].i]?.[4] ? same[0].i : undefined)
+        : next?.i;
+      let gapStart = sectionStart;
+      if (gapStart !== undefined) {
+        while (gapStart > 1 && !(index[gapStart - 1] || []).some(Boolean))
+          gapStart--;
+        if (gapStart < sectionStart!) {
+          const checkedStart = gapStart;
+          const checked = await this.range(
+            id, title, checkedStart + 1, sectionStart!, "A", lastColumn, "FORMULA",
+          );
+          checked.forEach((row, i) => {
+            // Keep occupied rows; only the empty suffix adjoining the section
+            // is available. FORMULA preserves even formulas displaying blank.
+            if (row.some(value => String(value ?? "") !== ""))
+              gapStart = checkedStart + i + 1;
+          });
+        }
+      }
+      const compactRows = same.length && sectionStart !== undefined
+        ? sectionStart - gapStart! : 0;
+      if (compactRows) {
+        index.splice(gapStart!, compactRows);
+        for (const entry of dated)
+          if (entry.i >= sectionStart!) entry.i -= compactRows;
+      }
       const at = same.length
         ? same.at(-1)!.i + 1
-        : (next?.i ?? Math.max(1, index.length));
+        : (gapStart ?? Math.max(1, index.length));
       const day = pending.filter((a) => a.date === date),
         existingRows = index.filter(
           (row) => linkDate(row[1] || "") === date && row[4],
@@ -2660,9 +2715,7 @@ export class NativeCareerSheets {
           ),
         ),
       ];
-      const property = this.property(id, title),
-        sheetId = property.sheetId;
-      const gridRows = property.gridProperties?.rowCount || 1000;
+      const gridRows = (property.gridProperties?.rowCount || 1000) - compactRows;
       const desired = rows.length;
       let possible = 0;
       while (
@@ -2673,18 +2726,11 @@ export class NativeCareerSheets {
         possible++;
       let blankRows = 0;
       if (possible) {
-        let column = property.gridProperties?.columnCount || 26,
-          lastColumn = "";
-        while (column > 0) {
-          column--;
-          lastColumn = String.fromCharCode(65 + (column % 26)) + lastColumn;
-          column = Math.floor(column / 26);
-        }
         const checked = await this.range(
           id,
           title,
-          at + 1,
-          at + possible,
+          at + compactRows + 1,
+          at + compactRows + possible,
           "A",
           lastColumn,
           "FORMULA",
@@ -2895,6 +2941,12 @@ export class NativeCareerSheets {
           "POST",
           {
             requests: [
+              ...(offset === 0 && compactRows ? [{
+                deleteDimension: { range: {
+                  sheetId, dimension: "ROWS", startIndex: gapStart,
+                  endIndex: sectionStart,
+                } },
+              }] : []),
               ...(offset === 0 && extraRows
                 ? [
                     insertionAt >= gridRows
@@ -2945,8 +2997,9 @@ export class NativeCareerSheets {
             0,
             ...Array.from({ length: extraRows }, () => []),
           );
-          property.gridProperties.rowCount = gridRows + extraRows;
         }
+        if (offset === 0 && (compactRows || extraRows))
+          property.gridProperties.rowCount = gridRows + extraRows;
         while (index.length < position + chunk.length) index.push([]);
         chunk.forEach((row, i) => {
           index[position + i] = row.map(String).slice(0, 5);
@@ -3222,8 +3275,37 @@ export class NativeCareerSheets {
     await this.readIsolatedTab(id, "Blacklist");
     return this.cache.editor(id, this.sheet(id), "Blacklist") || [];
   }
+  /** Company-list names stay valid as either the list or sheet grid grows. */
+  private async prepareBlacklistWrite(id: string, neededRows: number) {
+    const context = this.context(id);
+    const property = this.property(id, context.names.Blacklist);
+    const namedRanges = (context.metadata.namedRanges || []).filter((named: any) => {
+      const range = named.range;
+      return named.namedRangeId && range?.sheetId === property.sheetId &&
+        (range.startRowIndex || 0) <= 2 && range.endRowIndex > 2 &&
+        (range.startColumnIndex || 0) >= 0 && range.endColumnIndex <= 3 &&
+        range.endColumnIndex > (range.startColumnIndex || 0);
+    });
+    const requests: unknown[] = [];
+    if (neededRows > property.gridProperties.rowCount)
+      requests.push({ appendDimension: {
+        sheetId: property.sheetId, dimension: "ROWS",
+        length: neededRows - property.gridProperties.rowCount,
+      } });
+    for (const named of namedRanges) {
+      const range = { ...named.range };
+      delete range.endRowIndex;
+      requests.push({ updateNamedRange: {
+        namedRange: { namedRangeId: named.namedRangeId, range }, fields: "range",
+      } });
+    }
+    if (!requests.length) return;
+    await this.google.request(id, this.url(id) + ":batchUpdate", "POST", { requests });
+    property.gridProperties.rowCount = Math.max(property.gridProperties.rowCount, neededRows);
+    for (const named of namedRanges) delete named.range.endRowIndex;
+  }
   async writeBlacklist(id: string, rows: string[][], expected: string[][]) {
-    const { names } = await this.editorContext(id),
+    const { names } = await this.editorContext(id, true),
       current = await this.values(id, names.Blacklist, "A:F");
 
     const data: { range: string; values: unknown[][] }[] = [];
@@ -3243,21 +3325,7 @@ export class NativeCareerSheets {
             values: [[rows[index]?.[column] || ""]],
           });
         }
-    const property = this.property(id, names.Blacklist);
-    if (data.length && rows.length > property.gridProperties.rowCount) {
-      await this.google.request(id, this.url(id) + ":batchUpdate", "POST", {
-        requests: [
-          {
-            appendDimension: {
-              sheetId: property.sheetId,
-              dimension: "ROWS",
-              length: rows.length - property.gridProperties.rowCount,
-            },
-          },
-        ],
-      });
-      property.gridProperties.rowCount = rows.length;
-    }
+    await this.prepareBlacklistWrite(id, data.length ? rows.length : 0);
     await this.write(id, data);
     await this.refreshProfileFields(id, "Blacklist");
   }
@@ -3267,7 +3335,7 @@ export class NativeCareerSheets {
     this.repo.setGlobalBlacklist(companies);
     if (temporary !== undefined)
       this.repo.setCommonTemporaryBlacklist(temporary);
-    const { names } = await this.editorContext(id);
+    const { names } = await this.editorContext(id, true);
     // Read only existing A/B extent to clear removed entries; never import shared values.
     const rows = await this.range(
       id,
@@ -3282,22 +3350,7 @@ export class NativeCareerSheets {
       companies.length,
       temporary?.length || 0,
     );
-    const property = this.property(id, names.Blacklist);
-    const neededRows = count + 2;
-    if (neededRows > property.gridProperties.rowCount) {
-      await this.google.request(id, this.url(id) + ":batchUpdate", "POST", {
-        requests: [
-          {
-            appendDimension: {
-              sheetId: property.sheetId,
-              dimension: "ROWS",
-              length: neededRows - property.gridProperties.rowCount,
-            },
-          },
-        ],
-      });
-      property.gridProperties.rowCount = neededRows;
-    }
+    await this.prepareBlacklistWrite(id, count + 2);
     const data: { range: string; values: unknown[][] }[] = [];
     if (count) {
       data.push({

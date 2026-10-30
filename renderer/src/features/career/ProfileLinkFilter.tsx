@@ -95,8 +95,8 @@ export function ProfileLinkFilter({
             ))}
         </div>
         <small>
-          Filters links and date-wide actions. Clipboard copying uses the batch
-          profiles selected above.
+          Filters searching and displayed links only. Actions use Profiles
+          included in batch actions and any explicitly checked jobs.
         </small>
       </div>
     </details>
