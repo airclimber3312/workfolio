@@ -31,3 +31,10 @@ export function careerReadiness(
 
 export const workflowMissing = (readiness?: CareerReadiness) =>
   [...new Set([...(readiness?.salary || []), ...(readiness?.documents || [])])];
+
+/** Automatic batch selection includes only active, linked, workflow-ready profiles. */
+export const activeBatchProfiles = (
+  profiles: CareerProfile[],
+  readiness?: Record<string, CareerReadiness>,
+) => profiles.filter(profile => profile.status === "Active" && !!profile.sheetId &&
+  !workflowMissing(readiness?.[profile.id]).length);

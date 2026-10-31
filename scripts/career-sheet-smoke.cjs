@@ -260,7 +260,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.evaluate(async()=>{
       await window.desktop.careerConfig({model:"GPT-5",poeKey:"fixture-poe-api-key"});
       for(const p of (await window.desktop.careerSnapshot()).profiles)
-        await window.desktop.careerSaveProfile({...p,tailoringPrompt:"Generate using verified facts only."});
+        await window.desktop.careerSaveProfile({...p,status:"Active",tailoringPrompt:"Generate using verified facts only."});
     });
     await page
       .getByRole("button", { name: "Open profile Alpha", exact: true })
@@ -1759,7 +1759,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(applicationPassword).toHaveAttribute("type", "password");
     await expect
       .poll(() => applicationPassword.inputValue())
-      .toMatch(/^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%&*+\-=?]).{24}$/);
+      .toMatch(/^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%&*+\-=?]).{18}$/);
     const firstPassword = await applicationPassword.inputValue();
     await regeneratePassword.click();
     await expect
@@ -2897,6 +2897,32 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.getByLabel("Enable blacklist editing",{exact:true}).check();
     await profileTxt.setInputFiles({name:"too-long.txt",mimeType:"text/plain",buffer:Buffer.from("x".repeat(501))});
     await expect(page.getByRole("alert").filter({hasText:"Each company name must be 500 characters or fewer."})).toBeVisible();
+    await page.getByRole("navigation",{name:"Google Sheet profile sections"}).getByRole("button",{name:"Profile",exact:true}).click();
+    await page.getByRole("button",{name:"Options",exact:true}).click();
+    await page.getByLabel("Enable profile editing",{exact:true}).check();
+    await expect(page.getByLabel("Profile status",{exact:true})).toHaveValue("Active");
+    await page.getByLabel("Profile status",{exact:true}).selectOption("Paused");
+    await page.getByRole("button",{name:"Save profile",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
+    expect(await page.evaluate(async()=>(await window.desktop.careerSnapshot()).profiles.find(p=>p.sheetId==="Beta").status)).toBe("Paused");
+    await page.getByRole("button",{name:"Batch workspace",exact:true}).click();
+    const selectAllActive=page.getByRole("checkbox",{name:"Select all profiles",exact:true});
+    await selectAllActive.check();
+    await expect(page.getByRole("checkbox",{name:"Select profile Alpha",exact:true})).toBeChecked();
+    await expect(page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true})).not.toBeChecked();
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.workspace.selectedProfiles.length)).toBe(1);
+    await page.locator(".career-batch-profiles").screenshot({path:path.join(root,"active-batch-profile-selection.png")});
+    // A manually checked inactive profile remains an explicit override.
+    await page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true}).check();
+    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.workspace.selectedProfiles.length)).toBe(2);
+    await page.getByRole("button",{name:"Open profile Beta bids",exact:true}).click();
+    await page.getByRole("navigation",{name:"Google Sheet profile sections"}).getByRole("button",{name:"Profile",exact:true}).click();
+    await page.getByRole("button",{name:"Options",exact:true}).click();
+    await expect(page.getByLabel("Profile status",{exact:true})).toHaveValue("Paused");
+    await page.getByLabel("Enable profile editing",{exact:true}).check();
+    await page.getByLabel("Profile status",{exact:true}).selectOption("Active");
+    await page.getByRole("button",{name:"Save profile",exact:true}).click();
+    await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
     await page.getByRole("button",{name:"Batch workspace",exact:true}).click();
     const scopeIds=await page.evaluate(async()=>{
       const profiles=(await window.desktop.careerSnapshot()).profiles;

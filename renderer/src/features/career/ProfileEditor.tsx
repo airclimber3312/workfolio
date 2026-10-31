@@ -4,6 +4,7 @@ import {
   type PrivateProfile,
   type CareerChoices,
   profileSchema,
+  profileStates,
   privateSchema,
 } from "../../../../shared/career";
 import {
@@ -200,6 +201,14 @@ export function ProfileEditor({
         )}
         {section === "Options" && (
           <>
+            <label className="career-profile-status-field">
+              Profile status
+              <select aria-label="Profile status" value={draft.status}
+                onChange={event => edit({ ...draft, status: event.target.value as CareerProfile["status"] })}>
+                {profileStates.map(status => <option key={status} value={status}>{status}</option>)}
+              </select>
+              <small>Batch Select all includes Active profiles with complete setup.</small>
+            </label>
             <p>
               Shared catalogs are edited in Shared lists. Choose eligible resume
               types in this profile's Blacklist tab.

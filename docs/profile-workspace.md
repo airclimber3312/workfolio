@@ -291,3 +291,6 @@ Identity includes Citizenship (editable text, default Citizen) and a detailed Et
 
 
 Citizenship sits immediately before MVR information in the Identity tab. Existing saved layouts receive this placement once; later manual Field setup ordering is preserved. County is an editable address field in Contact, positioned before State when added to an existing layout, and syncs to the Info sheet's County row by default. It is also available locally as data.county. Existing custom County values migrate into the built-in field.
+
+
+Profile > Options has an editable Profile status selector (Preparing, Ready, Active, Paused, Retired, Archived), saved independently per profile. Batch profile checkboxes display each saved status. All active profiles selects only Active, linked profiles with complete workflow setup, replacing the previous selection. With no saved selection, the initial selection follows the same rule; existing saved manual selections are retained. Inactive profiles with complete setup remain manually selectable. Profile lifecycle status stays local and is separate from job Apply Status/Status columns.

@@ -1,6 +1,6 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
 import { RenderErrorBoundary } from "../../components/RenderErrorBoundary";
-import { workflowMissing } from "../../../../shared/careerReadiness";
+import { workflowMissing, activeBatchProfiles } from "../../../../shared/careerReadiness";
 import { ChevronDown, TriangleAlert } from "lucide-react";
 import {
   startTransition,
@@ -157,7 +157,7 @@ export function CareerWorkspace({
       const ids = new Set(snap.profiles.map((p) => p.id));
       setSelected(
         saved?.selectedProfiles === undefined
-          ? snap.profiles.filter((p) => p.sheetId).map((p) => p.id)
+          ? activeBatchProfiles(snap.profiles, snap.config.readiness).map((p) => p.id)
           : saved.selectedProfiles.filter((id) => ids.has(id)),
       );
       setActivityExpanded(saved?.activityExpanded ?? false);
@@ -292,6 +292,9 @@ export function CareerWorkspace({
     resumeTypes: defaultResumeTypes,
     applyStatuses: [...applyStatuses],
   };
+  const activeProfiles = activeBatchProfiles(snapshot.profiles, snapshot.config.readiness);
+  const allActiveSelected = activeProfiles.length > 0 &&
+    activeProfiles.length === selected.length && activeProfiles.every(p => selected.includes(p.id));
   const viewName = (profile?.label || profile?.name || "Workspace") + " / " + (mode === "profile" ? section : mode);
   const go = (nextMode: string, id?: string) => {
     if (!leaveSheetEditor()) return;
@@ -444,20 +447,19 @@ export function CareerWorkspace({
                     <input
                       type="checkbox"
                       aria-label="Select all profiles"
-                      disabled={busy || !snapshot.profiles.some(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length)}
-                      checked={
-                        !!snapshot.profiles.filter(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length).length &&
-                        snapshot.profiles.filter(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length).every((p) => selected.includes(p.id))
-                      }
+                      disabled={busy || !activeProfiles.length}
+                      checked={allActiveSelected}
+                      title="Select Active profiles with complete workflow setup"
+                      ref={input => { if (input) input.indeterminate = activeProfiles.length > 0 && selected.length > 0 && !allActiveSelected; }}
                       onChange={(e) =>
                         chooseProfiles(
                           e.target.checked
-                            ? snapshot.profiles.filter(p => !workflowMissing(snapshot.config.readiness?.[p.id]).length).map((p) => p.id)
+                            ? activeProfiles.map((p) => p.id)
                             : [],
                         )
                       }
                     />
-                    All profiles
+                    All active profiles
                   </label>
                   {snapshot.profiles.map((p) => (
                     <label className="native-check" key={p.id} title={workflowMissing(snapshot.config.readiness?.[p.id]).join("\n")}>
@@ -478,6 +480,7 @@ export function CareerWorkspace({
                         }
                       />
                       {p.label || p.preferredName || p.name}
+                      <span className="career-profile-status">{p.status}</span>
                       {!!workflowMissing(snapshot.config.readiness?.[p.id]).length && <small> (Setup incomplete)</small>}
                     </label>
                   ))}
