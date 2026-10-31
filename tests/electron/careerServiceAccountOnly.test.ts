@@ -405,3 +405,35 @@ it("reconciles unchanged ethnicity and citizenship on every explicit profile sav
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+it.each(["Paused","Retired","Archived"] as const)("blocks mutations for %s profiles while header status changes and reads remain available", async status => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"profile-read-only-")),db=new WorkspaceDatabase(root),repo=new CareerRepository(db),handlers=new Map<string,Function>();
+  const sync=vi.spyOn(NativeCareerSheets.prototype,"writeCommon").mockResolvedValue();
+  const info=vi.spyOn(NativeCareerSheets.prototype,"readInfo").mockResolvedValue([["Name","Readonly"]]);
+  try {
+    const p=repo.saveProfile(profileSchema.parse({id:randomUUID(),name:"Readonly",status,sheetId:"sheet",createdAt:1,updatedAt:1}));
+    registerCareer((key,fn)=>handlers.set(key,fn),db,()=>null as any);
+    for(const [channel,args] of [
+      ["career:profile:save",[{...p,status:"Active",name:"Changed"}]],
+      ["career:info:write",[p.id,[],[]]], ["career:blacklist:write",[p.id,[],[]]],
+      ["career:shared-lists:sync",[p.id]], ["career:batch:start",["workflow",[p.id]]],
+      ["career:batch:import",[[p.id],"https://example.com"]],
+      ["career:sheet:removeRed",[[p.id]]], ["career:generated:clear",[[p.id],[randomUUID()],"all"]],
+      ["career:profile-documents:import",[p.id]], ["career:html",[p.id,"resume"]],
+    ] as [string,any[]][]) {
+      await expect(Promise.resolve().then(()=>handlers.get(channel)!(...args))).rejects.toThrow("read-only");
+    }
+    expect(repo.profile(p.id).name).toBe("Readonly");
+    expect(sync).not.toHaveBeenCalled();
+    expect(await handlers.get("career:info:read")!(p.id)).toEqual([["Name","Readonly"]]);
+    const results=await handlers.get("career:blacklist:common")!([p.id],["Company"]);
+    expect(results[0].message).toContain("skipped");
+    expect(sync).not.toHaveBeenCalled();
+    expect(repo.globalBlacklist()).toEqual(["Company"]);
+    const active=await handlers.get("career:profile:status")!(p.id,"Active");
+    expect(active.status).toBe("Active");
+    expect(repo.profile(p.id).status).toBe("Active");
+    expect(repo.profile(p.id).name).toBe("Readonly");
+  } finally {sync.mockRestore();info.mockRestore();db.close();fs.rmSync(root,{recursive:true,force:true});}
+});

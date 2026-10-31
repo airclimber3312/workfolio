@@ -4,7 +4,6 @@ import {
   type PrivateProfile,
   type CareerChoices,
   profileSchema,
-  profileStates,
   privateSchema,
 } from "../../../../shared/career";
 import {
@@ -24,7 +23,9 @@ export function ProfileEditor({
   refresh,
   choices,
   initialSection = "Contact",
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   profile: CareerProfile;
   busy: boolean;
   perform: Perform;
@@ -49,7 +50,7 @@ export function ProfileEditor({
     return () => {
       active = false;
     };
-  }, [profile.id]);
+  }, [profile.id, readOnly]);
   useEffect(() => {
     if (!dirty) setDraft(profile);
   }, [profile.updatedAt, dirty]);
@@ -96,6 +97,7 @@ export function ProfileEditor({
             <input
               type="checkbox"
               aria-label="Enable profile editing"
+              disabled={readOnly || busy}
               checked={editingEnabled}
               onChange={(e) => setEditingEnabled(e.target.checked)}
             />
@@ -111,7 +113,7 @@ export function ProfileEditor({
           </label>
           <button
             className="primary"
-            disabled={busy || !editingEnabled || !secret}
+            disabled={readOnly || busy || !editingEnabled || !secret}
             onClick={() =>
               void perform("Profile saved.", async () => {
                 await window.desktop.careerSaveProfile(
@@ -157,7 +159,7 @@ export function ProfileEditor({
         setup. First, middle and last name stay local unless syncing is enabled
         for them.
       </p>
-      <fieldset className="career-edit-lock" disabled={!editingEnabled || busy}>
+      <fieldset className="career-edit-lock" disabled={readOnly || !editingEnabled || busy}>
         {section === "Field setup" && (
           <ProfileFieldSetup
             profile={draft}
@@ -196,19 +198,11 @@ export function ProfileEditor({
           <TemplateFieldsEditor
             profile={draft}
             onChange={(p) => edit(p)}
-            editingEnabled={editingEnabled}
+            editingEnabled={editingEnabled && !readOnly}
           />
         )}
         {section === "Options" && (
           <>
-            <label className="career-profile-status-field">
-              Profile status
-              <select aria-label="Profile status" value={draft.status}
-                onChange={event => edit({ ...draft, status: event.target.value as CareerProfile["status"] })}>
-                {profileStates.map(status => <option key={status} value={status}>{status}</option>)}
-              </select>
-              <small>Batch Select all includes Active profiles with complete setup.</small>
-            </label>
             <p>
               Shared catalogs are edited in Shared lists. Choose eligible resume
               types in this profile's Blacklist tab.
@@ -247,7 +241,7 @@ export function ProfileEditor({
           busy={busy}
           perform={perform}
           refresh={refresh}
-          editingEnabled={editingEnabled}
+          editingEnabled={editingEnabled && !readOnly}
         />
       )}
     </section>

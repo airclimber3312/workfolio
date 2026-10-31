@@ -1638,3 +1638,16 @@ it("removes temporary Google Sheet protection when a running generation is cance
     expect(release).toHaveBeenCalledOnce();
   } finally { finish(); f.close(); }
 });
+
+it.each(["Paused","Retired","Archived"] as const)("rejects direct batch generation, import and removal for %s profiles before side effects", async status => {
+  const f=fixture(), salary=vi.fn(async()=>{}), append=vi.fn(async()=>0),remove=vi.fn(async()=>0);
+  try {
+    f.repo.saveProfile({...f.profile,status});
+    registerCareerBatch((key,fn)=>f.handlers.set(key,fn),f.repo,()=>null as any,{
+      unlocked:()=>{},locked:async(_id,fn)=>fn(),sync:async()=>{},generate:async()=>({}),salary,append,remove,
+    });
+    for(const [channel,args] of [["career:batch:start",["salary",[f.profile.id]]],["career:batch:import",[[f.profile.id],"https://example.com"]],["career:batch:remove",[[f.profile.id],[f.apps[0].id]]]] as [string,any[]][])
+      await expect(Promise.resolve().then(()=>f.handlers.get(channel)!(...args))).rejects.toThrow("read-only");
+    expect(salary).not.toHaveBeenCalled();expect(append).not.toHaveBeenCalled();expect(remove).not.toHaveBeenCalled();
+  } finally {f.close();}
+});

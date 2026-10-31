@@ -1,3 +1,4 @@
+import { profileReadOnly } from "../../../../shared/careerReadiness";
 import { matchesSearch } from "../../../../shared/search";
 import { ProfileLinkFilter } from "./ProfileLinkFilter";
 import { useJobPreferences } from "./useJobPreferences";
@@ -50,6 +51,7 @@ export function SheetJobs({
   syncOnDateChange?: boolean;
   readiness?: Record<string, CareerReadiness>;
 }) {
+  const readOnly = profiles.some(profileReadOnly);
   const jobOptions = useJobPreferences(batchMode ? undefined : profiles[0]?.id);
   const {
     aggressive,
@@ -400,7 +402,7 @@ export function SheetJobs({
         </section>
       )}
       {
-        <section className="card native-jobs-actions">
+        <fieldset className="card native-jobs-actions" disabled={readOnly}>
           <div className="native-section-heading">
             <div>
               <h2>
@@ -606,7 +608,7 @@ export function SheetJobs({
               Clear all generation results
             </button>
           </div>
-        </section>
+        </fieldset>
       }
       <section className="card">
         {!batchMode && (
@@ -614,7 +616,7 @@ export function SheetJobs({
             <h3>Links</h3>
             <button
               className="primary"
-              disabled={busy || hasActive || !date || searchAcrossDates}
+              disabled={readOnly || busy || hasActive || !date || searchAcrossDates}
               onClick={copyClipboard}
             >
               Copy clipboard for selected date
@@ -806,7 +808,7 @@ export function SheetJobs({
           <span>
             {rows.length} jobs / {visibleProfiles.length} {batchMode ? "visible" : "selected"} profiles
           </span>
-          <div className="button-row career-job-actions">
+          <fieldset className="button-row career-job-actions career-readonly-controls" disabled={readOnly}>
             <button onClick={() => setSelected(rows.map((a) => a.id))}>
               Select all filtered jobs
             </button>
@@ -959,7 +961,7 @@ export function SheetJobs({
             >
               Delete selected jobs ({selectedRows.length})
             </button>
-          </div>
+          </fieldset>
         </div>
         {!rows.length && (
           <div className="native-empty">
@@ -1114,7 +1116,7 @@ export function SheetJobs({
                                     ? "Choose resume type"
                                     : "Choose apply status"
                                 }
-                                disabled={busy}
+                                disabled={readOnly || busy}
                                 aria-label={
                                   (field === "stack"
                                     ? "Resume type"
@@ -1255,6 +1257,7 @@ export function SheetJobs({
             className="modal native-profile-dialog"
             onSubmit={(e) => {
               e.preventDefault();
+              if (readOnly) return;
               void perform("Job row saved to Google Sheets.", async () => {
                 await window.desktop.careerSaveApplication(
                   editing,
@@ -1266,7 +1269,8 @@ export function SheetJobs({
               });
             }}
           >
-            <h2>Edit Google Sheet job row</h2>
+            <h2>{readOnly ? "View Google Sheet job row" : "Edit Google Sheet job row"}</h2>
+            <fieldset disabled={readOnly} className="career-readonly-controls">
             <div className="native-form-grid">
               {(["title", "company", "url", "stack"] as const).map((field) => (
                 <label key={field}>
@@ -1366,6 +1370,7 @@ export function SheetJobs({
                 }
               />
             </label>
+            </fieldset>
             <div className="button-row">
               <button
                 type="button"
@@ -1374,7 +1379,7 @@ export function SheetJobs({
               >
                 Cancel
               </button>
-              <button className="primary" disabled={busy} type="submit">
+              <button className="primary" disabled={readOnly || busy} type="submit">
                 Save row to Google Sheets
               </button>
             </div>

@@ -1,6 +1,6 @@
 import { GenerationSheetProtection } from "./sheetProtection";
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
-import { careerReadiness } from "../../../shared/careerReadiness";
+import { careerReadiness, assertProfileWritable, profileReadOnly } from "../../../shared/careerReadiness";
 import { aiRequestSettings, selectedAiInputs } from "../../../shared/careerAIRequest";
 import { fieldSheetValue, getProfileFields, normalizeInfoLabel } from "../../../shared/careerProfileFields";
 import { profileTimezoneForSheet } from "../../../shared/careerTimezones";
@@ -41,6 +41,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   profileSchema,
+  profileStates,
   defaultResumeTypes,
   applyStatuses,
   careerProgress,
@@ -103,7 +104,7 @@ function defaultInfoRows(profile: CareerProfile, rows: string[][]) {
 }
 
 export function registerCareer(
-  handle: Handle,
+  registerHandle: Handle,
   db: WorkspaceDatabase,
   window: () => BrowserWindow,
   emitLog: (
@@ -123,6 +124,33 @@ export function registerCareer(
     google = new CareerGoogle(repo, debug),
     sheets = new NativeCareerSheets(repo, google, { report: emitLog, debug }),
     busy = new Set<string>();
+  const writeChannels = new Set([
+    "career:profile:save", "career:profile:delete", "career:shared-lists:sync",
+    "career:profile-documents:rename", "career:profile-documents:remove", "career:profile-documents:import", "career:linkedin:import",
+    "career:info:write", "career:blacklist:write", "career:sheet:removeRed", "career:sheet:removeNotValid",
+    "career:application:save", "career:generate", "career:drive:upload", "career:html", "career:template:delete",
+    "career:copy-workflow:save", "career:links:sortStack", "career:generated:clear", "career:urls:clean",
+    "career:batch:start", "career:batch:import", "career:batch:remove", "career:sheets:refresh",
+  ]);
+  const handle: Handle = (channel, callback) => registerHandle(channel, (...args) => {
+    if (writeChannels.has(channel) || (channel === "career:sheet" && args[1] === "pull") ||
+        (channel === "career:tab:refresh" && args[1] === "Links")) {
+      let target = channel === "career:profile:save" ? args[0]?.id :
+        channel === "career:application:save" ? args[0]?.profileId :
+        channel === "career:batch:start" ? args[1] :
+        channel === "career:drive:upload" ? repo.document(uuid.parse(args[0])).profileId : args[0];
+      if (target !== undefined) for (const id of Array.isArray(target) ? target : [target]) {
+        const key = uuid.parse(id);
+        const profile = channel === "career:profile:save"
+          ? repo.profiles().find(p => p.id === key) || profileSchema.parse(args[0])
+          : repo.profile(key);
+        assertProfileWritable(profile);
+        if (channel === "career:profile:save" && args[0]?.status !== undefined && args[0].status !== profile.status)
+          throw new Error("Change profile status using the profile header, then refresh before saving other changes.");
+      }
+    }
+    return callback(...args);
+  });
   const profileDocuments = new ProfileDocuments(repo);
   const protections = new GenerationSheetProtection(repo, google);
   const responseLogger = careerResponseLogger(repo, emitLog);
@@ -225,6 +253,7 @@ export function registerCareer(
       : "",
   });
   const unlocked = (id: string) => {
+    assertProfileWritable(repo.profile(id));
     if (busy.has(id))
       throw new Error(
         "This profile already has a Google Sheets operation in progress.",
@@ -426,6 +455,12 @@ export function registerCareer(
       );
     return locked(id, () => syncSharedLists(id));
   });
+  handle("career:profile:status", (value, statusValue) => {
+    const id = uuid.parse(value), status = z.enum(profileStates).parse(statusValue);
+    if (busy.has(id) || batch.active(id) || batch.generationProfiles().includes(id) || [...directGenerations].some(key => key.startsWith(id + ":")))
+      throw new Error("Wait for this profile's operations and generation to finish before changing its status.");
+    return repo.saveProfile({ ...repo.profile(id), status });
+  });
   handle("career:profile:save", async (value, privateValue) => {
     const secret =
       privateValue === undefined
@@ -624,6 +659,7 @@ export function registerCareer(
     });
     if (result.canceled) return [];
     return locked(id, async () => {
+      assertProfileWritable(repo.profile(id));
       const added = [];
       for (const file of result.filePaths)
         added.push(await profileDocuments.add(id, file));
@@ -641,8 +677,9 @@ export function registerCareer(
     if ((await fs.stat(file)).size > 100 * 1024 * 1024)
       throw new Error("Choose a saved HTML file under 100 MB.");
     const html = normalizeLinkedinHtml(await fs.readFile(file, "utf8"));
-    return locked(id, async () =>
-      repo.saveProfile({
+    return locked(id, async () => {
+      assertProfileWritable(repo.profile(id));
+      return repo.saveProfile({
         ...repo.profile(id),
         linkedinHtml: html,
         linkedinText: html
@@ -650,8 +687,8 @@ export function registerCareer(
           .replace(/<[^>]*>/g, " ")
           .replace(/\s+/g, " ")
           .slice(0, 100000),
-      }),
-    );
+      });
+    });
   });
   handle("career:password", () => strongPassword());
   handle("career:profile:delete", async (value) => {
@@ -712,7 +749,7 @@ export function registerCareer(
       ),
     ),
   );
-  handle("career:blacklist:common", (value, input, temporaryValue) => {
+  handle("career:blacklist:common", async (value, input, temporaryValue) => {
     const temporary =
       temporaryValue === undefined
         ? undefined
@@ -725,11 +762,14 @@ export function registerCareer(
     );
     repo.setGlobalBlacklist(companies);
     if (temporary !== undefined) repo.setCommonTemporaryBlacklist(temporary);
-    return many(value, async (id) => {
+    const targets = ids.parse(value);
+    const writable = targets.filter(id => !profileReadOnly(repo.profile(id)));
+    const skipped = targets.filter(id => !writable.includes(id)).map(id => ({profileId:id,message:`${repo.profile(id).status} profile is read-only; shared-list sheet sync skipped.`}));
+    return [...(writable.length ? await many(writable, async (id) => {
       await sheets.writeCommon(id, companies, temporary);
       repo.setGlobalBlacklist(companies);
       return "Common blacklist updated in Google Sheets.";
-    });
+    }) : []), ...skipped];
   });
   handle("career:sheet:removeRed", (value, selection) => {
     const selected =

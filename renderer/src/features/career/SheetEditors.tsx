@@ -125,6 +125,7 @@ export function SheetBlacklists({
         <input
           type="checkbox"
           aria-label="Enable blacklist editing"
+          disabled={busy}
           checked={editingEnabled}
           onChange={(e) => setEditingEnabled(e.target.checked)}
         />

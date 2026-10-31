@@ -595,6 +595,7 @@ export interface CareerAPI {
     document: string,
   ): Promise<ProfileDocument[]>;
   careerImportLinkedin(profile: string): Promise<CareerProfile | null>;
+  careerSaveProfileStatus(profile: string, status: CareerProfile["status"]): Promise<CareerProfile>;
   careerSaveProfile(
     profile: CareerProfile,
     privateData?: PrivateProfile,

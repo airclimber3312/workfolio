@@ -1,6 +1,6 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
 import { RenderErrorBoundary } from "../../components/RenderErrorBoundary";
-import { workflowMissing, activeBatchProfiles } from "../../../../shared/careerReadiness";
+import { workflowMissing, activeBatchProfiles, profileReadOnly } from "../../../../shared/careerReadiness";
 import { ChevronDown, TriangleAlert } from "lucide-react";
 import {
   startTransition,
@@ -20,7 +20,7 @@ import type {
 } from "../../../../shared/career";
 import { CompanyListEditor } from "./CompanyListEditor";
 import { uniqueCompanies } from "../../../../shared/careerCompanies";
-import { defaultResumeTypes, applyStatuses } from "../../../../shared/career";
+import { defaultResumeTypes, applyStatuses, profileStates } from "../../../../shared/career";
 import type { DesktopState } from "../../hooks/useDesktop";
 import { SheetSetup, type Perform } from "./SheetSetup";
 import { ProfileEditor } from "./ProfileEditor";
@@ -292,6 +292,7 @@ export function CareerWorkspace({
     resumeTypes: defaultResumeTypes,
     applyStatuses: [...applyStatuses],
   };
+  const readOnly = !!profile && profileReadOnly(profile);
   const activeProfiles = activeBatchProfiles(snapshot.profiles, snapshot.config.readiness);
   const allActiveSelected = activeProfiles.length > 0 &&
     activeProfiles.length === selected.length && activeProfiles.every(p => selected.includes(p.id));
@@ -519,10 +520,21 @@ export function CareerWorkspace({
           )}
           {mode === "profile" && profile && (
             <>
-              <div className="native-section-heading">
-                <h3>
-                  {profile.label || profile.preferredName || profile.name}
-                </h3>
+              <div className="native-section-heading career-profile-header">
+                <div className="career-profile-heading">
+                  <h3>{profile.label || profile.preferredName || profile.name}</h3>
+                    <select className="career-profile-status-select" aria-label="Profile status" title="Profile status" value={profile.status} disabled={disabled}
+                      onChange={event => {
+                        if (!leaveSheetEditor()) return;
+                        const status = event.target.value as CareerProfile["status"];
+                        void perform("Profile status updated.", async () => {
+                          await window.desktop.careerSaveProfileStatus(profile.id, status);
+                          await refresh();
+                        });
+                      }}>
+                      {profileStates.map(status => <option key={status} value={status}>{status}</option>)}
+                    </select>
+                </div>
                 <div className="button-row">
                   <button
                     disabled={disabled || (section === "links" && !linksDate)}
@@ -542,7 +554,7 @@ export function CareerWorkspace({
                             : "Info"}
                   </button>
                   <button
-                    disabled={disabled}
+                    disabled={disabled || readOnly}
                     title="Write saved common and temporary company lists to this profile's Google Sheet"
                     onClick={() => {
                       if (!leaveSheetEditor()) return;
@@ -564,7 +576,7 @@ export function CareerWorkspace({
                     Sync shared lists to this profile
                   </button>
                   <button
-                    disabled={disabled}
+                    disabled={disabled || readOnly}
                     onClick={() => {
                       if (leaveSheetEditor()) setEditing(profile);
                     }}
@@ -586,6 +598,7 @@ export function CareerWorkspace({
                   </button>
                 </div>
               </div>
+              {readOnly && <p className="muted" role="status">{profile.status} profile: editing and job actions are disabled. Change its status above to enable them.</p>}
               <nav
                 className="native-profile-tabs"
                 aria-label="Google Sheet profile sections"
@@ -635,7 +648,7 @@ export function CareerWorkspace({
                   </div>
                 </section>
               )}
-              {!!workflowMissing(snapshot.config.readiness?.[profile.id]).length && (
+              {!readOnly && !!workflowMissing(snapshot.config.readiness?.[profile.id]).length && (
                 <section className="career-readiness-alert" role="alert">
                   <TriangleAlert size={17} aria-hidden="true" />
                   <div>
@@ -692,7 +705,7 @@ export function CareerWorkspace({
                   key={profile.id + ":" + editorEpoch}
                   profile={profile}
                   resumeTypes={choices.resumeTypes}
-                  busy={disabled}
+                  busy={disabled || readOnly}
                   perform={perform}
                   refresh={refresh}
                 />
@@ -704,6 +717,7 @@ export function CareerWorkspace({
 <ProfileEditor
                     key={profile.id + ":" + section + ":" + editorEpoch}
                     profile={profile}
+                    readOnly={readOnly}
                     initialSection={
                       section === "fields" ? "Template fields" : "Contact"
                     }
@@ -720,7 +734,7 @@ export function CareerWorkspace({
                   key={profile.id + ":" + editorEpoch}
                   profile={profile}
                   templates={snapshot.templates}
-                  busy={disabled}
+                  busy={disabled || readOnly}
                   perform={perform}
                   refresh={refresh}
                 />
@@ -729,7 +743,7 @@ export function CareerWorkspace({
               {contentReady && section === "profile" && (
                 <button
                   className="native-unlink"
-                  disabled={disabled}
+                  disabled={disabled || readOnly}
                   onClick={() =>
                     void perform("", async () => {
                       if (

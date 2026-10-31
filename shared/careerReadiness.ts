@@ -11,6 +11,7 @@ export function careerReadiness(
   templates: { id: string; profileId: string; kind: string }[],
 ): CareerReadiness {
   const common: string[] = [];
+  if (profileReadOnly(profile)) common.push(`${profile.status} profiles are read-only. Change the profile status to enable changes and jobs.`);
   if (!profile.sheetId) common.push("Link a Google Sheet in Edit connection.");
   if (!config.serviceAccountConfigured) common.push("Add Google service-account credentials in Settings > Google.");
   if (!config.poeConfigured) common.push("Add a Poe API key in Settings > AI.");
@@ -38,3 +39,10 @@ export const activeBatchProfiles = (
   readiness?: Record<string, CareerReadiness>,
 ) => profiles.filter(profile => profile.status === "Active" && !!profile.sheetId &&
   !workflowMissing(readiness?.[profile.id]).length);
+
+export const profileReadOnly = (profile: Pick<CareerProfile, "status">) =>
+  ["Paused", "Retired", "Archived"].includes(profile.status);
+export function assertProfileWritable(profile: CareerProfile) {
+  if (profileReadOnly(profile))
+    throw new Error(`${profile.label || profile.name} is ${profile.status} and read-only. Change its status before editing or running jobs.`);
+}

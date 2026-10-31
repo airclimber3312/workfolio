@@ -1,3 +1,4 @@
+import { assertProfileWritable } from "../../../shared/careerReadiness";
 import {
   isCareerNotValid,
   CareerNotValidError,
@@ -346,7 +347,7 @@ export function registerCareerBatch(
   const profiles = (value: unknown, check = true) => {
     const result = [...new Set(ids.parse(value))];
     for (const id of result) {
-      repo.profile(id);
+      assertProfileWritable(repo.profile(id));
       if (check) ops.unlocked(id);
     }
     return result;
@@ -631,6 +632,7 @@ export function registerCareerBatch(
                 );
                 const context = contextFor(t.profileId, t.applicationId);
                 try {
+                  assertProfileWritable(repo.profile(t.profileId));
                   if (["salary", "tailor", "workflow"].includes(t.action) && ops.protectGeneration && repo.config().lockSheetsDuringGeneration) {
                     progress("Checking Google Sheet protection");
                     await ops.protectGeneration(t.profileId);

@@ -1102,4 +1102,9 @@
   font-size: 11px;
   color: var(--muted);
 }
-.career-profile-status-field { max-width: 320px; }
+.career-profile-header { align-items: center; gap: 12px; }
+.career-profile-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.career-profile-heading h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-career .career-profile-status-select { width: 140px; flex: 0 0 140px; margin: 0; }
+.career-profile-header > .button-row { margin: 0; gap: 8px; }
+.career-readonly-controls { border: 0; padding: 0; margin: 0; min-width: 0; }
