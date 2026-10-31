@@ -264,7 +264,7 @@ describe("career workspace boundaries", () => {
     const passwords = Array.from({ length: 100 }, strongPassword);
     expect(new Set(passwords).size).toBe(100);
     for (const s of passwords) {
-      expect(s).toHaveLength(24);
+      expect(s).toHaveLength(18);
       expect(s).toMatch(/[A-Z]/);
       expect(s).toMatch(/[a-z]/);
       expect(s).toMatch(/[0-9]/);

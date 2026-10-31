@@ -141,7 +141,7 @@ export function DynamicProfileFields({
                   </button>
                 </div>
                 <small>
-                  Generate 24 random characters with uppercase, lowercase,
+                  Generate 18 random characters with uppercase, lowercase,
                   numbers and symbols. Save profile to apply.
                 </small>
               </div>
