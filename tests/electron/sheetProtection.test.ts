@@ -119,3 +119,31 @@ it("explains existing warning-only Links protection instead of adding a conflict
   await expect(f.manager.acquire(f.p.id)).rejects.toThrow("warning-only");
   expect(f.request.mock.calls.filter(c=>c[2]==="POST")).toHaveLength(0);
 });
+
+
+it("releases only the requested profile workbook and leaves another workbook protected", async () => {
+  const f = fixture();
+  f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+  const second = f.repo.saveProfile({ ...f.p, id: randomUUID(), sheetId: "sheet-two" });
+  const books: Record<string, any[]> = {
+    "sheet-one": [{ properties: { sheetId: 1, title: "Links" }, protectedRanges: [] }],
+    "sheet-two": [{ properties: { sheetId: 2, title: "Links" }, protectedRanges: [] }],
+  };
+  const request = async (_id: string, url: string, method = "GET", body?: any) => {
+    const sheets = books[url.includes("sheet-one") ? "sheet-one" : "sheet-two"];
+    if (method === "GET") return { sheets: structuredClone(sheets) };
+    for (const op of body.requests) {
+      if (op.addProtectedRange) sheets[0].protectedRanges.push(op.addProtectedRange.protectedRange);
+      if (op.deleteProtectedRange) sheets[0].protectedRanges = sheets[0].protectedRanges.filter((r: any) => r.protectedRangeId !== op.deleteProtectedRange.protectedRangeId);
+    }
+    return {};
+  };
+  const manager = new GenerationSheetProtection(f.repo, { request } as any);
+  await manager.acquire(f.p.id);
+  await manager.acquire(second.id);
+  await manager.release(f.p.id);
+  expect(books["sheet-one"][0].protectedRanges).toHaveLength(0);
+  expect(books["sheet-two"][0].protectedRanges).toHaveLength(1);
+  await manager.release(second.id);
+  expect(books["sheet-two"][0].protectedRanges).toHaveLength(0);
+});

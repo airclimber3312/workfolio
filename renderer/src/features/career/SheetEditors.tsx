@@ -33,10 +33,11 @@ export function SheetBlacklists({
     [tempText, setTempText] = useState(""),
     [dirty, setDirty] = useState(false);
   const [editingEnabled, setEditingEnabled] = useState(false);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     setEditingEnabled(false);
   }, [profile.id]);
-  useUnsavedSheet(dirty);
+  useUnsavedSheet(dirty && !saving);
   useEffect(() => {
     let alive = true;
     void window.desktop
@@ -105,7 +106,8 @@ export function SheetBlacklists({
         <button
           className="primary"
           disabled={busy || !editingEnabled || !dirty || !rows}
-          onClick={() =>
+          onClick={() => {
+            setSaving(true);
             void perform("Blacklist saved to Google Sheets.", async () => {
               await window.desktop.careerWriteBlacklist(
                 profile.id,
@@ -114,9 +116,10 @@ export function SheetBlacklists({
               );
               setExpected(rows!.map((row) => [...row]));
               setDirty(false);
+              setEditingEnabled(false);
               await refresh();
-            })
-          }
+            }).finally(() => setSaving(false));
+          }}
         >
           Save blacklist to Google Sheets
         </button>

@@ -30,7 +30,7 @@ export function registerCareerBatch(
   ops: {
     debug?: (message: string) => void;
     protectGeneration?: (profile: string) => Promise<void>;
-    releaseProtection?: () => Promise<void>;
+    releaseProtection?: (profile: string) => Promise<void>;
     unlocked: (id: string) => void;
     locked: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
     responseLogger?: (
@@ -169,6 +169,8 @@ export function registerCareerBatch(
   for (const task of tasks)
     if (task.state === "Error" && task.error.startsWith("Status sync failed:"))
       task.stage = "Status sync failed";
+  const protectingProfiles = new Set<string>();
+  const finalizingProfiles = new Set<string>();
   const currentJobs = new Set<string>();
   const syncingGroups = new Set<string>();
   const generationProfiles = () => [...new Set([
@@ -402,6 +404,7 @@ export function registerCareerBatch(
     controller = new AbortController();
     const touched = new Set<CareerBatchTask>();
     const syncedTasks = new Set<string>();
+    const verifiedTasks = new Set<string>();
     // Keep successfully prepared workflow scopes independently of mutable task states.
     const preparedWorkflows = new Map<string, CareerBatchTask>();
     const finishGenerationGroup = async (
@@ -510,8 +513,9 @@ export function registerCareerBatch(
       };
     };
     const failedCleanup = new Set<string>();
-    const cleanupWorkflows = async (final: boolean) => {
+    const cleanupWorkflows = async (final: boolean, profileId?: string) => {
       for (const workflow of preparedWorkflows.values()) {
+        if (profileId && workflow.profileId !== profileId) continue;
         if (failedCleanup.has(workflow.profileId)) continue;
         if (cancelled) {
           workflow.state = "Cancelled";
@@ -598,16 +602,59 @@ export function registerCareerBatch(
         persist();
       }
     };
+    const verifyResults = async (profileId?: string) => {
+      // Verify only the touched rows, after their independent writes finish.
+      if (!cancelled && ops.reconcile) {
+        const completed = [...touched].filter(
+          (t) => t.state === "Done" && t.applicationId && !verifiedTasks.has(t.id) &&
+            (!profileId || t.profileId === profileId),
+        );
+        const seen = new Set<string>();
+        for (const t of completed) {
+          if (cancelled) break;
+          if (t.state !== "Done") continue;
+          const context = contextFor(t.profileId, t.applicationId);
+          const key = t.profileId + ":" + t.applicationId;
+          verifiedTasks.add(t.id);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          t.stage = "Verifying Google Sheets";
+          persist();
+          try {
+            await generationControl.run(context, () =>
+              retryGenerationOperation(
+                () => ops.reconcile!(t.profileId, t.applicationId),
+                context.signal,
+              ),
+            );
+            // A queued status flush can fail while this readback is awaiting Google.
+            if (t.state === "Done") t.stage = "Verified";
+          } catch (error) {
+            t.state = "Error";
+            t.error =
+              "Saved, but final verification failed: " +
+              (error as Error).message;
+          }
+          verifiedTasks.add(t.id);
+          persist();
+        }
+      }
+    };
     try {
       // A worker claims a task synchronously before awaiting. Salary and documents
       // are independent tasks, including when they belong to the same job.
       while (true) {
+        // With sheet protection enabled, finish one profile (including writes
+        // and readback) before acquiring the next profile's Links protection.
+        const profileScope = repo.config().lockSheetsDuringGeneration
+          ? tasks.find(t => t.state === "Queued")?.profileId
+          : undefined;
         await Promise.all(
           Array.from(
             { length: repo.config().generationConcurrency },
             async () => {
               while (true) {
-                const t = tasks.find((item) => item.state === "Queued");
+                const t = tasks.find((item) => item.state === "Queued" && (!profileScope || item.profileId === profileScope));
                 if (!t) {
                   if (!active) return;
                   await new Promise<void>((resolve) => waiters.add(resolve));
@@ -633,6 +680,7 @@ export function registerCareerBatch(
                 const context = contextFor(t.profileId, t.applicationId);
                 try {
                   assertProfileWritable(repo.profile(t.profileId));
+                  if (["salary", "tailor", "workflow"].includes(t.action)) protectingProfiles.add(t.profileId);
                   if (["salary", "tailor", "workflow"].includes(t.action) && ops.protectGeneration && repo.config().lockSheetsDuringGeneration) {
                     progress("Checking Google Sheet protection");
                     await ops.protectGeneration(t.profileId);
@@ -965,7 +1013,27 @@ export function registerCareerBatch(
             },
           ),
         );
-        await flushStatuses();
+        await flushStatuses(profileScope);
+        if (profileScope) {
+          finalizingProfiles.add(profileScope);
+          await verifyResults(profileScope);
+          await cleanupWorkflows(true, profileScope);
+          finalizingProfiles.delete(profileScope);
+          // A request can arrive while verification is waiting on Google.
+          if (!tasks.some(t => t.profileId === profileScope && t.state === "Queued")) {
+            protectingProfiles.delete(profileScope);
+            try { await ops.releaseProtection?.(profileScope); }
+            catch (error) {
+              protectingProfiles.add(profileScope);
+              stopReason = (error as Error).message;
+              cancelled = true;
+              controller.abort();
+              for (const task of tasks) if (task.state === "Queued") task.state = "Cancelled";
+              persist();
+            }
+          }
+          if (tasks.some(t => t.state === "Queued")) continue;
+        }
         let repeat = tasks.filter(
           (task) =>
             task.aggressive &&
@@ -974,8 +1042,9 @@ export function registerCareerBatch(
             ["salary", "tailor"].includes(task.action),
         );
         if (cancelled || !repeat.length) break;
-        // Complete this pass's workflow cleanup before queuing another aggressive pass.
-        await cleanupWorkflows(false);
+        // Protected profiles already completed cleanup before releasing their lock.
+        // Keep finished profiles terminal while another profile/retry pass runs.
+        if (!profileScope) await cleanupWorkflows(false);
         const liveByProfile = new Map<string, Set<string>>();
         repeat = repeat.filter((task) => {
           if (failedCleanup.has(task.profileId)) return false;
@@ -1027,50 +1096,24 @@ export function registerCareerBatch(
           task.error = "";
           task.reuseGenerated = true;
           syncedTasks.delete(task.id);
+          verifiedTasks.delete(task.id);
         }
         persist();
       }
       await flushStatuses();
-      // Verify only the touched rows, after all their independent writes finish.
-      if (!cancelled && ops.reconcile) {
-        const completed = [...touched].filter(
-          (t) => t.state === "Done" && t.applicationId,
-        );
-        const seen = new Set<string>();
-        for (const t of completed) {
-          if (cancelled) break;
-          if (t.state !== "Done") continue;
-          const context = contextFor(t.profileId, t.applicationId);
-          const key = t.profileId + ":" + t.applicationId;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          t.stage = "Verifying Google Sheets";
-          persist();
-          try {
-            await generationControl.run(context, () =>
-              retryGenerationOperation(
-                () => ops.reconcile!(t.profileId, t.applicationId),
-                context.signal,
-              ),
-            );
-            // A queued status flush can fail while this readback is awaiting Google.
-            if (t.state === "Done") t.stage = "Verified";
-          } catch (error) {
-            t.state = "Error";
-            t.error =
-              "Saved, but final verification failed: " +
-              (error as Error).message;
-          }
-          persist();
-        }
-      }
+      await verifyResults();
       // Cleanup is the final workflow step, after BOTH result groups and readbacks.
       // Task outcomes remain authoritative if a sheet readback contained an older status.
       await flushStatuses();
       await cleanupWorkflows(true);
     } finally {
+      finalizingProfiles.clear();
       try { await flushStatuses(); } catch (error) { stopReason = "Final status sync failed: " + (error as Error).message; }
-      try { await ops.releaseProtection?.(); } catch (error) { stopReason = (error as Error).message + ". Uncheck Protect Google Sheets during generation to retry unlocking."; }
+      for (const id of [...protectingProfiles]) {
+        protectingProfiles.delete(id);
+        try { await ops.releaseProtection?.(id); }
+        catch (error) { stopReason = (error as Error).message + ". Uncheck Protect Google Sheets during generation to retry unlocking."; }
+      }
       running = false;
       // Completed history stays visible, but must not republish over a later Sheet refresh.
       const stillActive = new Set(
@@ -1382,6 +1425,11 @@ export function registerCareerBatch(
   return {
     running: () => running,
     generationProfiles,
+    protectionProfiles: () => [...new Set([
+      ...tasks.filter(t => ["salary", "tailor", "workflow"].includes(t.action) && t.state === "Running").map(t => t.profileId),
+      ...[...syncingGroups].map(key => key.split(":")[0]),
+      ...finalizingProfiles,
+    ])],
     active: (id: string) =>
       tasks.some(
         (t) => t.profileId === id && ["Queued", "Running"].includes(t.state),

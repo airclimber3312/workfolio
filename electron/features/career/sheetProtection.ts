@@ -66,9 +66,10 @@ export class GenerationSheetProtection {
         "?fields=sheets(properties(sheetId,title),protectedRanges(protectedRangeId,description,range,warningOnly))",
     );
   }
-  private async releaseEntries() {
+  private async releaseEntries(sheetId?: string) {
     const failures: string[] = [];
     for (const entry of [...this.entries]) {
+      if (sheetId && entry.sheetId !== sheetId) continue;
       try {
         const profile =
           this.repo.profiles().find((p) => p.id === entry.profileId) ||
@@ -209,6 +210,11 @@ export class GenerationSheetProtection {
         throw new Error(message);
       }
     });
+  }
+  release(profileId: string) {
+    const sheetId = this.repo.profile(profileId).sheetId;
+    if (!sheetId) return Promise.resolve();
+    return this.exclusive(() => this.releaseEntries(sheetId));
   }
   releaseAll() {
     return this.exclusive(() => this.releaseEntries());

@@ -922,7 +922,8 @@ function SharedLists({
     [catalogDirty, setCatalogDirty] = useState(false);
   const [editingEnabled, setEditingEnabled] = useState(false);
   const [sharedTab, setSharedTab] = useState("companies");
-  useUnsavedSheet(commonDirty || catalogDirty);
+  const [savingCommon, setSavingCommon] = useState(false);
+  useUnsavedSheet((commonDirty && !savingCommon) || catalogDirty);
   const lines = (text: string) => [
     ...new Set(
       text
@@ -945,7 +946,7 @@ function SharedLists({
             className={sharedTab === key ? "active" : ""}
             onClick={() => {
               if (key === sharedTab || !leaveSheetEditor()) return;
-              if (commonDirty) {
+              if (commonDirty && !savingCommon) {
                 setCommon((profiles[0]?.globalBlacklist || []).join("\n"));
                 setTemporary(
                   (profiles[0]?.blacklist || [])
@@ -976,6 +977,7 @@ function SharedLists({
                 ? "Enable shared blacklist editing"
                 : "Enable shared catalog editing"
             }
+            disabled={busy}
             checked={editingEnabled}
             onChange={(e) => setEditingEnabled(e.target.checked)}
           />
@@ -1016,7 +1018,8 @@ function SharedLists({
             <button
               className="primary"
               disabled={busy || !editingEnabled || !profiles.length}
-              onClick={() =>
+              onClick={() => {
+                setSavingCommon(true);
                 void perform("Common blacklists updated.", async () => {
                   const results =
                     await window.desktop.careerWriteCommonBlacklist(
@@ -1034,9 +1037,10 @@ function SharedLists({
                     ),
                   );
                   setCommonDirty(false);
+                  setEditingEnabled(false);
                   await refresh();
-                })
-              }
+                }).finally(() => setSavingCommon(false));
+              }}
             >
               Save common blacklists to all profiles
             </button>

@@ -870,6 +870,12 @@ export function registerCareer(
   });
   const invalidJobs = new Map<string, string>();
   const directGenerations = new Set<string>();
+  const releaseProfileProtection = async (id: string) => {
+    const sheetId = repo.profile(id).sheetId;
+    const active = [...batch.protectionProfiles(), ...[...directGenerations].map(key => key.split(":")[0])];
+    if (active.some(other => repo.profile(other).sheetId === sheetId)) return;
+    await protections.release(id);
+  };
   const deferredResults = new Map<string, Set<string>>();
   const deferResult = (id: string, kind: "salary" | "tailor", key: string) => {
     const group = id + ":" + kind;
@@ -1149,7 +1155,7 @@ export function registerCareer(
       return await generationControl.run(context, () => generate(id, key));
     } finally {
       directGenerations.delete(token);
-      if (!directGenerations.size && !batch.running()) await protections.releaseAll();
+      await releaseProfileProtection(id);
     }
   });
   handle("career:drive:upload", (value) => {
@@ -1320,7 +1326,7 @@ export function registerCareer(
   handle("career:generation-lock:save", async (value) => {
     const enabled = z.boolean().parse(value);
     repo.saveConfig({ ...repo.config(), lockSheetsDuringGeneration: enabled });
-    if (enabled) { for (const id of new Set([...batch.generationProfiles(), ...[...directGenerations].map(key => key.split(":")[0])])) await protections.acquire(id); }
+    if (enabled) { for (const id of new Set([...batch.protectionProfiles(), ...[...directGenerations].map(key => key.split(":")[0])])) await protections.acquire(id); }
     else {
       try { await protections.releaseAll(); } catch (error) {
         repo.saveConfig({ ...repo.config(), lockSheetsDuringGeneration: true });
@@ -1398,7 +1404,7 @@ export function registerCareer(
   });
   const batch = registerCareerBatch(handle, repo, window, {
     protectGeneration: id => protections.acquire(id),
-    releaseProtection: async () => { if (!directGenerations.size) await protections.releaseAll(); },
+    releaseProtection: releaseProfileProtection,
     debug,
     responseLogger,
     summary: (id) => sheets.summary(id),

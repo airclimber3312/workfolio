@@ -1651,3 +1651,38 @@ it.each(["Paused","Retired","Archived"] as const)("rejects direct batch generati
     expect(salary).not.toHaveBeenCalled();expect(append).not.toHaveBeenCalled();expect(remove).not.toHaveBeenCalled();
   } finally {f.close();}
 });
+
+
+it("unlocks each profile after its own results and verification, before starting the next profile", async () => {
+  const f = fixture();
+  const events: string[] = [];
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+    const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
+    const job = f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
+    const batch = registerCareerBatch((k, fn) => f.handlers.set(k, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(),
+      protectGeneration: async id => { events.push("protect:" + id); },
+      releaseProtection: async id => { events.push("unlock:" + id); },
+      salary: async id => { events.push("salary:" + id); if (id === second.id) await gate; },
+      generate: async () => ({}), sync: async () => {},
+      generationResults: async id => { events.push("results:" + id); },
+      generationStatuses: async id => { events.push("status:" + id); },
+      reconcile: async (id, key) => { events.push("verify:" + id); return f.repo.application(id, key); },
+    });
+    f.handlers.get("career:batch:start")!("salary", [f.profile.id, second.id], [f.apps[0].id, job.id]);
+    await vi.waitFor(() => expect(events).toContain("salary:" + second.id));
+    expect(batch.running()).toBe(true);
+    expect(events.indexOf("results:" + f.profile.id)).toBeLessThan(events.indexOf("unlock:" + f.profile.id));
+    expect(events.indexOf("verify:" + f.profile.id)).toBeLessThan(events.indexOf("unlock:" + f.profile.id));
+    expect(events.indexOf("unlock:" + f.profile.id)).toBeLessThan(events.indexOf("protect:" + second.id));
+    expect(events).not.toContain("unlock:" + second.id);
+    expect(batch.protectionProfiles()).toEqual([second.id]);
+    finish();
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(events.at(-1)).toBe("unlock:" + second.id);
+    expect(events.filter(e => e === "verify:" + f.profile.id)).toHaveLength(1);
+  } finally { finish(); f.close(); }
+});

@@ -21,6 +21,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     const {ipcMain}=require('electron'),handle=ipcMain.handle.bind(ipcMain);
     ipcMain.handle=(channel,fn)=>handle(channel,async(event,...args)=>{
       if(channel==='career:batch:start'&&globalThis.captureBatchTargets){globalThis.lastBatchTargets=args;return;}
+      if(['career:blacklist:write','career:blacklist:common'].includes(channel)&&globalThis.blacklistSaveGate) await globalThis.blacklistSaveGate;
       return fn(event,...args);
     });
     const {registerCareer}=require(${JSON.stringify(path.resolve("dist-electron/electron/features/career/register.js"))});
@@ -33,7 +34,8 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     const page = await app.firstWindow(),
       errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("dialog", (d) => d.accept());
+    const dialogs = [];
+    page.on("dialog", (d) => { dialogs.push(d.message()); return d.accept(); });
     await app.evaluate(({ app, dialog, clipboard }) => {
       // Keep clipboard fixtures isolated from other applications on this desktop.
       globalThis.fixtureClipboardText = "";
@@ -814,18 +816,29 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       })
       .click();
     await expect(commonEntries.getByRole("listitem")).toHaveCount(2);
+    const dialogsBeforeSharedSave = dialogs.length;
+    await app.evaluate(() => {
+      globalThis.blacklistSaveGate = new Promise(resolve => { globalThis.releaseBlacklistSave = resolve; });
+    });
     await page
       .getByRole("button", {
         name: "Save common blacklists to all profiles",
         exact: true,
       })
       .click();
+    await page.getByRole("button", {name:"Shared choice catalogs",exact:true}).click();
+    expect(dialogs.length).toBe(dialogsBeforeSharedSave);
+    await app.evaluate(() => { globalThis.releaseBlacklistSave(); delete globalThis.blacklistSaveGate; });
+    await page.getByRole("button", {name:"Common company restrictions",exact:true}).click();
+    await expect(page.getByLabel("Enable shared blacklist editing",{exact:true})).toBeEnabled();
+    await expect(page.getByLabel("Enable shared blacklist editing",{exact:true})).not.toBeChecked();
+
     await expect(
       page.getByRole("button", {
         name: "Save common blacklists to all profiles",
         exact: true,
       }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     remote = await app.evaluate(() => globalThis.sheetFixture.tables);
     for (const name of ["Alpha", "Beta"]) {
       expect(remote[name][name + " - Blacklist"][2]).toEqual([
@@ -897,12 +910,25 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByLabel("Profile blacklist companies", { exact: true })
       .press("Enter");
     await page.getByLabel("React", { exact: true }).check();
+    const dialogsBeforeProfileSave = dialogs.length;
+    await app.evaluate(() => {
+      globalThis.blacklistSaveGate = new Promise(resolve => { globalThis.releaseBlacklistSave = resolve; });
+    });
     await page
       .getByRole("button", {
         name: "Save blacklist to Google Sheets",
         exact: true,
       })
       .click();
+    await page.getByRole("navigation", {name:"Google Sheet profile sections"})
+      .getByRole("button", {name:"Overview",exact:true}).click();
+    expect(dialogs.length).toBe(dialogsBeforeProfileSave);
+    await app.evaluate(() => { globalThis.releaseBlacklistSave(); delete globalThis.blacklistSaveGate; });
+    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Blacklist"][3]?.[2])).toBe("New profile company");
+    await page.getByRole("navigation", {name:"Google Sheet profile sections"})
+      .getByRole("button", {name:"Blacklist & eligibility",exact:true}).click();
+    await expect(page.getByLabel("Enable blacklist editing",{exact:true})).not.toBeChecked();
+
     await expect(
       page.getByRole("button", {
         name: "Save blacklist to Google Sheets",
