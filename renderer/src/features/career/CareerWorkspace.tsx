@@ -306,6 +306,12 @@ export function CareerWorkspace({
       const p = snapshot.profiles.find((p) => p.id === id);
       if (p) setLinksDate(profileToday(p));
     }
+    if (nextMode === "profile" && section === "overview") {
+      // Navigation and the Overview effect use the same operation key. Load both
+      // in one operation so the navigation refresh cannot suppress the tab read.
+      freshOverview(id || currentRef.current, true);
+      return;
+    }
     const key = nextMode + ":" + (id || currentRef.current) + ":" + section;
     operationLabels.current.set(
       key,
@@ -321,7 +327,7 @@ export function CareerWorkspace({
       key,
     );
   };
-  const freshOverview = (id: string) => {
+  const freshOverview = (id: string, refreshProfile = false) => {
     const key = "profile:" + id + ":overview";
     if (working.current.has(key)) return;
     setOverviewRows((previous) => ({ ...previous, [id]: [] }));
@@ -329,7 +335,10 @@ export function CareerWorkspace({
     void perform(
       "",
       async () => {
-        const rows = await window.desktop.careerReadOverview(id);
+        const [rows] = await Promise.all([
+          window.desktop.careerReadOverview(id),
+          refreshProfile ? refresh(false) : Promise.resolve(),
+        ]);
         if (alive.current)
           setOverviewRows((previous) => ({ ...previous, [id]: rows }));
       },

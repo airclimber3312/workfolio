@@ -572,6 +572,25 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .getByRole("button", { name: "Overview", exact: true })
       .click();
     await expect(page.locator(".native-overview")).toContainText("$0.20");
+    // Switching profiles while Overview stays selected must read the new sheet,
+    // including a fresh read when returning to a previously viewed profile.
+    await app.evaluate(() => {
+      globalThis.sheetFixture.tables.Alpha.Overview[3][1] = "$0.41";
+      globalThis.sheetFixture.tables.Beta.Overview[3][1] = "$0.42";
+    });
+    await page.getByRole("button", { name: "Open profile Alpha", exact: true }).click();
+    await expect(page.locator(".native-overview")).toContainText("$0.41");
+    await page.getByRole("button", { name: "Open profile Beta", exact: true }).click();
+    await expect(page.locator(".native-overview")).toContainText("$0.42");
+    // Profile navigation resets the Links date to today; restore the fixture date
+    // for the remaining loading/isolation checks.
+    await page.getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Links", exact: true }).click();
+    await page.getByLabel("Job date", { exact: true }).fill("2026-10-24");
+    await page.getByRole("navigation", { name: "Google Sheet profile sections" })
+      .getByRole("button", { name: "Overview", exact: true }).click();
+    await expect(page.locator(".native-overview")).toContainText("$0.42");
+
     await page
       .getByRole("navigation")
       .getByRole("button", { name: "Settings", exact: true })
