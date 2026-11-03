@@ -1,3 +1,4 @@
+import {createInterviewReminders} from "../features/career/reminders";
 import {completedActionNotice} from '../features/notifications/actions';
 import {attachRendererDiagnostics} from './rendererDiagnostics';
 import {renameTranscriptSource} from '../features/transcription/rename';
@@ -301,7 +302,8 @@ app.whenReady().then(async () => {
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const career=await registerCareerWorker(handle,store.database,()=>window!,(message,level)=>log(message,level));
-  app.once('will-quit',()=>{void career.close();});
+  const interviewReminders=createInterviewReminders({db:store.database,main:()=>window,paused:()=>backupBusy||shuttingDown,snapshot:career.reminderSnapshot,payload:career.reminderPayload,register:handle,log:message=>log(message)});
+  app.once('will-quit',()=>{interviewReminders.destroy();void career.close();});
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
   const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);

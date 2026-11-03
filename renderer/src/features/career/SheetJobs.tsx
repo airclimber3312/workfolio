@@ -1,3 +1,6 @@
+import { CallDialog } from "./CallDialogs";
+import { type CareerCall } from "../../../../shared/careerCalls";
+import { CallCalendar } from "./CallCalendar";
 import { profileReadOnly } from "../../../../shared/careerReadiness";
 import { matchesSearch } from "../../../../shared/search";
 import { ProfileLinkFilter } from "./ProfileLinkFilter";
@@ -51,6 +54,12 @@ export function SheetJobs({
   syncOnDateChange?: boolean;
   readiness?: Record<string, CareerReadiness>;
 }) {
+  const [jobCalls, setJobCalls] = useState<CareerCall[]>([]);
+  useEffect(() => { void window.desktop.careerCallCalendar().then(data => setJobCalls(data.calls)).catch(() => {}); }, []);
+  const closeCallHistory = async () => {
+    setCallJob(undefined);
+    try { setJobCalls((await window.desktop.careerCallCalendar()).calls); } catch { /* The history dialog reports load errors. */ }
+  };
   const readOnly = profiles.some(profileReadOnly);
   const jobOptions = useJobPreferences(batchMode ? undefined : profiles[0]?.id);
   const {
@@ -80,6 +89,7 @@ export function SheetJobs({
       next: Record<string, number | null>;
     }>(),
     [selected, setSelected] = useState<string[]>([]),
+    [callJob, setCallJob] = useState<CareerApplication>(),
     [editing, setEditing] = useState<CareerApplication>(),
     [editingOriginal, setEditingOriginal] = useState<CareerApplication>(),
     [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc"),
@@ -1075,6 +1085,7 @@ export function SheetJobs({
                           {isHttpsJobLink(a.url) && (
                             <small className="career-job-url">{a.url}</small>
                           )}
+                          <div className="job-call-actions">
                           <button
                             disabled={busy}
                             onClick={() =>
@@ -1090,8 +1101,11 @@ export function SheetJobs({
                               })
                             }
                           >
-                            View description / edit
+                            View / edit job
                           </button>
+                          <button type="button" onClick={() => setCallJob(a)}>Schedule / call history</button>
+                          </div>
+                          <div className="job-call-rounds">{jobCalls.filter(c => c.profileId === a.profileId && c.applicationId === a.id).sort((a,b) => a.startsAt.localeCompare(b.startsAt)).map(c => <button type="button" key={c.id} className={"call-outcome " + c.outcome.toLowerCase().replaceAll(" ", "-")} title={`${c.stage}: ${c.outcome} | ${new Date(c.startsAt).toLocaleString()}`} onClick={() => setCallJob(a)}>{c.stage} | {new Date(c.startsAt).toLocaleDateString([], {month:"numeric",day:"numeric"})} | {c.outcome}</button>)}</div>
                           {!!rules.get(a.id)?.length && (
                             <small className="warning-text">
                               {rules.get(a.id)!.join("; ")}
@@ -1248,6 +1262,7 @@ export function SheetJobs({
           </button>
         )}
       </section>
+      {callJob && <CallDialog title={callJob.company} subtitle={callJob.title} onClose={() => void closeCallHistory()} wide><div className="call-dialog-body"><CallCalendar profiles={profiles} job={callJob}/></div></CallDialog>}
       {editing && (
         <div className="modal-backdrop">
           <form

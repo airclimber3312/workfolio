@@ -1,3 +1,7 @@
+import { callCalendarSchema, callCalendarPreferencesSchema, callSchema } from "../../../shared/careerCalls";
+import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
+import { interviewJobContext, interviewReminderPayload } from "./reminderData";
+import { applyCallOutcomeRules, callOutcomeRulesSchema } from "../../../shared/careerCallOutcomes";
 import { GenerationSheetProtection } from "./sheetProtection";
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
 import { careerReadiness, assertProfileWritable, profileReadOnly } from "../../../shared/careerReadiness";
@@ -212,6 +216,86 @@ export function registerCareer(
       row ? JSON.parse(String(row.data)) : {},
     );
   };
+  const readCallCalendar = () => callCalendarSchema.parse(JSON.parse(String(db.connection.prepare("SELECT data FROM career_settings WHERE key='call-calendar'").get()?.data || "{}")));
+  const writeCallCalendar = (value: unknown) => db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(JSON.stringify(callCalendarSchema.parse(value)));
+  const maintainCallCalendar = () => db.transaction(() => {
+    const data = readCallCalendar();
+    let stacksUpdated = false;
+    const stacks = new Map<string, string>();
+    for (const call of data.calls) {
+      if (call.resumeStack !== undefined || !call.applicationId) continue;
+      const key = `${call.profileId}:${call.applicationId}`;
+      if (!stacks.has(key)) {
+        try { stacks.set(key, repo.application(call.profileId, call.applicationId).stack); }
+        catch { stacks.set(key, ""); }
+      }
+      if (stacks.get(key)) { call.resumeStack = stacks.get(key); stacksUpdated = true; }
+    }
+    const next = applyCallOutcomeRules(data, Date.now());
+    if (next !== data || stacksUpdated) writeCallCalendar(next);
+    return next;
+  });
+  handle("career:calls:read", () => maintainCallCalendar());
+  handle("career:calls:job-context", (profile, application) => interviewJobContext(repo, uuid.parse(profile), uuid.parse(application)));
+  handle("career:calls:settings", input => db.transaction(() => {
+    const value = z.object({ reminders: callReminderSettingsSchema, outcomeRules: callOutcomeRulesSchema }).strict().parse(input);
+    writeCallCalendar({ ...readCallCalendar(), ...value });
+  }));
+  handle("career:calls:reminder-snapshot", () => {
+    const data = maintainCallCalendar(), now = Date.now();
+    return { settings: data.reminders, calls: data.calls.filter(call => Date.parse(call.startsAt) >= now - 86400000 && Date.parse(call.startsAt) <= now + 7 * 86400000) };
+  });
+  handle("career:calls:reminder-payload", value => interviewReminderPayload(readCallCalendar(), repo, value === undefined ? undefined : uuid.parse(value)));
+  handle("career:calls:reminder-settings", input => db.transaction(() => {
+    const reminders = callReminderSettingsSchema.parse(input);
+    writeCallCalendar({ ...readCallCalendar(), reminders });
+  }));
+  handle("career:calls:outcome-rules", input => db.transaction(() => {
+    const outcomeRules = callOutcomeRulesSchema.parse(input);
+    writeCallCalendar({ ...readCallCalendar(), outcomeRules });
+  }));
+  handle("career:calls:preferences", input => db.transaction(() => {
+    const preferences = callCalendarPreferencesSchema.parse(input);
+    writeCallCalendar({ ...readCallCalendar(), preferences });
+  }));
+  handle("career:calls:save", input => db.transaction(() => {
+    const call = callSchema.parse(input);
+    repo.profile(call.profileId);
+    const data = readCallCalendar();
+    const existing = data.calls.find(c => c.id === call.id);
+    if (existing?.applicationId && existing.profileId !== call.profileId) throw new Error("The profile is set by the linked job. Only manually added interviews can move to another profile.");
+    if (call.outcome === "Scheduled" && Date.parse(call.startsAt) < Date.now()) call.outcome = "Awaiting feedback";
+    if (call.outcome !== "Failed") delete call.autoFailed;
+    if (call.applicationId && (!call.jobDescription || !call.jobUrl)) {
+      try {
+        const job = repo.application(call.profileId, call.applicationId);
+        call.jobDescription ||= job.description;
+        if (job.url.length <= 4000 && /^https?:\/\//i.test(job.url) && z.string().url().safeParse(job.url).success) call.jobUrl ||= job.url;
+      } catch { /* The call remains editable after its original job is removed. */ }
+    }
+    if (call.applicationId && (!call.resumeText || !call.resumeUrl || !call.salaryExpectation || call.resumeStack === undefined)) {
+      const context = interviewJobContext(repo, call.profileId, call.applicationId);
+      call.resumeText ||= context.resumeText; call.resumeUrl ||= context.resumeUrl; call.salaryExpectation ||= context.salaryExpectation;
+      call.resumeStack ??= context.resumeStack;
+    }
+    writeCallCalendar({...data, calls: [...data.calls.filter(c => c.id !== call.id), call]});
+  }));
+  handle("career:calls:delete", input => db.transaction(() => {
+    const id = uuid.parse(input), data = readCallCalendar();
+    writeCallCalendar({...data, calls: data.calls.filter(c => c.id !== id)});
+  }));
+  handle("career:calls:delete-many", input => db.transaction(() => {
+    const ids = new Set(z.array(uuid).min(1).max(50000).parse(input));
+    const data = readCallCalendar();
+    const calls = data.calls.filter(call => !ids.has(call.id));
+    writeCallCalendar({ ...data, calls });
+    return data.calls.length - calls.length;
+  }));
+  handle("career:calls:color", (input, value) => db.transaction(() => {
+    const id = uuid.parse(input); repo.profile(id);
+    const color = z.string().regex(/^#[0-9a-f]{6}$/i).parse(value), data = readCallCalendar();
+    writeCallCalendar({...data, colors: {...data.colors, [id]: color}});
+  }));
   handle("career:workspace:preferences:save", (value) => {
     const patch = careerWorkspacePreferencesSchema
       .partial()

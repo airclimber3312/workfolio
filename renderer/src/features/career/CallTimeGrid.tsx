@@ -1,0 +1,98 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import type { CareerCall } from "../../../../shared/careerCalls";
+import { profileCallColor } from "../../../../shared/careerCalls";
+import { callDayStart, callTimeCandidates, callTimeLabel, callZoneLabel, layoutCallOverlaps, shiftCallDate, zonedCallInput } from "../../../../shared/careerCallTime";
+
+// Keep a quarter-hour readable without inflating individual meeting durations.
+const HOUR_HEIGHT = 66;
+const minutesIn = (instant: number | string, zone: string) => {
+  const wall = zonedCallInput(instant, zone);
+  return Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16));
+};
+
+export function CallTimeGrid({ days, referenceDay, zones, labels, calls, colors, now, busy, onAdd, onOpen, onDay, onMove }: {
+  days: string[]; referenceDay: string; zones: string[]; calls: CareerCall[]; colors: Record<string, string>; now: Date;
+  labels: Record<string, string>; busy: boolean;
+  onAdd: (date: string, minutes: number) => void; onOpen: (call: CareerCall) => void; onDay: (date: string) => void;
+  onMove: (call: CareerCall, date: string, minutes: number) => void;
+}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const [dragId, setDragId] = useState<string>();
+  const [target, setTarget] = useState<{ day: string; minutes: number }>();
+  const dragOffset = useRef(0), dragFinished = useRef(Number.NEGATIVE_INFINITY);
+  const zone = zones[0], daySignature = days.join(",");
+  const dragging = calls.find(call => call.id === dragId);
+  const dropTarget = (event: DragEvent<HTMLDivElement>, day: string) => ({
+    day, minutes: Math.max(0, Math.min(1425, Math.round(((event.clientY - event.currentTarget.getBoundingClientRect().top - dragOffset.current) / HOUR_HEIGHT * 60) / 15) * 15)),
+  });
+  const today = zonedCallInput(now, zone).slice(0, 10);
+  const columns = useMemo(() => days.map(day => {
+    const start = callDayStart(day, zone), end = callDayStart(shiftCallDate(day, 1), zone);
+    const placements = calls.flatMap(call => {
+      const a = new Date(call.startsAt).getTime(), b = a + call.duration * 60000;
+      if (a >= end || b <= start) return [];
+      const top = a < start ? 0 : minutesIn(a, zone) / 60 * HOUR_HEIGHT;
+      const bottom = b >= end ? 24 * HOUR_HEIGHT : minutesIn(b, zone) / 60 * HOUR_HEIGHT;
+      const visibleBottom = bottom > top ? bottom : top + (Math.min(b, end) - Math.max(a, start)) / 3600000 * HOUR_HEIGHT;
+      return [{ id: call.id, top, bottom: Math.min(24 * HOUR_HEIGHT, Math.max(top + 1, visibleBottom)) }];
+    });
+    return { day, placements: layoutCallOverlaps(placements), dst: end - start !== 86400000 };
+  }), [daySignature, calls, zone]);
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = HOUR_HEIGHT * 7;
+  }, [daySignature, zone]);
+  const style = { "--call-axis-count": zones.length, "--call-day-count": days.length } as CSSProperties;
+  return <div className="call-time-scroll" ref={scroll} style={style} aria-label="Hourly interview calendar">
+    <div className="call-time-canvas">
+      <div className="call-time-head">
+        <div className="call-axis-head">{zones.map(z => <span key={z} title={`${labels[z] || callZoneLabel(z)} · ${z} · hourly labels for ${referenceDay}`}><b>{labels[z] || callZoneLabel(z)}</b>{labels[z] && <small>{callZoneLabel(z)}</small>}</span>)}</div>
+        {columns.map(({ day, dst }) => <button type="button" key={day} className={`call-date-head ${day === today ? "is-today" : ""}`} onClick={() => onDay(day)} title={`Open ${day} in day view${dst ? ". Daylight saving changes on this date." : ""}`}>
+          <span>{new Date(day + "T12:00:00Z").toLocaleDateString([], { weekday: "short", timeZone: "UTC" })}</span><b>{Number(day.slice(8))}</b>{dst && <small>DST</small>}
+        </button>)}
+      </div>
+      <div className="call-time-body">
+        <div className="call-time-axes">{zones.map(z => <div className="call-time-axis" key={z}>{Array.from({ length: 24 }, (_, hour) => {
+          const candidates = callTimeCandidates(`${referenceDay}T${String(hour).padStart(2, "0")}:00`, zone);
+          const instant = candidates[0];
+          const day = instant ? zonedCallInput(instant, z).slice(0, 10) : referenceDay;
+          const offset = day < referenceDay ? "−1d" : day > referenceDay ? "+1d" : "";
+          return <div key={hour} style={{ height: HOUR_HEIGHT }} title={`${referenceDay} ${hour}:00 ${zone}`}><span>{instant ? callTimeLabel(instant, z) : "Skipped"}</span>{offset && <small>{offset}</small>}</div>;
+        })}</div>)}</div>
+        {columns.map(({ day, placements }) => <div className={`call-time-day ${day === today ? "is-today" : ""}`} key={day} style={{ height: HOUR_HEIGHT * 24 }} onDragOver={event => {
+          if (!dragging || busy) return;
+          event.preventDefault(); event.dataTransfer.dropEffect = "move";
+          setTarget(dropTarget(event, day));
+          const element = scroll.current;
+          if (element) {
+            const rect = element.getBoundingClientRect();
+            if (event.clientY > rect.bottom - 35) element.scrollTop += 16;
+            else if (event.clientY < rect.top + 85) element.scrollTop -= 16;
+            if (event.clientX > rect.right - 25) element.scrollLeft += 16;
+            else if (event.clientX < rect.left + zones.length * 48 + 20) element.scrollLeft -= 16;
+          }
+        }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(undefined); }} onDrop={event => {
+          if (!dragging || busy) return;
+          event.preventDefault();
+          const next = dropTarget(event, day);
+          onMove(dragging, next.day, next.minutes); setDragId(undefined); setTarget(undefined); dragFinished.current = performance.now();
+        }}>
+          {Array.from({ length: 48 }, (_, slot) => <button type="button" key={slot} className={`call-time-slot ${slot % 2 ? "half-hour" : ""}`} style={{ top: slot * HOUR_HEIGHT / 2, height: HOUR_HEIGHT / 2 }} aria-label={`Schedule interview ${day} ${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"} ${zone}`} onClick={() => onAdd(day, slot * 30)}/>)}
+          {placements.map(place => {
+            const call = calls.find(c => c.id === place.id)!;
+            const color = profileCallColor(call.profileId, colors);
+            const height = place.bottom - place.top;
+            return <button type="button" key={place.id} draggable={!busy && call.outcome === "Scheduled"} onDragStart={event => {
+              dragOffset.current = event.clientY - event.currentTarget.getBoundingClientRect().top;
+              event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", call.id); setDragId(call.id);
+            }} onDragEnd={() => { setDragId(undefined); setTarget(undefined); dragFinished.current = performance.now(); }} className={`call-timed-event ${height < 38 ? "compact" : ""} ${dragId === call.id ? "is-dragging" : ""}`} style={{ top: place.top, height, left: `calc(${place.lane / place.lanes * 100}% + 2px)`, width: `calc(${100 / place.lanes}% - 4px)`, "--call-profile-color": color } as CSSProperties} onClick={() => { if (performance.now() - dragFinished.current > 250) onOpen(call); }} title={`${call.company} · ${call.title}\n${call.stage} · ${call.outcome}\n${callTimeLabel(call.startsAt, zone, true)} – ${callTimeLabel(new Date(new Date(call.startsAt).getTime() + call.duration * 60000), zone, true)}\n${zones.slice(1).map(z => `${callTimeLabel(call.startsAt, z)} ${labels[z] || callZoneLabel(z)}`).join(" · ")}${call.outcome === "Scheduled" ? "\nDrag to reschedule (15-minute steps)" : ""}`}>
+              <span className="call-timed-top"><time>{callTimeLabel(call.startsAt, zone)}</time><i className={`call-status-dot ${call.outcome.toLowerCase().replaceAll(" ", "-")}`}/></span>
+              <strong>{call.company}</strong><span className="call-timed-stage">{call.stage} · {call.outcome}</span>
+            </button>;
+          })}
+          {dragging && target?.day === day && <div className="call-drop-preview" style={{ top: target.minutes / 60 * HOUR_HEIGHT, height: Math.min(dragging.duration, 1440 - target.minutes) / 60 * HOUR_HEIGHT }}><span>{String(Math.floor(target.minutes / 60)).padStart(2, "0")}:{String(target.minutes % 60).padStart(2, "0")}</span></div>}
+          {day === today && <div className="call-now-line" style={{ top: minutesIn(now.getTime(), zone) / 60 * HOUR_HEIGHT }}><i/><span className="sr-only">Current time {callTimeLabel(now, zone)}</span></div>}
+        </div>)}
+      </div>
+    </div>
+  </div>;
+}

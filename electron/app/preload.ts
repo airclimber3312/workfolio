@@ -2,6 +2,17 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
+  careerCallCalendar: () => ipcRenderer.invoke("career:calls:read"),
+  careerSaveCall: value => ipcRenderer.invoke("career:calls:save", value),
+  careerInterviewJobContext: (profile, application) => ipcRenderer.invoke("career:calls:job-context", profile, application),
+  careerDeleteCall: id => ipcRenderer.invoke("career:calls:delete", id),
+  careerDeleteCalls: ids => ipcRenderer.invoke("career:calls:delete-many", ids),
+  careerSaveCallReminderSettings: value => ipcRenderer.invoke("career:calls:reminder-settings", value),
+  careerSaveCallOutcomeRules: value => ipcRenderer.invoke("career:calls:outcome-rules", value),
+  careerSaveInterviewSettings: value => ipcRenderer.invoke("career:calls:settings", value),
+  careerPreviewCallReminder: promptId => ipcRenderer.invoke("interview:reminder:preview", promptId),
+  careerSaveCalendarColor: (id, color) => ipcRenderer.invoke("career:calls:color", id, color),
+  careerSaveCalendarPreferences: value => ipcRenderer.invoke("career:calls:preferences", value),
   careerSaveWorkspacePreferences: (value) =>
     ipcRenderer.invoke("career:workspace:preferences:save", value),
   careerRefreshFormatting: (profile, copiedJobs) =>

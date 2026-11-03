@@ -175,6 +175,8 @@ export async function registerCareerWorker(
     });
   await start();
   return {
+    reminderSnapshot: (): Promise<import("../../../shared/careerCallReminders").CallReminderSnapshot> => invoke("career:calls:reminder-snapshot", []),
+    reminderPayload: (id?: string): Promise<import("../../../shared/careerCallReminders").CallReminderPayload> => invoke("career:calls:reminder-payload", [id]),
     busy: () => running || pending.size > 0,
     profileDocumentResponse: (request: Request) =>
       profileDocuments.response(request),

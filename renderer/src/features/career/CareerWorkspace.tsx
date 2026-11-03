@@ -789,47 +789,20 @@ export function CareerWorkspace({
             </p>
           )}
           {!!batch?.tasks.length && (
-            <section className="card">
-              <div className="native-section-heading">
-                <h3>
-                  <button
-                    type="button"
-                    className="career-activity-toggle"
-                    aria-expanded={activityExpanded}
-                    aria-controls={activityId}
-                    onClick={() => {
-                      const next = !activityExpanded;
-                      setActivityExpanded(next);
-                      void window.desktop
-                        .careerSaveWorkspacePreferences({
-                          activityExpanded: next,
-                        })
-                        .catch((error) =>
-                          state.setError(
-                            "Could not save batch activity preference: " +
-                              error.message,
-                          ),
-                        );
-                    }}
-                  >
-                    <ChevronDown size={18} aria-hidden="true" />
-                    Batch activity
-                  </button>
-                </h3>
-                <span className="muted" role="status">
-                  {batch.running ? "Running" : "Finished"}
-                </span>
-                {batch.running && (
-                  <button
-                    onClick={() =>
-                      void perform("", () => window.desktop.careerBatchCancel())
-                    }
-                  >
-                    Cancel running batch
-                  </button>
-                )}
-              </div>
-              <div id={activityId} hidden={!activityExpanded}>
+            <details className="card career-activity" open={activityExpanded} onToggle={event => {
+              const next = event.currentTarget.open;
+              if (next === activityExpanded) return;
+              setActivityExpanded(next);
+              void window.desktop.careerSaveWorkspacePreferences({ activityExpanded: next }).catch(error =>
+                state.setError("Could not save batch activity preference: " + error.message),
+              );
+            }}>
+              <summary className="native-section-heading career-activity-summary">
+                <span className="career-activity-toggle"><ChevronDown size={18} aria-hidden="true" />Batch activity</span>
+                <span className="muted" role="status">{batch.running ? "Running" : "Finished"}</span>
+              </summary>
+              {batch.running && <div className="button-row"><button onClick={() => void perform("", () => window.desktop.careerBatchCancel())}>Cancel running batch</button></div>}
+              <div id={activityId}>
                 {activityExpanded &&
                   batch.tasks
                     .filter((t) =>
@@ -868,7 +841,7 @@ export function CareerWorkspace({
                       </div>
                     ))}
               </div>
-            </section>
+            </details>
           )}
         </fieldset>
       </div>

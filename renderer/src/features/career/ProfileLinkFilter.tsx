@@ -32,6 +32,7 @@ export function ProfileLinkFilter({
   }, []);
   return (
     <details
+      data-accordion-independent
       ref={container}
       className="career-profile-link-filter"
       onKeyDown={(event) => {

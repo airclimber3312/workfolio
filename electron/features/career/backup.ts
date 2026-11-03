@@ -1,3 +1,4 @@
+import { callCalendarSchema } from "../../../shared/careerCalls";
 import { z } from "zod";
 import {
   profileSchema,
@@ -8,6 +9,7 @@ import {
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 
 export const careerBackupSchema = z.object({
+  callCalendar: callCalendarSchema.default({}),
   deletedJobs:z.record(z.string().uuid(),z.array(z.string().max(3000)).max(50000)).default({}),
   globalBlacklist: z.array(z.string().max(500)).max(5000).default([]),
   profiles: z
@@ -29,6 +31,7 @@ export function careerBackup(db: WorkspaceDatabase) {
       .all()
       .map((r) => JSON.parse(String(r.data)));
   return careerBackupSchema.parse({
+    callCalendar: JSON.parse(String(db.connection.prepare("SELECT data FROM career_settings WHERE key='call-calendar'").get()?.data || "{}")),
     deletedJobs:Object.fromEntries(db.connection.prepare("SELECT key,data FROM career_settings WHERE key LIKE 'deleted-jobs:%'").all().filter(row=>db.connection.prepare('SELECT 1 FROM career_profiles WHERE id=?').get(String(row.key).slice('deleted-jobs:'.length))).map(row=>[String(row.key).slice('deleted-jobs:'.length),JSON.parse(String(row.data))])),
     globalBlacklist: JSON.parse(
       String(
@@ -80,6 +83,7 @@ export function restoreCareer(
       "INSERT INTO career_settings(key,data) VALUES('global_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
     )
     .run(JSON.stringify(value.globalBlacklist));
+  db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(JSON.stringify(value.callCalendar));
   // OAuth sessions are deliberately never restored or backed up.
   db.connection
     .prepare("DELETE FROM career_secrets WHERE key LIKE 'google:%'")

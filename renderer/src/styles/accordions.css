@@ -1,0 +1,69 @@
+details[name^="workfolio-accordion-"] {
+  interpolate-size: allow-keywords;
+}
+
+details[name^="workfolio-accordion-"]::details-content {
+  block-size: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  transition:
+    block-size 260ms cubic-bezier(.22, .7, .25, 1),
+    opacity 180ms ease,
+    content-visibility 260ms allow-discrete,
+    overflow 0s allow-discrete;
+}
+
+details[name^="workfolio-accordion-"][open]::details-content {
+  block-size: auto;
+  opacity: 1;
+  pointer-events: auto;
+  /* Release clipping after expansion so dropdown menus can extend beyond the section. */
+  overflow: visible;
+  transition:
+    block-size 260ms cubic-bezier(.22, .7, .25, 1),
+    opacity 180ms ease,
+    content-visibility 260ms allow-discrete,
+    overflow 0s linear 260ms allow-discrete;
+}
+
+.animated-collapse {
+  display: flow-root;
+  interpolate-size: allow-keywords;
+  block-size: 0;
+  opacity: 0;
+  overflow: clip;
+  visibility: hidden;
+  transition:
+    block-size 260ms cubic-bezier(.22, .7, .25, 1),
+    opacity 180ms ease,
+    visibility 0s linear 260ms,
+    overflow 0s allow-discrete;
+}
+
+.animated-collapse[data-open="true"] {
+  block-size: auto;
+  opacity: 1;
+  visibility: visible;
+  overflow: visible;
+  transition:
+    block-size 260ms cubic-bezier(.22, .7, .25, 1),
+    opacity 180ms ease,
+    visibility 0s,
+    overflow 0s linear 260ms allow-discrete;
+}
+
+.job-expand[aria-expanded] > svg {
+  transition: transform 260ms cubic-bezier(.22, .7, .25, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  details[name^="workfolio-accordion-"]::details-content,
+  details[name^="workfolio-accordion-"][open]::details-content,
+  .animated-collapse,
+  .animated-collapse[data-open="true"],
+  .job-expand[aria-expanded] > svg {
+    transition: none;
+  }
+}

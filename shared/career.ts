@@ -522,6 +522,17 @@ export interface CareerFormattingUpdate {
   updatedAt: number;
 }
 export interface CareerAPI {
+  careerCallCalendar(): Promise<import("./careerCalls").CallCalendarData>;
+  careerSaveCall(value: import("./careerCalls").CareerCall): Promise<void>;
+  careerInterviewJobContext(profileId: string, applicationId: string): Promise<import("./careerCalls").InterviewJobContext>;
+  careerDeleteCall(id: string): Promise<void>;
+  careerDeleteCalls(ids: string[]): Promise<number>;
+  careerSaveCallReminderSettings(value: import("./careerCallReminders").CallReminderSettings): Promise<void>;
+  careerSaveCallOutcomeRules(value: import("./careerCallOutcomes").CallOutcomeRules): Promise<void>;
+  careerSaveInterviewSettings(value: { reminders: import("./careerCallReminders").CallReminderSettings; outcomeRules: import("./careerCallOutcomes").CallOutcomeRules }): Promise<void>;
+  careerPreviewCallReminder(promptId?: string): Promise<void>;
+  careerSaveCalendarColor(profile: string, color: string): Promise<void>;
+  careerSaveCalendarPreferences(value: import("./careerCalls").CallCalendarPreferences): Promise<void>;
   careerSaveWorkspacePreferences(
     value: Partial<
       import("./careerWorkspacePreferences").CareerWorkspacePreferences

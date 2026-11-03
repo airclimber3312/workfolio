@@ -1108,3 +1108,9 @@
 .native-career .career-profile-status-select { width: 140px; flex: 0 0 140px; margin: 0; }
 .career-profile-header > .button-row { margin: 0; gap: 8px; }
 .career-readonly-controls { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+.career-activity-summary { list-style: none; margin: 0; }
+.career-activity-summary::-webkit-details-marker { display: none; }
+.career-activity-summary .career-activity-toggle { font-size: 14px; font-weight: 600; color: var(--text); }
+.career-activity:not([open]) .career-activity-toggle svg { transform: rotate(-90deg); }
+.career-activity[open] > div:last-child { padding-top: 12px; }
