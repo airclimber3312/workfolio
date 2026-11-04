@@ -7,6 +7,7 @@ const api: DesktopAPI = {
   careerInterviewJobContext: (profile, application) => ipcRenderer.invoke("career:calls:job-context", profile, application),
   careerDeleteCall: id => ipcRenderer.invoke("career:calls:delete", id),
   careerDeleteCalls: ids => ipcRenderer.invoke("career:calls:delete-many", ids),
+  careerDeleteCalendarProfile: id => ipcRenderer.invoke("career:calls:delete-profile", id),
   careerSaveCallReminderSettings: value => ipcRenderer.invoke("career:calls:reminder-settings", value),
   careerSaveCallOutcomeRules: value => ipcRenderer.invoke("career:calls:outcome-rules", value),
   careerSaveInterviewSettings: value => ipcRenderer.invoke("career:calls:settings", value),

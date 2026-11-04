@@ -68,7 +68,7 @@ export function callReminderDue(call: CareerCall, settings: CallReminderSettings
 export function buildInterviewPrompt(template: string, call: CareerCall, profile?: CareerProfile, job?: CareerApplication, displayZone = "UTC", resumeText?: string) {
   const zone = call.timezone || profile?.timezone || displayZone;
   const values: Record<string, string> = {
-    userName: profile?.preferredName || profile?.name || "", profileName: profile?.label || profile?.name || "",
+    userName: profile?.preferredName || profile?.name || call.profileName || "", profileName: profile?.label || profile?.name || call.profileName || "",
     firstName: profile?.firstName || "", lastName: profile?.lastName || "", email: profile?.email || "", phone: profile?.phone || "",
     location: [profile?.city, profile?.state, profile?.country].filter(Boolean).join(", "),
     skills: profile?.skills.join(", ") || "", experience: profile?.experience || "",

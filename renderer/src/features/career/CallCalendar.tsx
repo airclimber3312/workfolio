@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { BellRing, BookOpen, Settings2, CalendarDays, ChevronLeft, ChevronRight, Clock3, Globe2, History, Plus, Search, Trash2, Undo2, UsersRound } from "lucide-react";
-import type { CareerApplication, CareerProfile } from "../../../../shared/career";
+import { profileSchema, type CareerApplication, type CareerProfile } from "../../../../shared/career";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
 import { calendarDays, callCalendarSchema, callDateKey, callOutcomes, profileCallColor, type CareerCall, type CallCalendarData } from "../../../../shared/careerCalls";
 import { callTimeLabel, callTimeToIso, callZoneLabel, shiftCallDate, zonedCallInput } from "../../../../shared/careerCallTime";
@@ -17,8 +17,9 @@ const dateLabel = (day: string, options: Intl.DateTimeFormatOptions = { month: "
   new Date(day + "T12:00:00Z").toLocaleDateString([], { ...options, timeZone: "UTC" });
 export const callCalendarChanged = () => window.dispatchEvent(new Event("workfolio:calls-changed"));
 
-export function CallCalendar({ profiles, job }: { profiles: CareerProfile[]; job?: CareerApplication }) {
+export function CallCalendar({ profiles: careerProfiles, job }: { profiles: CareerProfile[]; job?: CareerApplication }) {
   const [data, setData] = useState<CallCalendarData>(() => callCalendarSchema.parse({}));
+  const profiles = [...careerProfiles, ...data.guestProfiles.filter(guest => !careerProfiles.some(profile => profile.id === guest.id)).map(guest => profileSchema.parse({ ...guest, createdAt: 0, updatedAt: 0 }))];
   const [ready, setReady] = useState(false), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [anchor, setAnchor] = useState(() => callDateKey(new Date()));
   const [calendarView, setCalendarView] = useState<CalendarView>("Week"), [history, setHistory] = useState(!!job);
@@ -65,11 +66,10 @@ export function CallCalendar({ profiles, job }: { profiles: CareerProfile[]; job
     finally { setBusy(false); }
   };
   const add = (day = today, minutes = 9 * 60, previous?: CareerCall) => {
-    const id = previous?.profileId || job?.profileId || profileId || profiles.find(p => !hidden.includes(p.id))?.id;
-    if (!id) return;
+    const id = previous?.profileId || job?.profileId || profileId || profiles.find(p => !hidden.includes(p.id))?.id || crypto.randomUUID();
     try {
       const wall = `${day}T${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-      setDraft({ id: crypto.randomUUID(), profileId: id, applicationId: previous?.applicationId || job?.id,
+      setDraft({ id: crypto.randomUUID(), profileId: id, profileName: previous?.profileName, applicationId: previous?.applicationId || job?.id,
         company: previous?.company || job?.company || "", title: previous?.title || job?.title || "", stage: "Intro",
         startsAt: callTimeToIso(wall, zone), timezone: zone, duration: 30, outcome: "Scheduled",
         contact: previous?.contact || "", meetingUrl: "", notes: "",
@@ -123,14 +123,29 @@ export function CallCalendar({ profiles, job }: { profiles: CareerProfile[]; job
   const rangeLabel = calendarView === "Month" ? dateLabel(anchor, { month: "long", year: "numeric" }) : calendarView === "Day" ? dateLabel(anchor, { weekday: "short", month: "long", day: "numeric", year: "numeric" }) : `${dateLabel(days[0], { month: "short", day: "numeric" })} – ${dateLabel(days.at(-1)!)}`;
   const timeRange = (call: CareerCall) => `${callTimeLabel(call.startsAt, zone)} – ${callTimeLabel(new Date(new Date(call.startsAt).getTime() + call.duration * 60000), zone)}`;
   const profileFor = (call: CareerCall) => profiles.find(p => p.id === call.profileId);
+  const deleteCalendarProfile = async (id: string) => {
+    const profile = data.guestProfiles.find(profile => profile.id === id);
+    if (!profile) return;
+    const count = data.calls.filter(call => call.profileId === id).length;
+    if (!window.confirm(`Delete "${profile.name}" and all ${count} related ${count === 1 ? "interview" : "interviews"}, including past calls and upcoming schedules? This cannot be undone.`)) return;
+    if (await run(async () => { await window.desktop.careerDeleteCalendarProfile(id); })) {
+      setProfileId(current => current === id ? "" : current);
+      setHidden(current => current.filter(value => value !== id));
+      setSelectedCalls([]);
+      setDraft(current => current?.profileId === id ? undefined : current);
+      callCalendarChanged();
+    }
+  };
   const profileControls = () => <>
     <button type="button" className={`call-all-profiles ${!profileId ? "selected" : ""}`} onClick={() => setProfileId("")}><UsersRound size={15}/>All profiles<span>{data.calls.length}</span></button>
     <div className="call-profile-list">{profiles.map(p => {
       const count = data.calls.filter(c => c.profileId === p.id).length;
-      return <div className={`call-profile-row ${profileId === p.id ? "selected" : ""}`} key={p.id}>
+      const calendarOnly = data.guestProfiles.some(profile => profile.id === p.id) && !careerProfiles.some(profile => profile.id === p.id);
+      return <div className={`call-profile-row ${profileId === p.id ? "selected" : ""} ${calendarOnly ? "has-delete" : ""}`} key={p.id}>
         <input type="checkbox" aria-label={`Show ${profileName(p)} on calendar`} checked={!hidden.includes(p.id)} onChange={e => { setProfileId(""); setHidden(e.target.checked ? hidden.filter(id => id !== p.id) : [...hidden, p.id]); }}/>
         <button type="button" className="call-profile-name" title={`View ${profileName(p)}'s call history`} onClick={() => showProfileHistory(p.id)}><span>{profileName(p)}</span><small>{count} {count === 1 ? "call" : "calls"}</small></button>
         <input type="color" aria-label={`Calendar color for ${profileName(p)}`} title={`Calendar color for ${profileName(p)}`} value={profileCallColor(p.id, data.colors)} disabled={busy} onChange={e => { const color = e.target.value; void run(() => window.desktop.careerSaveCalendarColor(p.id, color)); }}/>
+        {calendarOnly && <button type="button" className="call-profile-delete" aria-label={`Delete calendar profile ${profileName(p)}`} title="Delete calendar profile and all its interviews" disabled={busy} onClick={() => void deleteCalendarProfile(p.id)}><Trash2 size={14}/></button>}
       </div>;
     })}</div>
   </>;
@@ -148,7 +163,7 @@ export function CallCalendar({ profiles, job }: { profiles: CareerProfile[]; job
     <header className="call-header">
       <div className="call-heading"><span className="call-heading-icon">{job ? <History size={19}/> : <CalendarDays size={19}/>}</span><div><h2>{job ? "Call history" : "Interview management"}</h2><p>{job ? "Rounds, results and upcoming interviews for this job." : "Plan interviews and follow every profile's progress."}</p></div></div>
       <div className="call-header-actions"><button type="button" disabled={!ready} onClick={() => setReminderDialog(true)}><BellRing size={15}/>Reminders</button><button type="button" aria-label="Interview settings" disabled={!ready} onClick={() => setSettingsDialog("menu")}><Settings2 size={15}/>Settings</button>
-      <button type="button" className="primary" disabled={!ready || busy || !profiles.length || (!job && !profileId && profiles.every(p => hidden.includes(p.id)))} onClick={() => add()}><Plus size={16}/>{job ? "Add interview" : "New interview"}</button></div>
+      <button type="button" className="primary" disabled={!ready || busy || (profiles.length > 0 && !job && !profileId && profiles.every(p => hidden.includes(p.id)))} onClick={() => add()}><Plus size={16}/>{job ? "Add interview" : "New interview"}</button></div>
     </header>
     {error && !zoneDialog && <p role="alert" className="call-error">{error}</p>}
     {lastMove && data.calls.some(call => call.id === lastMove.id) && <div className="call-move-notice" role="status"><span>{lastMove.company} moved to {dateLabel(zonedCallInput(lastMove.after, zone).slice(0, 10))}, {callTimeLabel(lastMove.after, zone)} {zoneLabel(zone)}.</span><button type="button" disabled={busy} onClick={() => void undoMove()}><Undo2 size={13}/>Undo</button><button type="button" aria-label="Dismiss move confirmation" onClick={() => setLastMove(undefined)}>Dismiss</button></div>}
@@ -173,7 +188,7 @@ export function CallCalendar({ profiles, job }: { profiles: CareerProfile[]; job
           <select aria-label="Filter call outcome" value={outcome} onChange={e => setOutcome(e.target.value)}><option value="">All outcomes</option>{callOutcomes.map(s => <option key={s}>{s}</option>)}</select>
           {history && <div className="call-segmented call-history-period" aria-label="Call history period">{(["All", "Past", "Upcoming"] as const).map(value => <button type="button" key={value} aria-pressed={period === value} onClick={() => setPeriod(value)}>{value}</button>)}</div>}
         </div>
-        {!profiles.length && <div className="call-empty"><UsersRound size={26}/><h3>No profiles yet</h3><p>Add a profile in Profiles & applications to schedule interviews.</p></div>}
+        {!profiles.length && <div className="call-empty"><UsersRound size={26}/><h3>Schedule your first interview</h3><p>Choose New interview and enter a profile name to get started.</p></div>}
         {profiles.length > 0 && (history ? <div className="call-history">
           {!!calls.length && <div className="call-history-selection"><label><input type="checkbox" aria-label="Select all filtered calls" checked={selectedVisible.length === calls.length} ref={node => { if (node) node.indeterminate = selectedVisible.length > 0 && selectedVisible.length < calls.length; }} disabled={busy} onChange={e => setSelectedCalls(e.target.checked ? calls.map(call => call.id) : [])}/>Select all ({calls.length})</label><span>{selectedVisible.length ? `${selectedVisible.length} selected` : "Select calls to manage"}</span>{!!selectedVisible.length && <button type="button" disabled={busy} onClick={() => setSelectedCalls([])}>Clear</button>}<button type="button" className="call-danger-button" disabled={busy || !selectedVisible.length} onClick={() => void deleteSelected()}><Trash2 size={14}/>Delete selected{selectedVisible.length ? ` (${selectedVisible.length})` : ""}</button></div>}
           {!calls.length && <div className="call-empty"><History size={26}/><h3>{period === "Past" ? "No past calls in this view" : period === "Upcoming" ? "No upcoming calls in this view" : "No interviews in this view"}</h3><p>{query || outcome ? "Try changing your search or filters." : "Add an interview to start tracking rounds and results."}</p></div>}

@@ -527,6 +527,7 @@ export interface CareerAPI {
   careerInterviewJobContext(profileId: string, applicationId: string): Promise<import("./careerCalls").InterviewJobContext>;
   careerDeleteCall(id: string): Promise<void>;
   careerDeleteCalls(ids: string[]): Promise<number>;
+  careerDeleteCalendarProfile(id: string): Promise<number>;
   careerSaveCallReminderSettings(value: import("./careerCallReminders").CallReminderSettings): Promise<void>;
   careerSaveCallOutcomeRules(value: import("./careerCallOutcomes").CallOutcomeRules): Promise<void>;
   careerSaveInterviewSettings(value: { reminders: import("./careerCallReminders").CallReminderSettings; outcomeRules: import("./careerCallOutcomes").CallOutcomeRules }): Promise<void>;

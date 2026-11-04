@@ -12,6 +12,7 @@ export const callOutcomes = ["Scheduled", "Awaiting feedback", "Passed", "Failed
 export const interviewStages = ["Intro", "Recruiter", "HR", "Assessment", "Technical", "System design", "Hiring manager", "Final", "Reference", "Offer"];
 export const callSchema = z.object({
   id: z.string().uuid(), profileId: z.string().uuid(), applicationId: z.string().uuid().optional(),
+  profileName: z.string().trim().min(1).max(500).optional(),
   company: z.string().trim().min(1).max(500), title: z.string().trim().max(500).default(""),
   stage: z.string().trim().min(1).max(100),
   startsAt: z.string().datetime({ offset: true }), duration: z.number().int().min(5).max(1440),
@@ -43,6 +44,7 @@ export interface InterviewJobContext {
 }
 export const callCalendarSchema = z.object({
   calls: z.array(callSchema).max(50000).default([]),
+  guestProfiles: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(500) })).max(5000).default([]),
   colors: z.record(z.string().uuid(), z.string().regex(/^#[0-9a-f]{6}$/i)).default({}),
   preferences: callCalendarPreferencesSchema.default({}),
   reminders: callReminderSettingsSchema.default({}),

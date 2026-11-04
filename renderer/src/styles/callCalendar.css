@@ -18,6 +18,9 @@
 .call-profile-list { max-height: min(45dvh, 430px); overflow: auto; }
 .call-workspace .call-profile-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) 22px; gap: 8px; align-items: center; padding: 7px 6px; min-height: 43px; border-radius: 6px; }
 .call-profile-row:hover { background: var(--hover); }
+.call-workspace .call-profile-row.has-delete { grid-template-columns: 14px minmax(0, 1fr) 22px 24px; gap: 6px; }
+.call-workspace .call-profile-delete { display: grid; place-items: center; width: 24px; height: 26px; padding: 0; border: 0; color: var(--muted); }
+.call-workspace .call-profile-delete:hover:not(:disabled) { color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); }
 .call-profile-row.selected, .call-all-profiles.selected { background: var(--accent-dark); }
 .call-workspace .call-profile-row input[type=checkbox] { width: 14px; height: 14px; min-width: 14px; margin: 0; padding: 0; }
 .call-workspace .call-profile-row input[type=color] { width: 22px; height: 22px; padding: 2px; min-width: 22px; border: 1px solid var(--border); border-radius: 5px; cursor: pointer; }
@@ -174,16 +177,8 @@
 .call-copy-field { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .call-copy-field input { flex: 1; min-width: 0; }
 .call-copy-field .call-icon-button { align-self: stretch; width: 28px; }
-.call-import-body { display: grid; gap: 12px; }
-.call-import-body > label { display: grid; gap: 6px; font-size: 12px; }
-.call-import-columns { display: grid; gap: 0; }
-.call-import-column { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
-.call-import-column small { color: var(--muted); font-size: 10px; }
-.call-import-column .call-import-hint { display: block; margin-top: 5px; font-size: 9px; opacity: .8; }
-.call-import-column p { margin: 4px 0 0; font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .call-dialog-heading { gap: 8px; flex-wrap: wrap; }
-  .call-import-column { grid-template-columns: minmax(0, 1fr) 140px; gap: 8px; }
 }
 .call-dialog-heading p { margin: 5px 0 0; font-size: 11px; max-width: 540px; }
 .call-dialog .call-icon-button { display: grid; place-items: center; padding: 5px; border: 0; flex: 0 0 auto; color: var(--muted); }

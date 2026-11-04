@@ -44,6 +44,7 @@ export function interviewReminderPayload(data: CallCalendarData, repo: CareerRep
   });
   if (!call) throw new Error("This interview is no longer available.");
   const profile = profiles.find(profile => profile.id === call.profileId);
+  if (!profile) call.profileName = data.guestProfiles.find(profile => profile.id === call.profileId)?.name || call.profileName;
   let job: CareerApplication | undefined;
   if (call.applicationId) {
     try { job = repo.application(call.profileId, call.applicationId); } catch { /* Keep call history usable when an application is removed. */ }
@@ -56,5 +57,5 @@ export function interviewReminderPayload(data: CallCalendarData, repo: CareerRep
     return { id: item.id, name: item.name, text };
   });
   const selected = prompts.find(prompt => prompt.id === call.promptId) || prompts.find(prompt => prompt.id === data.reminders.defaultPromptId) || prompts[0];
-  return { call, userName: profile?.preferredName || profile?.name || "Your profile", color: profileCallColor(call.profileId, data.colors), prompt: selected.text, promptId: selected.id, prompts, missingJobDescription: !(call.jobDescription || job?.description) && templates.some(item => /{{\s*(jobDescription|job\.description)\s*}}/.test(item.template)) };
+  return { call, userName: profile?.preferredName || profile?.name || call.profileName || "Your profile", color: profileCallColor(call.profileId, data.colors), prompt: selected.text, promptId: selected.id, prompts, missingJobDescription: !(call.jobDescription || job?.description) && templates.some(item => /{{\s*(jobDescription|job\.description)\s*}}/.test(item.template)) };
 }

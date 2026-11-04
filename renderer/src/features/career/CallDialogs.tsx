@@ -7,7 +7,7 @@ import { getInterviewPrompts, type CallReminderSettings } from "../../../../shar
 import type { CallOutcomeRules } from "../../../../shared/careerCallOutcomes";
 import { callTimeCandidates, callTimeLabel, callTimeToIso, callZoneLabel, zonedCallInput } from "../../../../shared/careerCallTime";
 import { commonProfileTimezones, otherProfileTimezones } from "../../../../shared/careerTimezones";
-import { interviewClipboardValues, interviewImportFields, parseInterviewClipboard, type InterviewClipboardContext, type InterviewClipboardRows, type InterviewImportField } from "../../../../shared/careerInterviewClipboard";
+import { interviewClipboardValues, parseInterviewClipboard, type InterviewClipboardContext } from "../../../../shared/careerInterviewClipboard";
 
 export function CallTimezoneOptions({ exclude = [] }: { exclude?: string[] }) {
   return <>
@@ -77,6 +77,17 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
   onNext: (call: CareerCall) => void; onClose: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
+  const [profileInput, setProfileInput] = useState(() => {
+    const profile = profiles.find(profile => profile.id === initial.profileId);
+    return profile ? profile.label || profile.preferredName || profile.name : initial.profileName || "";
+  });
+  const newProfileId = useRef(crypto.randomUUID());
+  const changeProfile = (name: string) => {
+    setProfileInput(name);
+    const matches = (profile: CareerProfile) => [profile.label, profile.preferredName, profile.name].some(value => value?.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+    const profile = profiles.find(profile => profile.id === draft.profileId && matches(profile)) || profiles.find(matches);
+    setDraft(current => ({ ...current, profileId: profile?.id || newProfileId.current, profileName: profile ? undefined : name.trim() || undefined }));
+  };
   const [zone, setZone] = useState(initial.timezone || defaultZone);
   const [time, setTime] = useState(() => zonedCallInput(initial.startsAt, initial.timezone || defaultZone));
   const [preferred, setPreferred] = useState(initial.startsAt);
@@ -85,8 +96,6 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
   const [resumeSource, setResumeSource] = useState(initial.resumeText ? "Saved interview text" : "");
   const [resumeTruncated, setResumeTruncated] = useState(false), [resumeCopied, setResumeCopied] = useState(false);
   const [resumeUrlCopied, setResumeUrlCopied] = useState(false);
-  const [clipboardRows, setClipboardRows] = useState<InterviewClipboardRows | null>(null);
-  const [clipboardRow, setClipboardRow] = useState(0), [importError, setImportError] = useState("");
   const [importMessage, setImportMessage] = useState("");
   const touchedContext = useRef(new Set<string>());
   const contextDetails = useRef<HTMLDetailsElement>(null), resumeField = useRef<HTMLTextAreaElement>(null);
@@ -119,22 +128,19 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
     if (key === "resumeUrl") setResumeUrlCopied(false);
   };
   const pasteSheetRow = async () => {
+    setError("");
     try {
       const clipboard = await window.desktop.careerReadClipboard();
-      setClipboardRows(parseInterviewClipboard(clipboard.text, clipboard.html, { ...clipboardContext, stacks: [...(clipboardContext?.stacks || []), ...(profiles.find(profile => profile.id === draft.profileId)?.resumeTypes || [])] })); setClipboardRow(0); setImportError(""); setError("");
-    } catch (e) { setError((e as Error).message); }
-  };
-  const applyClipboard = () => {
-    if (!clipboardRows) return;
-    try {
-      const values = interviewClipboardValues(clipboardRows.rows[clipboardRow], clipboardRows.mapping);
-      if (!Object.keys(values).length) { setImportError("Choose at least one nonempty column to fill."); return; }
+      const parsed = parseInterviewClipboard(clipboard.text, clipboard.html, { ...clipboardContext, stacks: [...(clipboardContext?.stacks || []), ...(profiles.find(profile => profile.id === draft.profileId)?.resumeTypes || [])] });
+      const values = interviewClipboardValues(parsed.rows[0], parsed.mapping);
+      if (!Object.keys(values).length) throw new Error("No interview fields were recognized. Copy the row with its headers, or enter the details below.");
       for (const key of Object.keys(values)) touchedContext.current.add(key);
       setDraft(current => ({ ...current, ...values }));
       if (values.resumeText) { setResumeSource("Pasted from sheet"); setResumeCopied(false); setResumeTruncated(false); }
-      setResumeUrlCopied(false); setImportMessage(`Filled ${Object.keys(values).length} fields from your copied row. Review the details and choose the interview time.`);
-      setClipboardRows(null);
-    } catch (e) { setImportError((e as Error).message); }
+      setResumeUrlCopied(false);
+      const uncertain = parsed.mapping.some((field, index) => field === "ignore" && parsed.hints[index] !== "Empty column" && !parsed.hints[index].includes("skipped"));
+      setImportMessage(`Filled ${Object.keys(values).length} fields from your copied row.${parsed.rows.length > 1 ? ` Used the first of ${parsed.rows.length} copied rows.` : ""}${uncertain ? " Some columns were not recognized." : ""} Review the details below.`);
+    } catch (e) { setError((e as Error).message); }
   };
   const viewResume = () => {
     if (contextDetails.current) contextDetails.current.open = true;
@@ -167,7 +173,7 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
     <form className="call-editor-form" onSubmit={e => { e.preventDefault(); if (contextLoading) return; void perform(() => onSave({ ...draft, outcome: pastSchedule ? "Awaiting feedback" : draft.outcome, timezone: zone, startsAt: callTimeToIso(time, zone, preferred) })); }}>
       <fieldset className="call-editor-fields" disabled={busy}>
         {importMessage && <p className="call-full-field call-help" role="status">{importMessage}</p>}
-        <label>Profile<select aria-label="Interview profile" disabled={!!initial.applicationId || contextLoading} title={initial.applicationId ? "Profile is set by the linked job." : undefined} value={draft.profileId} onChange={e => setDraft(current => ({ ...current, profileId: e.target.value }))}>{profiles.map(p => <option key={p.id} value={p.id}>{p.label || p.preferredName || p.name}</option>)}</select></label>
+        <label>Profile name<input aria-label="Interview profile" required maxLength={500} list="call-profile-names" readOnly={!!initial.applicationId} disabled={contextLoading} title={initial.applicationId ? "Profile is set by the linked job." : "Choose an existing profile or type another name."} placeholder="Choose a profile or type a name" value={profileInput} onChange={e => changeProfile(e.target.value)}/><datalist id="call-profile-names">{profiles.map(profile => <option key={profile.id} value={profile.label || profile.preferredName || profile.name}/>)}</datalist></label>
         <label>Interview stage<input required list="call-interview-stages" maxLength={100} value={draft.stage} onChange={e => setDraft({ ...draft, stage: e.target.value })}/><datalist id="call-interview-stages">{interviewStages.map(s => <option key={s} value={s}/>)}</datalist></label>
         <label>Company<input required maxLength={500} value={draft.company} onChange={e => setDraft({ ...draft, company: e.target.value })}/></label>
         <label>Job title<input maxLength={500} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })}/></label>
@@ -206,17 +212,5 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
         <button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy || contextLoading || !candidates.length} className="primary">{busy ? "Saving..." : pastSchedule ? "Save past call" : "Save interview"}</button>
       </footer>
     </form>
-    {clipboardRows && <CallDialog title="Fill from sheet row" subtitle="Check the detected fields. Only selected, nonempty values will replace form fields." onClose={() => setClipboardRows(null)} wide>
-      <div className="call-dialog-body call-import-body">
-        <p className="call-help">Detected from column contents and headers, including nonadjacent columns. Uncertain fields stay on Skip—check their mapping below. Your selected profile and interview date stay unchanged.</p>
-        {clipboardRows.rows.length > 1 && <label>Copied row<select aria-label="Copied row" value={clipboardRow} onChange={e => { setClipboardRow(Number(e.target.value)); setImportError(""); }}>{clipboardRows.rows.map((row, i) => <option key={i} value={i}>Row {i + 1}: {row.slice(0, 3).map(cell => cell.text).join(" · ").slice(0, 120)}</option>)}</select></label>}
-        <div className="call-import-columns">{clipboardRows.mapping.map((field, i) => <div className="call-import-column" key={i}>
-          <div><small>{clipboardRows.headers[i] || `Column ${i + 1}`}</small><p title={clipboardRows.rows[clipboardRow][i]?.url || clipboardRows.rows[clipboardRow][i]?.text}>{clipboardRows.rows[clipboardRow][i]?.text || clipboardRows.rows[clipboardRow][i]?.url || "(empty)"}</p><small className="call-import-hint">{clipboardRows.hints[i]}</small></div>
-          <select aria-label={`Map column ${i + 1}`} value={field} onChange={e => { const next = e.target.value as InterviewImportField; const changed = (index: number) => index === i || next !== "ignore" && clipboardRows.mapping[index] === next; setClipboardRows({ ...clipboardRows, mapping: clipboardRows.mapping.map((value, index) => index === i ? next : next !== "ignore" && value === next ? "ignore" : value), hints: clipboardRows.hints.map((hint, index) => changed(index) ? index === i ? "Your selection" : "Reassigned to another column" : hint) }); setImportError(""); }}>{Object.entries(interviewImportFields).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-        </div>)}</div>
-        {importError && <p className="call-error" role="alert">{importError}</p>}
-      </div>
-      <footer className="call-dialog-actions"><button type="button" onClick={() => setClipboardRows(null)}>Cancel</button><button type="button" className="primary" onClick={applyClipboard}>Fill interview</button></footer>
-    </CallDialog>}
   </CallDialog>;
 }

@@ -260,10 +260,20 @@ export function registerCareer(
   }));
   handle("career:calls:save", input => db.transaction(() => {
     const call = callSchema.parse(input);
-    repo.profile(call.profileId);
     const data = readCallCalendar();
     const existing = data.calls.find(c => c.id === call.id);
     if (existing?.applicationId && existing.profileId !== call.profileId) throw new Error("The profile is set by the linked job. Only manually added interviews can move to another profile.");
+    const careerProfile = repo.profiles().find(profile => profile.id === call.profileId);
+    if (!careerProfile) {
+      if (call.applicationId) throw new Error("Choose the career profile that owns this job.");
+      let guest = data.guestProfiles.find(profile => profile.id === call.profileId);
+      if (!guest && call.profileName) {
+        guest = data.guestProfiles.find(profile => profile.name.toLocaleLowerCase() === call.profileName!.toLocaleLowerCase());
+        if (!guest) { guest = { id: call.profileId, name: call.profileName }; data.guestProfiles.push(guest); }
+      }
+      if (!guest) throw new Error("Choose a profile or enter a profile name.");
+      call.profileId = guest.id; call.profileName = guest.name;
+    } else delete call.profileName;
     if (call.outcome === "Scheduled" && Date.parse(call.startsAt) < Date.now()) call.outcome = "Awaiting feedback";
     if (call.outcome !== "Failed") delete call.autoFailed;
     if (call.applicationId && (!call.jobDescription || !call.jobUrl)) {
@@ -291,9 +301,18 @@ export function registerCareer(
     writeCallCalendar({ ...data, calls });
     return data.calls.length - calls.length;
   }));
+  handle("career:calls:delete-profile", input => db.transaction(() => {
+    const id = uuid.parse(input), data = readCallCalendar();
+    if (repo.profiles().some(profile => profile.id === id) || !data.guestProfiles.some(profile => profile.id === id)) throw new Error("Only calendar-only profiles can be deleted here.");
+    const calls = data.calls.filter(call => call.profileId !== id);
+    const colors = { ...data.colors }; delete colors[id];
+    writeCallCalendar({ ...data, calls, colors, guestProfiles: data.guestProfiles.filter(profile => profile.id !== id) });
+    return data.calls.length - calls.length;
+  }));
   handle("career:calls:color", (input, value) => db.transaction(() => {
-    const id = uuid.parse(input); repo.profile(id);
-    const color = z.string().regex(/^#[0-9a-f]{6}$/i).parse(value), data = readCallCalendar();
+    const id = uuid.parse(input), data = readCallCalendar();
+    if (!data.guestProfiles.some(profile => profile.id === id)) repo.profile(id);
+    const color = z.string().regex(/^#[0-9a-f]{6}$/i).parse(value);
     writeCallCalendar({...data, colors: {...data.colors, [id]: color}});
   }));
   handle("career:workspace:preferences:save", (value) => {

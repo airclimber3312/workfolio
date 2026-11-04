@@ -214,7 +214,7 @@ export function interviewClipboardValues(row: InterviewClipboardCell[], mapping:
     if (field === "jobUrl" && /^www\./i.test(value)) value = "https://" + value;
     if (value && ["jobUrl", "resumeUrl"].includes(field)) {
       try { const url = new URL(/^www\./i.test(value) ? "https://" + value : value); if (!["http:", "https:"].includes(url.protocol)) throw new Error(); }
-      catch { throw new Error(`${interviewImportFields[field]} needs a web link. Change this column to Skip or choose the correct URL column.`); }
+      catch { throw new Error(`${interviewImportFields[field]} needs a web link. Copy the correct URL column or enter the link manually.`); }
     }
     const limit = ["jobDescription", "resumeText"].includes(field) ? 100000 : field === "notes" ? 10000 : /Url$/.test(field) ? 4000 : field === "salaryExpectation" ? 1000 : field === "stage" ? 100 : 500;
     if (value.length > limit) throw new Error(`${interviewImportFields[field]} is too long (maximum ${limit.toLocaleString()} characters).`);

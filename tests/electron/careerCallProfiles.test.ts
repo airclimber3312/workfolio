@@ -9,6 +9,7 @@ import { CareerRepository } from "../../electron/features/career/repository";
 import { registerCareer } from "../../electron/features/career/register";
 import { applicationSchema, profileSchema } from "../../shared/career";
 import { callSchema, type CareerCall } from "../../shared/careerCalls";
+import { careerBackup, restoreCareer } from "../../electron/features/career/backup";
 
 it.each([false, true])("allows manual interview profile changes while keeping linked job profiles fixed (linked=%s)", linked => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-call-profiles-")), db = new WorkspaceDatabase(root);
@@ -37,5 +38,66 @@ it.each([false, true])("allows manual interview profile changes while keeping li
     expect(repo.application(profiles[0].id, job.id).profileId).toBe(profiles[0].id);
     expect(() => save({ ...after[0], profileId: randomUUID() })).toThrow();
     expect(read().calls[0].profileId).toBe(profiles[1].id);
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it("saves calendar-only names with their own history, colors and reminder prompts without creating career profiles", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-call-guests-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: value => value, open: value => value }), handlers = new Map<string, Function>();
+  try {
+    registerCareer((key, handler) => handlers.set(key, handler), db, () => null as any);
+    const save = handlers.get("career:calls:save")!, read = handlers.get("career:calls:read")!;
+    const guestId = randomUUID();
+    const call = callSchema.parse({ id: randomUUID(), profileId: guestId, profileName: "  Taylor Morgan  ", company: "Example", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Scheduled" });
+    save(call);
+    expect(repo.profiles()).toHaveLength(0);
+    expect(read().guestProfiles).toEqual([{ id: guestId, name: "Taylor Morgan" }]);
+    save({ ...call, id: randomUUID(), profileId: randomUUID(), profileName: "taylor morgan" });
+    expect(read().guestProfiles).toHaveLength(1);
+    expect(read().calls.map((value: CareerCall) => value.profileId)).toEqual([guestId, guestId]);
+    handlers.get("career:calls:color")!(guestId, "#0284c7");
+    expect(read().colors[guestId]).toBe("#0284c7");
+    const payload = handlers.get("career:calls:reminder-payload")!(call.id);
+    expect(payload.userName).toBe("Taylor Morgan");
+    handlers.get("career:calls:reminder-settings")!({ promptTemplate: "Hello {{userName}} / {{profileName}}" });
+    expect(handlers.get("career:calls:reminder-payload")!(call.id).prompt).toBe("Hello Taylor Morgan / Taylor Morgan");
+    const backup = careerBackup(db);
+    db.connection.prepare("DELETE FROM career_settings WHERE key='call-calendar'").run();
+    restoreCareer(db, backup);
+    expect(read().guestProfiles).toEqual([{ id: guestId, name: "Taylor Morgan" }]);
+    expect(read().calls).toHaveLength(2);
+    expect(() => save({ ...call, profileId: randomUUID(), profileName: undefined })).toThrow("Choose a profile");
+    expect(() => save({ ...call, profileId: randomUUID(), applicationId: randomUUID() })).toThrow("career profile");
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it("deletes a calendar-only profile and all its calls and color while preserving other calendars and career profiles", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-call-delete-profile-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: value => value, open: value => value }), handlers = new Map<string, Function>();
+  try {
+    const career = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "Career", createdAt: 1, updatedAt: 1 }));
+    registerCareer((key, handler) => handlers.set(key, handler), db, () => null as any);
+    const save = handlers.get("career:calls:save")!, read = handlers.get("career:calls:read")!, remove = handlers.get("career:calls:delete-profile")!;
+    const targetId = randomUUID(), otherId = randomUUID();
+    const base = callSchema.parse({ id: randomUUID(), profileId: targetId, profileName: "Delete me", company: "Example", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Scheduled" });
+    save(base);
+    save({ ...base, id: randomUUID(), startsAt: "2026-01-01T18:00:00Z", outcome: "Passed" });
+    save({ ...base, id: randomUUID(), profileId: otherId, profileName: "Keep me" });
+    save({ ...base, id: randomUUID(), profileId: career.id, profileName: undefined });
+    handlers.get("career:calls:color")!(targetId, "#0284c7");
+    handlers.get("career:calls:color")!(otherId, "#db2777");
+    const before = read();
+    expect(() => remove(career.id)).toThrow("Only calendar-only profiles");
+    expect(read()).toEqual(before);
+    expect(remove(targetId)).toBe(2);
+    const after = read();
+    expect(after.guestProfiles).toEqual([{ id: otherId, name: "Keep me" }]);
+    expect(after.calls).toEqual(before.calls.filter((call: CareerCall) => call.profileId !== targetId));
+    expect(after.colors).toEqual({ [otherId]: "#db2777" });
+    expect(repo.profile(career.id).name).toBe("Career");
+    expect(() => remove(targetId)).toThrow("Only calendar-only profiles");
+    handlers.get("career:calls:delete")!(after.calls.find((call: CareerCall) => call.profileId === otherId).id);
+    expect(remove(otherId)).toBe(0);
+    expect(read().guestProfiles).toEqual([]);
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
