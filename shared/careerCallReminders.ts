@@ -32,7 +32,7 @@ export type InterviewPrompt = z.infer<typeof interviewPromptSchema>;
 
 export const callReminderSettingsSchema = z.object({
   enabled: z.boolean().default(false),
-  minutesBefore: z.number().int().min(0).max(10080).default(5),
+  minutesBefore: z.number().int().min(0).max(10080).default(10),
   promptTemplate: z.string().max(100000).default(defaultInterviewPrompt),
   prompts: z.array(interviewPromptSchema).max(30).default([]).refine(prompts => new Set(prompts.map(prompt => prompt.id)).size === prompts.length, "Prompt IDs must be unique."),
   defaultPromptId: z.string().uuid().optional(),

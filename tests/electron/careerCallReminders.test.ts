@@ -47,7 +47,7 @@ it("expands public profile, job and interview variables literally without evalua
 
 it("migrates saved calendars with reminders off and preserves labels and per-call overrides", () => {
   expect(callCalendarSchema.parse({}).reminders.enabled).toBe(false);
-  expect(callReminderSettingsSchema.parse({}).minutesBefore).toBe(5);
+  expect(callReminderSettingsSchema.parse({}).minutesBefore).toBe(10);
   expect(callReminderSettingsSchema.parse({ minutesBefore: 15 }).minutesBefore).toBe(15);
   const parsed = callCalendarSchema.parse({ calls: [{ ...call(), reminderMinutes: 5 }], preferences: { timezones: ["America/Los_Angeles"], timezoneLabels: { "America/Los_Angeles": "Home" } }, reminders: { enabled: true, minutesBefore: 15, promptTemplate: "Hello {{userName}}" } });
   expect(parsed.calls[0].reminderMinutes).toBe(5);

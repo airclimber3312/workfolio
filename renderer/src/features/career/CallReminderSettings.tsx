@@ -17,7 +17,7 @@ export function CallRemindersDialog({ initial, onSave, onClose }: {
     <div className="call-dialog-body"><fieldset className="call-reminder-fields" disabled={busy}>
       <label className="call-inline-check"><input type="checkbox" checked={value.enabled} onChange={e => setValue({ ...value, enabled: e.target.checked })}/><span>Show interview reminders<small>Always on top, including when Workfolio is in the tray.</small></span></label>
       <label className="call-reminder-lead">Minutes before the interview<input type="number" min={0} max={10080} value={value.minutesBefore} onChange={e => setValue({ ...value, minutesBefore: Number(e.target.value) })}/></label>
-      <div className="call-reminder-default"><span>Default: 5 minutes before</span>{value.minutesBefore !== 5 && <button type="button" onClick={() => setValue({ ...value, minutesBefore: 5 })}>Use 5 minutes</button>}</div>
+      <div className="call-reminder-default"><span>Default: 10 minutes before</span>{value.minutesBefore !== 10 && <button type="button" onClick={() => setValue({ ...value, minutesBefore: 10 })}>Use 10 minutes</button>}</div>
       <p className="call-help">Override timing per interview. Keep Workfolio running for desktop alerts. Manage preparation prompts in Settings → Prompt library.</p>
     </fieldset>{error && <p className="call-error" role="alert">{error}</p>}</div>
     <footer className="call-dialog-actions"><button type="button" disabled={busy} onClick={() => void save(true)}><Play size={14}/>Save & test popup</button><span/><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={() => void save(false)}><Check size={14}/>Save reminders</button></footer>
