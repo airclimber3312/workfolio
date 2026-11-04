@@ -516,6 +516,7 @@ export function registerCareerBatch(
     const cleanupWorkflows = async (final: boolean, profileId?: string) => {
       for (const workflow of preparedWorkflows.values()) {
         if (profileId && workflow.profileId !== profileId) continue;
+        if (["Done", "Cancelled"].includes(workflow.state)) continue;
         if (failedCleanup.has(workflow.profileId)) continue;
         if (cancelled) {
           workflow.state = "Cancelled";
@@ -631,6 +632,8 @@ export function registerCareerBatch(
             if (t.state === "Done") t.stage = "Verified";
           } catch (error) {
             t.state = "Error";
+            t.retryableFailure = canRetryGeneration(error);
+            t.retryAfterMs = (error as { retryAfterMs?: number }).retryAfterMs;
             t.error =
               "Saved, but final verification failed: " +
               (error as Error).message;
@@ -640,15 +643,15 @@ export function registerCareerBatch(
         }
       }
     };
+    let continuingProfile: string | undefined;
     try {
       // A worker claims a task synchronously before awaiting. Salary and documents
       // are independent tasks, including when they belong to the same job.
       while (true) {
-        // With sheet protection enabled, finish one profile (including writes
-        // and readback) before acquiring the next profile's Links protection.
-        const profileScope = repo.config().lockSheetsDuringGeneration
-          ? tasks.find(t => t.state === "Queued")?.profileId
-          : undefined;
+        // Aggressive retries stay inside the same profile session. Keep its
+        // protection until generation, writes, verification and cleanup finish.
+        const perProfile = repo.config().lockSheetsDuringGeneration || tasks.some(task => task.aggressive && ["Queued", "Running"].includes(task.state));
+        const profileScope = continuingProfile || (perProfile ? tasks.find(task => task.state === "Queued")?.profileId : undefined);
         await Promise.all(
           Array.from(
             { length: repo.config().generationConcurrency },
@@ -1017,34 +1020,18 @@ export function registerCareerBatch(
         if (profileScope) {
           finalizingProfiles.add(profileScope);
           await verifyResults(profileScope);
-          await cleanupWorkflows(true, profileScope);
-          finalizingProfiles.delete(profileScope);
-          // A request can arrive while verification is waiting on Google.
-          if (!tasks.some(t => t.profileId === profileScope && t.state === "Queued")) {
-            protectingProfiles.delete(profileScope);
-            try { await ops.releaseProtection?.(profileScope); }
-            catch (error) {
-              protectingProfiles.add(profileScope);
-              stopReason = (error as Error).message;
-              cancelled = true;
-              controller.abort();
-              for (const task of tasks) if (task.state === "Queued") task.state = "Cancelled";
-              persist();
-            }
-          }
-          if (tasks.some(t => t.state === "Queued")) continue;
+          await cleanupWorkflows(false, profileScope);
+          await flushStatuses(profileScope);
         }
         let repeat = tasks.filter(
           (task) =>
             task.aggressive &&
             task.retryableFailure &&
             task.state === "Error" &&
+            (!profileScope || task.profileId === profileScope) &&
             ["salary", "tailor"].includes(task.action),
         );
-        if (cancelled || !repeat.length) break;
-        // Protected profiles already completed cleanup before releasing their lock.
-        // Keep finished profiles terminal while another profile/retry pass runs.
-        if (!profileScope) await cleanupWorkflows(false);
+        if (!profileScope && !cancelled && repeat.length) await cleanupWorkflows(false);
         const liveByProfile = new Map<string, Set<string>>();
         repeat = repeat.filter((task) => {
           if (failedCleanup.has(task.profileId)) return false;
@@ -1062,13 +1049,50 @@ export function registerCareerBatch(
             !!liveByProfile.get(task.profileId)?.has(task.applicationId)
           );
         });
-        if (cancelled || !repeat.length) break;
+        if (cancelled || !repeat.length) {
+          if (profileScope) {
+            // New work may have arrived while verification/cleanup awaited Sheets.
+            if (tasks.some(task => task.profileId === profileScope && task.state === "Queued")) {
+              finalizingProfiles.delete(profileScope);
+              continuingProfile = profileScope;
+              continue;
+            }
+            await cleanupWorkflows(true, profileScope);
+            await flushStatuses(profileScope);
+            finalizingProfiles.delete(profileScope);
+            if (tasks.some(task => task.profileId === profileScope && task.state === "Queued")) {
+              continuingProfile = profileScope;
+              continue;
+            }
+            // Finished profiles must not republish statuses or re-enter cleanup
+            // after their sheet is unlocked for the bidder.
+            for (const key of currentJobs) if (key.startsWith(profileScope + ":")) {
+              currentJobs.delete(key); published.delete(key); desiredStatuses.delete(key);
+            }
+            pendingStatus.delete(profileScope);
+            protectingProfiles.delete(profileScope);
+            try { await ops.releaseProtection?.(profileScope); }
+            catch (error) {
+              protectingProfiles.add(profileScope);
+              stopReason = (error as Error).message;
+              cancelled = true;
+              controller.abort();
+              for (const task of tasks) if (task.state === "Queued") task.state = "Cancelled";
+              persist();
+            }
+            continuingProfile = undefined;
+            if (tasks.some(task => task.state === "Queued")) continue;
+          }
+          break;
+        }
+        if (profileScope) finalizingProfiles.delete(profileScope);
         for (const task of repeat) {
           task.retryCycle = (task.retryCycle || 0) + 1;
           task.state = "Queued";
           task.stage = "Waiting for aggressive retry pass " + task.retryCycle;
         }
         persist();
+        continuingProfile = profileScope;
         try {
           await waitGenerationRetry(
             {
@@ -1426,6 +1450,7 @@ export function registerCareerBatch(
     running: () => running,
     generationProfiles,
     protectionProfiles: () => [...new Set([
+      ...protectingProfiles,
       ...tasks.filter(t => ["salary", "tailor", "workflow"].includes(t.action) && t.state === "Running").map(t => t.profileId),
       ...[...syncingGroups].map(key => key.split(":")[0]),
       ...finalizingProfiles,

@@ -545,8 +545,10 @@ export function SheetJobs({
           {jobOptions.error && <p role="alert">{jobOptions.error}</p>}
           {aggressive && (
             <p className="muted">
-              Repeats failed recoverable jobs after each pass until they succeed
-              or you cancel. Not Valid and permanent errors are excluded.
+              Finishes each profile, including recoverable retries, before starting
+              the next. When protection is enabled, its Links sheet stays locked
+              through retries, syncing and verification. Not Valid and permanent
+              errors are excluded from retries.
             </p>
           )}
           <div className="button-row">

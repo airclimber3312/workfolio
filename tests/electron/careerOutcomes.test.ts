@@ -1686,3 +1686,125 @@ it("unlocks each profile after its own results and verification, before starting
     expect(events.filter(e => e === "verify:" + f.profile.id)).toHaveLength(1);
   } finally { finish(); f.close(); }
 });
+
+it.each([true, false])("finishes aggressive workflow retries for one profile before moving to the next (protection=%s)", async lockSheetsDuringGeneration => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const events: string[] = [], held = new Set<string>();
+  let attempts = 0, finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration, generationConcurrency: 2 });
+    const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
+    f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
+    const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(),
+      protectGeneration: async id => { if (!held.has(id)) events.push("protect:" + id); held.add(id); },
+      releaseProtection: async id => { if (batch.protectionProfiles().includes(id)) return; if (held.has(id)) events.push("unlock:" + id); held.delete(id); },
+      sync: async id => { events.push("sync:" + id); },
+      salary: async id => {
+        events.push("salary:" + id);
+        if (id === f.profile.id && ++attempts <= 4) throw Object.assign(new Error("HTTP 502"), { status: 502 });
+        if (id === second.id) await gate;
+      },
+      generate: async id => { events.push("documents:" + id); return {}; },
+      generationResults: async id => { events.push("results:" + id); },
+      generationStatuses: async id => { events.push("statuses:" + id); },
+      reconcile: async id => { events.push("verify:" + id); },
+    });
+    f.handlers.get("career:batch:start")!("workflow", [f.profile.id, second.id], undefined, { aggressive: true });
+    await vi.runAllTimersAsync();
+    expect(attempts).toBe(5);
+    expect(events.filter(event => event === "sync:" + f.profile.id)).toHaveLength(1);
+    const secondStart = events.indexOf("sync:" + second.id);
+    expect(secondStart).toBeGreaterThan(events.lastIndexOf("salary:" + f.profile.id));
+    expect(secondStart).toBeGreaterThan(events.lastIndexOf("verify:" + f.profile.id));
+    expect(batch.generationProfiles()).not.toContain(f.profile.id);
+    const firstEvents = events.filter(event => event.endsWith(":" + f.profile.id));
+    if (lockSheetsDuringGeneration) {
+      expect(firstEvents[0]).toBe("protect:" + f.profile.id);
+      expect(firstEvents.at(-1)).toBe("unlock:" + f.profile.id);
+      expect(firstEvents.filter(event => event === "unlock:" + f.profile.id)).toHaveLength(1);
+      expect(held).toEqual(new Set([second.id]));
+    }
+    finish();
+    await vi.runAllTimersAsync();
+    expect(batch.running()).toBe(false);
+    expect(events.filter(event => event === "sync:" + second.id)).toHaveLength(1);
+    expect(events.slice(secondStart).filter(event => event.endsWith(":" + f.profile.id))).toEqual([]);
+    if (lockSheetsDuringGeneration) expect(held.size).toBe(0);
+  } finally { finish(); await vi.runAllTimersAsync(); vi.useRealTimers(); f.close(); }
+});
+
+it("holds protection during aggressive backoff and unlocks safely on cancellation without starting another profile", async () => {
+  vi.useFakeTimers();
+  const f = fixture(), held = new Set<string>(), events: string[] = [];
+  let attempts = 0;
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true, generationConcurrency: 2 });
+    const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
+    f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
+    const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(),
+      protectGeneration: async id => { held.add(id); },
+      releaseProtection: async id => { events.push("unlock:" + id); held.delete(id); },
+      sync: async id => { events.push("sync:" + id); },
+      generate: async () => ({}), salary: async () => { attempts++; throw Object.assign(new Error("HTTP 502"), { status: 502 }); },
+    });
+    f.handlers.get("career:batch:start")!("workflow", [f.profile.id, second.id], undefined, { aggressive: true });
+    await vi.waitFor(() => expect(f.handlers.get("career:batch:snapshot")!().tasks.some((task: any) => task.retryCycle === 1)).toBe(true), { timeout: 20000, interval: 50 });
+    expect(attempts).toBe(4);
+    expect(held).toEqual(new Set([f.profile.id]));
+    expect(batch.protectionProfiles()).toContain(f.profile.id);
+    expect(events).not.toContain("sync:" + second.id);
+    expect(events).not.toContain("unlock:" + f.profile.id);
+    f.handlers.get("career:batch:cancel")!();
+    await vi.runAllTimersAsync();
+    expect(batch.running()).toBe(false);
+    expect(held.size).toBe(0);
+    expect(attempts).toBe(4);
+    expect(events.filter(event => event === "unlock:" + f.profile.id)).toHaveLength(1);
+    expect(events).not.toContain("sync:" + second.id);
+  } finally { f.handlers.get("career:batch:cancel")?.(); await vi.runAllTimersAsync(); vi.useRealTimers(); f.close(); }
+});
+
+it("keeps recoverable result-sync and readback retries under the same profile's protection", async () => {
+  vi.useFakeTimers();
+  const f = fixture(), events: string[] = [], held = new Set<string>();
+  let writes = 0, reads = 0;
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+    const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
+    f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
+    const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(),
+      protectGeneration: async id => { if (!held.has(id)) events.push("protect:" + id); held.add(id); },
+      releaseProtection: async id => { events.push("unlock:" + id); held.delete(id); },
+      sync: async id => { events.push("sync:" + id); },
+      generate: async () => ({}), salary: async () => {},
+      generationResults: async (id, kind) => {
+        if (id === f.profile.id && kind === "tailor") {
+          expect(held.has(id)).toBe(true); events.push("write:" + ++writes);
+          if (writes <= 4) throw Object.assign(new Error("HTTP 503"), { status: 503 });
+        }
+      },
+      reconcile: async id => {
+        if (id === f.profile.id) {
+          expect(held.has(id)).toBe(true); events.push("read:" + ++reads);
+          if (reads <= 4) throw Object.assign(new Error("HTTP 503"), { status: 503 });
+        }
+      },
+    });
+    f.handlers.get("career:batch:start")!("workflow", [f.profile.id, second.id], undefined, { aggressive: true });
+    await vi.runAllTimersAsync();
+    expect(batch.running()).toBe(false);
+    expect(writes).toBeGreaterThan(4);
+    expect(reads).toBeGreaterThan(4);
+    expect(events.filter(event => event === "protect:" + f.profile.id)).toHaveLength(1);
+    expect(events.filter(event => event === "unlock:" + f.profile.id)).toHaveLength(1);
+    expect(events.indexOf("unlock:" + f.profile.id)).toBeGreaterThan(events.lastIndexOf("read:" + reads));
+    expect(events.indexOf("sync:" + second.id)).toBeGreaterThan(events.indexOf("unlock:" + f.profile.id));
+    expect(events.filter(event => event === "sync:" + f.profile.id)).toHaveLength(1);
+    expect(held.size).toBe(0);
+  } finally { f.handlers.get("career:batch:cancel")?.(); await vi.runAllTimersAsync(); vi.useRealTimers(); f.close(); }
+});
