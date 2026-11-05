@@ -30,7 +30,7 @@ export function createInterviewReminders(options: {
         title: "Workfolio interview reminder", width, height, x: area.x + area.width - width - 16, y: area.y + area.height - height - 16,
         frame: false, resizable: false, minimizable: false, maximizable: false, alwaysOnTop: true, skipTaskbar: true, show: false,
         transparent: true, backgroundColor: "#00000000", hasShadow: true,
-        webPreferences: { preload: path.join(__dirname, "reminderPreload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+        webPreferences: { preload: path.join(__dirname, "reminderPreload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required" },
       });
       popup = created;
       created.setAlwaysOnTop(true, "screen-saver");
