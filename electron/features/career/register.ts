@@ -1,7 +1,7 @@
 import { callCalendarSchema, callCalendarPreferencesSchema, callSchema } from "../../../shared/careerCalls";
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
-import { applyCallOutcomeRules, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
+import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
 import { GenerationSheetProtection } from "./sheetProtection";
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
 import { careerReadiness, assertProfileWritable, profileReadOnly } from "../../../shared/careerReadiness";
@@ -274,7 +274,7 @@ export function registerCareer(
       if (!guest) throw new Error("Choose a profile or enter a profile name.");
       call.profileId = guest.id; call.profileName = guest.name;
     } else delete call.profileName;
-    if (call.outcome === "Scheduled" && Date.parse(call.startsAt) < Date.now()) call.outcome = "Awaiting feedback";
+    call.outcome = callOutcomeAtTime(call);
     if (call.outcome !== "Failed") delete call.autoFailed;
     if (call.applicationId && (!call.jobDescription || !call.jobUrl)) {
       try {

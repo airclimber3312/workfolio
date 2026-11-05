@@ -48,6 +48,27 @@ it("only advances rounds for a newly saved interview, preserving prior results d
   expect(read().find(call => call.id === previous.id)!.outcome).toBe("Awaiting feedback");
 }));
 
+it("enforces time-appropriate outcomes on save, including ongoing calls and exact end boundaries", () => fixture(({ profileId, save, read }) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-01T18:10:00Z"));
+  try {
+    const cases: [string, CareerCall["outcome"], CareerCall["outcome"]][] = [
+      ["2027-01-01T19:00:00Z", "Passed", "Scheduled"],
+      ["2027-01-01T18:00:00Z", "Scheduled", "Scheduled"],
+      ["2027-01-01T18:00:00Z", "Failed", "Scheduled"],
+      ["2027-01-01T17:40:00Z", "Scheduled", "Awaiting feedback"],
+      ["2027-01-01T17:00:00Z", "No show", "No show"],
+      ["2027-01-01T19:00:00Z", "Cancelled", "Cancelled"],
+    ];
+    cases.forEach(([startsAt, outcome, expected], index) => {
+      const call = makeCall(profileId, { company: `Example ${index}`, startsAt, outcome, autoFailed: outcome === "Failed" ? true : undefined });
+      save(call);
+      const stored = read().find(saved => saved.id === call.id)!;
+      expect(stored.outcome).toBe(expected);
+      if (expected !== "Failed") expect(stored.autoFailed).toBeUndefined();
+    });
+  } finally { clock.mockRestore(); }
+}));
+
 it("matches manual rounds by job URL or company and title, and follows explicit next-round ancestry when the title is blank", () => fixture(({ profileId, otherProfileId, seed, save, read }) => {
   const urlRound = makeCall(profileId, { title: "Original title", jobUrl: "https://example.com/jobs/1?utm_source=mail" });
   const differentUrl = makeCall(profileId, { jobUrl: "https://example.com/jobs/2" });
@@ -65,7 +86,8 @@ it("matches manual rounds by job URL or company and title, and follows explicit 
   save(next);
   expect(read().find(call => call.id === blankTitle.id)!.outcome).toBe("Passed");
   expect(read().find(call => call.id === unrelatedBlank.id)!.outcome).toBe("Awaiting feedback");
-  save({ ...next, outcome: "Awaiting feedback" });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-07T19:00:00Z"));
+  try { save({ ...next, outcome: "Awaiting feedback" }); } finally { clock.mockRestore(); }
   save(makeCall(profileId, { title: "", previousCallId: next.id, startsAt: "2027-01-08T18:00:00Z", outcome: "Scheduled" }));
   expect(read().find(call => call.id === next.id)!.outcome).toBe("Passed");
   expect(read().find(call => call.id === otherProfile.id)).toEqual(otherProfile);

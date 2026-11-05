@@ -9,6 +9,16 @@ export const callOutcomeRulesSchema = z.object({
 });
 export type CallOutcomeRules = z.infer<typeof callOutcomeRulesSchema>;
 
+export function callOutcomesAtTime(call: Pick<CareerCall, "startsAt" | "duration">, now = Date.now()): CareerCall["outcome"][] {
+  const ended = Date.parse(call.startsAt) + call.duration * 60000 <= now;
+  return ended ? ["Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"] : ["Scheduled", "Cancelled"];
+}
+
+export function callOutcomeAtTime(call: Pick<CareerCall, "startsAt" | "duration" | "outcome">, now = Date.now()): CareerCall["outcome"] {
+  const allowed = callOutcomesAtTime(call, now);
+  return allowed.includes(call.outcome) ? call.outcome : allowed[0];
+}
+
 /** Advance earlier rounds only when a new round is saved, never when merely opening its dialog. */
 export function passPreviousCallRounds(calls: CareerCall[], next: CareerCall): CareerCall[] {
   if (!["Scheduled", "Awaiting feedback", "Passed"].includes(next.outcome)) return calls;

@@ -3,13 +3,25 @@ import { randomUUID } from "node:crypto";
 import { callCalendarSchema, callSchema } from "../../shared/careerCalls";
 import { profileSchema, applicationSchema } from "../../shared/career";
 import { buildInterviewPrompt, callReminderDue, callReminderKey, callReminderSettingsSchema, defaultInterviewPrompt, getInterviewPrompts } from "../../shared/careerCallReminders";
-import { applyCallOutcomeRules } from "../../shared/careerCallOutcomes";
+import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomesAtTime } from "../../shared/careerCallOutcomes";
 import { interviewReminderPayload, interviewResumeText } from "../../electron/features/career/reminderData";
 import type { CareerRepository } from "../../electron/features/career/repository";
 
 const start = Date.parse("2026-11-03T17:00:00Z");
 const call = () => callSchema.parse({ id: randomUUID(), profileId: randomUUID(), company: "Example", title: "Engineer", stage: "Technical", startsAt: new Date(start).toISOString(), duration: 30, outcome: "Scheduled", timezone: "America/Los_Angeles" });
 const settings = callReminderSettingsSchema.parse({ enabled: true, minutesBefore: 10 });
+
+it("restricts status choices at the interview end time and normalizes outcomes when dates change", () => {
+  const item = call(), end = start + item.duration * 60000;
+  expect(callOutcomesAtTime(item, start - 1)).toEqual(["Scheduled", "Cancelled"]);
+  expect(callOutcomesAtTime(item, end - 1)).toEqual(["Scheduled", "Cancelled"]);
+  expect(callOutcomesAtTime(item, end)).toEqual(["Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"]);
+  for (const outcome of ["Awaiting feedback", "Passed", "Failed", "No show"] as const) expect(callOutcomeAtTime({ ...item, outcome }, start - 1)).toBe("Scheduled");
+  expect(callOutcomeAtTime(item, end)).toBe("Awaiting feedback");
+  expect(callOutcomeAtTime({ ...item, outcome: "Passed" }, end)).toBe("Passed");
+  expect(callOutcomeAtTime({ ...item, outcome: "Cancelled" }, start - 1)).toBe("Cancelled");
+  expect(callOutcomeAtTime({ ...item, outcome: "Cancelled" }, end)).toBe("Cancelled");
+});
 
 it("alerts at the selected lead time, catches a short missed start, and skips expired or cancelled calls", () => {
   const item = call();
