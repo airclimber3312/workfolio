@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { BellRing, BookOpen, Settings2, CalendarDays, ChevronLeft, ChevronRight, Clock3, Globe2, History, Plus, Search, Trash2, Undo2, UsersRound } from "lucide-react";
 import { profileSchema, type CareerApplication, type CareerProfile } from "../../../../shared/career";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
+import { callHasStarted } from "../../../../shared/careerCallOutcomes";
 import { calendarDays, callCalendarSchema, callDateKey, callOutcomes, profileCallColor, type CareerCall, type CallCalendarData } from "../../../../shared/careerCalls";
 import { callTimeLabel, callTimeToIso, callZoneLabel, shiftCallDate, zonedCallInput } from "../../../../shared/careerCallTime";
 import { CallDialog, CallEditor, CallTimezoneDialog } from "./CallDialogs";
@@ -82,7 +83,7 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   };
   const scoped = data.calls.filter(c => job ? c.applicationId === job.id && c.profileId === job.profileId : profileId ? c.profileId === profileId : !hidden.includes(c.profileId));
   const filtered = scoped.filter(c => (!outcome || c.outcome === outcome) && `${c.company} ${c.title} ${c.stage} ${c.notes} ${c.contact} ${c.resumeStack || ""}`.toLowerCase().includes(query.toLowerCase()));
-  const calls = filtered.filter(c => !history || period === "All" || (period === "Past" ? new Date(c.startsAt).getTime() < now.getTime() : new Date(c.startsAt).getTime() >= now.getTime()))
+  const calls = filtered.filter(c => !history || period === "All" || (period === "Past" ? callHasStarted(c, now.getTime()) : !callHasStarted(c, now.getTime())))
     .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
   const selectedVisible = calls.filter(call => selectedCalls.includes(call.id));
   const deleteSelected = async () => {
@@ -106,8 +107,8 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
     if (new Date(current.startsAt).getTime() !== new Date(lastMove.after).getTime()) { setLastMove(undefined); return; }
     if (await run(() => window.desktop.careerSaveCall({ ...current, startsAt: lastMove.before }))) { setLastMove(undefined); callCalendarChanged(); }
   };
-  const past = scoped.filter(c => new Date(c.startsAt).getTime() < now.getTime());
-  const upcoming = scoped.filter(c => new Date(c.startsAt).getTime() >= now.getTime() && c.outcome === "Scheduled");
+  const past = scoped.filter(c => callHasStarted(c, now.getTime()));
+  const upcoming = scoped.filter(c => !callHasStarted(c, now.getTime()) && c.outcome === "Scheduled");
   const passed = scoped.filter(c => c.outcome === "Passed").length;
   const selectedProfile = profiles.find(p => p.id === profileId);
   const week = calendarDays(new Date(anchor + "T12:00:00"), "Week").map(callDateKey);

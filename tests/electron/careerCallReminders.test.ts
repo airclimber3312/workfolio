@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { callCalendarSchema, callSchema } from "../../shared/careerCalls";
 import { profileSchema, applicationSchema } from "../../shared/career";
 import { buildInterviewPrompt, callReminderDue, callReminderKey, callReminderSettingsSchema, defaultInterviewPrompt, getInterviewPrompts } from "../../shared/careerCallReminders";
-import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomesAtTime } from "../../shared/careerCallOutcomes";
+import { applyCallOutcomeRules, callHasStarted, callOutcomeAtTime, callOutcomesAtTime } from "../../shared/careerCallOutcomes";
 import { interviewReminderPayload, interviewResumeText } from "../../electron/features/career/reminderData";
 import type { CareerRepository } from "../../electron/features/career/repository";
 
@@ -11,13 +11,16 @@ const start = Date.parse("2026-11-03T17:00:00Z");
 const call = () => callSchema.parse({ id: randomUUID(), profileId: randomUUID(), company: "Example", title: "Engineer", stage: "Technical", startsAt: new Date(start).toISOString(), duration: 30, outcome: "Scheduled", timezone: "America/Los_Angeles" });
 const settings = callReminderSettingsSchema.parse({ enabled: true, minutesBefore: 10 });
 
-it("restricts status choices at the interview end time and normalizes outcomes when dates change", () => {
-  const item = call(), end = start + item.duration * 60000;
+it.each([15, 30, 60])("restricts status choices at start time for a %s-minute interview and normalizes outcomes when dates change", duration => {
+  const item = { ...call(), duration }, end = start + item.duration * 60000;
+  expect(callHasStarted(item, start - 1)).toBe(false);
+  expect(callHasStarted(item, start)).toBe(true);
   expect(callOutcomesAtTime(item, start - 1)).toEqual(["Scheduled", "Cancelled"]);
-  expect(callOutcomesAtTime(item, end - 1)).toEqual(["Scheduled", "Cancelled"]);
+  expect(callOutcomesAtTime(item, start)).toEqual(["Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"]);
+  expect(callOutcomesAtTime(item, end - 1)).toEqual(["Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"]);
   expect(callOutcomesAtTime(item, end)).toEqual(["Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"]);
   for (const outcome of ["Awaiting feedback", "Passed", "Failed", "No show"] as const) expect(callOutcomeAtTime({ ...item, outcome }, start - 1)).toBe("Scheduled");
-  expect(callOutcomeAtTime(item, end)).toBe("Awaiting feedback");
+  expect(callOutcomeAtTime(item, start)).toBe("Awaiting feedback");
   expect(callOutcomeAtTime({ ...item, outcome: "Passed" }, end)).toBe("Passed");
   expect(callOutcomeAtTime({ ...item, outcome: "Cancelled" }, start - 1)).toBe("Cancelled");
   expect(callOutcomeAtTime({ ...item, outcome: "Cancelled" }, end)).toBe("Cancelled");
@@ -43,6 +46,19 @@ it("honors per-call timing and opt-out, remembers dismissal, and snoozes exactly
   expect(callReminderDue(item, settings, start, { shownAt: start, snoozeUntil: start + 60000 })).toBe(false);
   expect(callReminderDue(item, settings, start + 60000, { shownAt: start, snoozeUntil: start + 60000 })).toBe(true);
   expect(callReminderKey({ ...item, startsAt: new Date(start + 60000).toISOString() }, settings)).not.toBe(callReminderKey(item, settings));
+});
+
+it("preserves start-time reminders and catch-up after automatic feedback transition", () => {
+  const data = callCalendarSchema.parse({ calls: [{ ...call(), reminderMinutes: 0 }] });
+  const item = applyCallOutcomeRules(data, start).calls[0];
+  expect(item.outcome).toBe("Awaiting feedback");
+  expect(callReminderDue(item, settings, start - 1)).toBe(false);
+  expect(callReminderDue(item, settings, start)).toBe(true);
+  expect(callReminderDue(item, settings, start + 4 * 60000)).toBe(true);
+  expect(callReminderDue(item, settings, start + 6 * 60000)).toBe(false);
+  expect(callReminderDue(item, settings, start, { shownAt: start })).toBe(false);
+  for (const outcome of ["Passed", "Failed", "Cancelled", "No show"] as const)
+    expect(callReminderDue({ ...item, outcome }, settings, start)).toBe(false);
 });
 
 it("expands public profile, job and interview variables literally without evaluating prompt content", () => {
@@ -86,11 +102,11 @@ it("supports named prompts, per-interview selection, and the supplied resume-bas
   expect(interviewResumeText("<p>Hello &amp; welcome</p>")).toBe("Hello & welcome");
 });
 
-it("moves ended calls to feedback, automatically fails overdue feedback, and preserves explicit results", () => {
+it("moves calls to feedback at start time, automatically fails overdue feedback, and preserves explicit results", () => {
   const item = call();
   const data = callCalendarSchema.parse({ calls: [item, { ...item, id: randomUUID(), outcome: "Passed" }, { ...item, id: randomUUID(), outcome: "Cancelled" }] });
-  expect(applyCallOutcomeRules(data, start + 29 * 60000)).toBe(data);
-  const ended = applyCallOutcomeRules(data, start + 30 * 60000);
+  expect(applyCallOutcomeRules(data, start - 1)).toBe(data);
+  const ended = applyCallOutcomeRules(data, start);
   expect(ended.calls[0].outcome).toBe("Awaiting feedback");
   const beforeDeadline = applyCallOutcomeRules(ended, start + 30 * 60000 + 7 * 86400000 - 1);
   expect(beforeDeadline.calls[0].outcome).toBe("Awaiting feedback");
@@ -108,5 +124,6 @@ it("allows configurable waiting periods and global or per-call automation opt-ou
   expect(result.calls[1].outcome).toBe("Awaiting feedback");
   expect(applyCallOutcomeRules({ ...data, outcomeRules: { ...data.outcomeRules, autoFail: false } }, start + 30 * 60000 + 9 * 86400000).calls[0].outcome).toBe("Awaiting feedback");
   const manual = callCalendarSchema.parse({ calls: [call()], outcomeRules: { awaitFeedbackAfterEnd: false, autoFail: false } });
+  expect(applyCallOutcomeRules(manual, start)).toBe(manual);
   expect(applyCallOutcomeRules(manual, start + 10 * 86400000)).toBe(manual);
 });

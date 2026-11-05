@@ -66,7 +66,7 @@ export function createInterviewReminders(options: {
     try {
       const snapshot = await options.snapshot();
       if (destroyed || options.paused()) return;
-      if (current && (!snapshot.settings.enabled || !snapshot.calls.some(call => call.id === current?.payload.call.id && call.outcome === "Scheduled" && call.reminderMinutes !== null && callReminderKey(call, snapshot.settings) === current.key && Date.parse(call.startsAt) + call.duration * 60000 > Date.now()))) {
+      if (current && (!snapshot.settings.enabled || !snapshot.calls.some(call => call.id === current?.payload.call.id && ["Scheduled", "Awaiting feedback"].includes(call.outcome) && call.reminderMinutes !== null && callReminderKey(call, snapshot.settings) === current.key && Date.parse(call.startsAt) + call.duration * 60000 > Date.now()))) {
         current = undefined; popup?.hide();
       }
       if (current || !snapshot.settings.enabled) return;

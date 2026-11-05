@@ -57,8 +57,10 @@ export function callReminderKey(call: CareerCall, settings: CallReminderSettings
 }
 
 export function callReminderDue(call: CareerCall, settings: CallReminderSettings, now: number, receipt?: CallReminderReceipt) {
-  if (!settings.enabled || call.outcome !== "Scheduled" || call.reminderMinutes === null) return false;
   const start = Date.parse(call.startsAt), end = start + call.duration * 60000;
+  // Start-time outcome maintenance must not swallow a zero-minute reminder or
+  // the existing five-minute catch-up window after an app restart.
+  if (!settings.enabled || !(call.outcome === "Scheduled" || call.outcome === "Awaiting feedback" && now >= start) || call.reminderMinutes === null) return false;
   if (now >= end || receipt?.dismissed) return false;
   if (receipt) return receipt.snoozeUntil !== undefined && now >= receipt.snoozeUntil;
   const lead = call.reminderMinutes ?? settings.minutesBefore;

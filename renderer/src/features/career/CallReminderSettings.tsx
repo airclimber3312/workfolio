@@ -34,7 +34,7 @@ export function CallOutcomeRulesDialog({ initial, onSave, onClose }: {
   };
   return <CallDialog title="Outcome rules" subtitle="Control how interviews progress after their scheduled time." busy={busy} onClose={onClose}>
     <div className="call-dialog-body"><fieldset className="call-reminder-fields" disabled={busy}>
-      <label className="call-inline-check"><input type="checkbox" checked={value.awaitFeedbackAfterEnd} onChange={e => setValue({ ...value, awaitFeedbackAfterEnd: e.target.checked })}/><span>Mark ended interviews as awaiting feedback</span></label>
+      <label className="call-inline-check"><input type="checkbox" checked={value.awaitFeedbackAfterEnd} onChange={e => setValue({ ...value, awaitFeedbackAfterEnd: e.target.checked })}/><span>Mark interviews as awaiting feedback when their start time passes</span></label>
       <label className="call-inline-check"><input type="checkbox" checked={value.autoFail} onChange={e => setValue({ ...value, autoFail: e.target.checked })}/><span>Automatically fail calls with no feedback</span></label>
       <label className="call-reminder-lead">Wait after the interview (days)<input type="number" min={1} max={365} value={value.feedbackDays} onChange={e => setValue({ ...value, feedbackDays: Number(e.target.value) })}/></label>
       <p className="call-help">Only scheduled and awaiting-feedback calls are updated. Override automatic failure per call. Rules catch up when Workfolio reopens.</p>

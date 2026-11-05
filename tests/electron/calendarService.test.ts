@@ -16,7 +16,7 @@ it("reads profiles and displays maintained calendar outcomes while a sheet trans
   let locked = false;
   try {
     const profile = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "Candidate", createdAt: 1, updatedAt: 1 }));
-    const call = callSchema.parse({ id: randomUUID(), profileId: profile.id, company: "Example", stage: "HR", startsAt: new Date(Date.now() - 3600000).toISOString(), duration: 30, outcome: "Scheduled" });
+    const call = callSchema.parse({ id: randomUUID(), profileId: profile.id, company: "Example", stage: "HR", startsAt: new Date(Date.now() - 60000).toISOString(), duration: 30, outcome: "Scheduled" });
     db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?)").run(JSON.stringify(callCalendarSchema.parse({ calls: [call] })));
     const secret = vi.spyOn(repo, "secret").mockImplementation(() => { throw new Error("Calendar must not load credentials"); });
     registerInterviewCalendar((key, handler) => handlers.set(key, handler), db, repo);

@@ -48,13 +48,15 @@ it("only advances rounds for a newly saved interview, preserving prior results d
   expect(read().find(call => call.id === previous.id)!.outcome).toBe("Awaiting feedback");
 }));
 
-it("enforces time-appropriate outcomes on save, including ongoing calls and exact end boundaries", () => fixture(({ profileId, save, read }) => {
+it("enforces time-appropriate outcomes on save, including ongoing calls and exact start boundaries", () => fixture(({ profileId, save, read }) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-01T18:10:00Z"));
   try {
     const cases: [string, CareerCall["outcome"], CareerCall["outcome"]][] = [
       ["2027-01-01T19:00:00Z", "Passed", "Scheduled"],
-      ["2027-01-01T18:00:00Z", "Scheduled", "Scheduled"],
-      ["2027-01-01T18:00:00Z", "Failed", "Scheduled"],
+      ["2027-01-01T18:10:00.001Z", "Passed", "Scheduled"],
+      ["2027-01-01T18:10:00Z", "Scheduled", "Awaiting feedback"],
+      ["2027-01-01T18:00:00Z", "Scheduled", "Awaiting feedback"],
+      ["2027-01-01T18:00:00Z", "Failed", "Failed"],
       ["2027-01-01T17:40:00Z", "Scheduled", "Awaiting feedback"],
       ["2027-01-01T17:00:00Z", "No show", "No show"],
       ["2027-01-01T19:00:00Z", "Cancelled", "Cancelled"],

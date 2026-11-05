@@ -3,15 +3,17 @@ import type { CallCalendarData, CareerCall } from "./careerCalls";
 import { normalizedJobUrl } from "./careerRules";
 
 export const callOutcomeRulesSchema = z.object({
+  // Keep the saved preference key for compatibility; the cutoff is now start time.
   awaitFeedbackAfterEnd: z.boolean().default(true),
   autoFail: z.boolean().default(true),
   feedbackDays: z.number().int().min(1).max(365).default(7),
 });
 export type CallOutcomeRules = z.infer<typeof callOutcomeRulesSchema>;
 
+export const callHasStarted = (call: Pick<CareerCall, "startsAt">, now = Date.now()) => Date.parse(call.startsAt) <= now;
+
 export function callOutcomesAtTime(call: Pick<CareerCall, "startsAt" | "duration">, now = Date.now()): CareerCall["outcome"][] {
-  const ended = Date.parse(call.startsAt) + call.duration * 60000 <= now;
-  return ended ? ["Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"] : ["Scheduled", "Cancelled"];
+  return callHasStarted(call, now) ? ["Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"] : ["Scheduled", "Cancelled"];
 }
 
 export function callOutcomeAtTime(call: Pick<CareerCall, "startsAt" | "duration" | "outcome">, now = Date.now()): CareerCall["outcome"] {
@@ -50,7 +52,7 @@ export function applyCallOutcomeRules(data: CallCalendarData, now: number): Call
   const calls = data.calls.map(original => {
     let call = original;
     const end = Date.parse(call.startsAt) + call.duration * 60000;
-    if (call.outcome === "Scheduled" && end <= now && data.outcomeRules.awaitFeedbackAfterEnd) call = { ...call, outcome: "Awaiting feedback" };
+    if (call.outcome === "Scheduled" && callHasStarted(call, now) && data.outcomeRules.awaitFeedbackAfterEnd) call = { ...call, outcome: "Awaiting feedback" };
     if (call.outcome === "Awaiting feedback" && (call.autoFail ?? data.outcomeRules.autoFail) && end + data.outcomeRules.feedbackDays * 86400000 <= now) call = { ...call, outcome: "Failed", autoFailed: true };
     if (call !== original) changed = true;
     return call;
