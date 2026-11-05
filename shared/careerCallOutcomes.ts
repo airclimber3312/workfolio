@@ -28,7 +28,7 @@ export function passPreviousCallRounds(calls: CareerCall[], next: CareerCall): C
     return ancestors.has(call.id) || !!text(next.title) && text(call.title) === text(next.title);
   };
   return calls.map(call => {
-    if (call.id === next.id || Date.parse(call.startsAt) >= Date.parse(next.startsAt) || !sameJob(call) || ["Passed", "Cancelled", "No show"].includes(call.outcome)) return call;
+    if (call.outcome !== "Awaiting feedback" || call.id === next.id || Date.parse(call.startsAt) >= Date.parse(next.startsAt) || !sameJob(call)) return call;
     const passed: CareerCall = { ...call, outcome: "Passed" };
     delete passed.autoFailed;
     return passed;

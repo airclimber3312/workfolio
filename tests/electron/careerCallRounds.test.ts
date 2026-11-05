@@ -25,15 +25,15 @@ function fixture(run: (value: { profileId: string; otherProfileId: string; jobId
 }
 const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
 
-it("passes all earlier rounds for the linked job on save, clears automatic failure, and isolates other jobs, profiles and future calls", () => fixture(({ profileId, otherProfileId, jobId, otherJobId, seed, save, read }) => {
-  const previous = ["Scheduled", "Awaiting feedback", "Failed", "Cancelled", "No show"].map(outcome => makeCall(profileId, { applicationId: jobId, outcome: outcome as CareerCall["outcome"], autoFailed: outcome === "Failed" ? true : undefined }));
+it("passes only earlier awaiting-feedback rounds and preserves every other status, job, profile and future call", () => fixture(({ profileId, otherProfileId, jobId, otherJobId, seed, save, read }) => {
+  const previous = ["Scheduled", "Awaiting feedback", "Failed", "Cancelled", "No show", "Passed"].map(outcome => makeCall(profileId, { applicationId: jobId, outcome: outcome as CareerCall["outcome"], autoFailed: outcome === "Failed" ? true : undefined }));
   const unrelated = [makeCall(profileId, { applicationId: otherJobId }), makeCall(otherProfileId), makeCall(profileId, { applicationId: jobId, startsAt: "2027-02-01T18:00:00Z", outcome: "Scheduled" })];
   seed([...previous, ...unrelated]);
   const next = makeCall(profileId, { applicationId: jobId, stage: "Technical", startsAt: "2027-01-05T18:00:00Z", outcome: "Scheduled" });
   save(next);
   const calls = read();
-  expect(previous.map(call => calls.find(saved => saved.id === call.id)!.outcome)).toEqual(["Passed", "Passed", "Passed", "Cancelled", "No show"]);
-  expect(calls.find(call => call.id === previous[2].id)!.autoFailed).toBeUndefined();
+  expect(previous.map(call => calls.find(saved => saved.id === call.id)!.outcome)).toEqual(["Scheduled", "Passed", "Failed", "Cancelled", "No show", "Passed"]);
+  for (const call of previous.filter(call => call.outcome !== "Awaiting feedback")) expect(calls.find(saved => saved.id === call.id)).toEqual(call);
   for (const call of unrelated) expect(calls.find(saved => saved.id === call.id)).toEqual(call);
   expect(calls.find(call => call.id === next.id)!.outcome).toBe("Scheduled");
 }));
@@ -65,6 +65,7 @@ it("matches manual rounds by job URL or company and title, and follows explicit 
   save(next);
   expect(read().find(call => call.id === blankTitle.id)!.outcome).toBe("Passed");
   expect(read().find(call => call.id === unrelatedBlank.id)!.outcome).toBe("Awaiting feedback");
+  save({ ...next, outcome: "Awaiting feedback" });
   save(makeCall(profileId, { title: "", previousCallId: next.id, startsAt: "2027-01-08T18:00:00Z", outcome: "Scheduled" }));
   expect(read().find(call => call.id === next.id)!.outcome).toBe("Passed");
   expect(read().find(call => call.id === otherProfile.id)).toEqual(otherProfile);
