@@ -5,6 +5,7 @@ import { callCalendarSchema, callCalendarPreferencesSchema, callSchema } from ".
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
 import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
+import { canScheduleNextRound } from "../../../shared/careerInterviewFlow";
 
 type Handle = (channel: string, callback: (...args: any[]) => unknown) => void;
 export const calendarReadChannels = new Set(["career:calls:profiles", "career:calls:read", "career:calls:job-context", "career:calls:reminder-snapshot", "career:calls:reminder-payload"]);
@@ -99,6 +100,11 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
     const call = callSchema.parse(input);
     const data = readCallCalendar();
     const existing = data.calls.find(c => c.id === call.id);
+    if (call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
+      const previous = data.calls.find(item => item.id === call.previousCallId);
+      if (!previous || previous.profileId !== call.profileId) throw new Error("Choose a previous round from the same profile.");
+      if (!canScheduleNextRound(previous)) throw new Error("A next round cannot be scheduled after a Failed or No show call. Update the previous outcome first.");
+    }
     if (existing?.applicationId && existing.profileId !== call.profileId) throw new Error("The profile is set by the linked job. Only manually added interviews can move to another profile.");
     const careerProfile = repo.profiles().find(profile => profile.id === call.profileId);
     if (!careerProfile) {

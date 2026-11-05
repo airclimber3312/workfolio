@@ -1,3 +1,4 @@
+import { SearchInput } from "../../components/SearchInput";
 import { matchesSearch } from "../../../../shared/search";
 import { useEffect, useId, useState } from "react";
 
@@ -34,7 +35,7 @@ export function ModelCombobox({
   };
   return (
     <div className="career-model-combobox">
-      <input
+      <SearchInput
         aria-label={label}
         role="combobox"
         aria-autocomplete="list"

@@ -5,6 +5,7 @@ import type { CareerProfile } from "../../../../shared/career";
 import { interviewStages, type CareerCall, type CallCalendarPreferences } from "../../../../shared/careerCalls";
 import { getInterviewPrompts, type CallReminderSettings } from "../../../../shared/careerCallReminders";
 import { callOutcomeAtTime, callOutcomesAtTime, type CallOutcomeRules } from "../../../../shared/careerCallOutcomes";
+import { canScheduleNextRound } from "../../../../shared/careerInterviewFlow";
 import { callTimeCandidates, callTimeLabel, callTimeToIso, callZoneLabel, zonedCallInput } from "../../../../shared/careerCallTime";
 import { commonProfileTimezones, otherProfileTimezones } from "../../../../shared/careerTimezones";
 import { interviewClipboardValues, parseInterviewClipboard, type InterviewClipboardContext } from "../../../../shared/careerInterviewClipboard";
@@ -68,13 +69,14 @@ export function CallTimezoneDialog({ zones, labels, busy, error, onSave, onClose
   </CallDialog>;
 }
 
-export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onDelete, onNext, onClose }: {
+export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onDelete, onNext, onClose, hasNextRound = false, onFlow }: {
   initial: CareerCall; existing: boolean; profiles: CareerProfile[]; defaultZone: string;
   reminders: CallReminderSettings;
   outcomeRules: CallOutcomeRules;
   clipboardContext?: InterviewClipboardContext;
   onSave: (call: CareerCall) => Promise<void>; onDelete: (id: string) => Promise<void>;
   onNext: (call: CareerCall) => void; onClose: () => void;
+  hasNextRound?: boolean; onFlow?: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
   const [clock, setClock] = useState(Date.now);
@@ -182,7 +184,7 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
         {importMessage && <p className="call-full-field call-help" role="status">{importMessage}</p>}
         {!existing && ["Scheduled", "Awaiting feedback", "Passed"].includes(outcome) && <p className="call-full-field call-help">Saving this interview marks earlier rounds for the same job as Passed only if they are awaiting feedback.</p>}
         <label>Profile name<input aria-label="Interview profile" required maxLength={500} list="call-profile-names" readOnly={!!initial.applicationId} disabled={contextLoading} title={initial.applicationId ? "Profile is set by the linked job." : "Choose an existing profile or type another name."} placeholder="Choose a profile or type a name" value={profileInput} onChange={e => changeProfile(e.target.value)}/><datalist id="call-profile-names">{profiles.map(profile => <option key={profile.id} value={profile.label || profile.preferredName || profile.name}/>)}</datalist></label>
-        <label>Interview stage<input required list="call-interview-stages" maxLength={100} value={draft.stage} onChange={e => setDraft({ ...draft, stage: e.target.value })}/><datalist id="call-interview-stages">{interviewStages.map(s => <option key={s} value={s}/>)}</datalist></label>
+        <label>Interview type<input required list="call-interview-stages" placeholder="Choose or enter a type" maxLength={100} value={draft.stage} onChange={e => setDraft({ ...draft, stage: e.target.value })}/><datalist id="call-interview-stages">{interviewStages.map(s => <option key={s} value={s}/>)}</datalist></label>
         <label>Company<input required maxLength={500} value={draft.company} onChange={e => setDraft({ ...draft, company: e.target.value })}/></label>
         <label>Job title<input maxLength={500} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })}/></label>
         <label className="call-full-field">Resume stack<input aria-label="Resume stack" list="call-resume-stacks" maxLength={500} placeholder="React, Java, .NET..." value={draft.resumeStack || ""} onChange={e => changeContext("resumeStack", e.target.value)}/><datalist id="call-resume-stacks">{[...new Set(profiles.find(profile => profile.id === draft.profileId)?.resumeTypes || [])].map(stack => <option key={stack} value={stack}/>)}</datalist></label>
@@ -216,7 +218,8 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
       {error && <p role="alert" className="call-error">{error}</p>}
       <footer className="call-dialog-actions">
         {existing && <button type="button" className="call-danger-button" disabled={busy} onClick={() => { if (window.confirm("Delete this call from history and the calendar?")) void perform(() => onDelete(initial.id)); }}><Trash2 size={14}/>Delete call</button>}
-        {existing && <button type="button" disabled={busy} onClick={() => onNext(initial)}>Next round</button>}
+        {existing && onFlow && <button type="button" disabled={busy} onClick={onFlow}>View flow</button>}
+        {existing && !hasNextRound && canScheduleNextRound(initial) && canScheduleNextRound(draft) && <button type="button" disabled={busy} onClick={() => onNext(initial)}>Next round</button>}
         <span/>
         <button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy || contextLoading || !candidates.length} className="primary">{busy ? "Saving..." : pastSchedule ? "Save past call" : "Save interview"}</button>
       </footer>

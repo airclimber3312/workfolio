@@ -1,3 +1,4 @@
+import { SearchInput } from "../../components/SearchInput";
 import { matchesSearch } from "../../../../shared/search";
 import { useState } from "react";
 import { ArrowUp, ArrowDown, Trash2 } from "lucide-react";
@@ -68,7 +69,7 @@ export function ProfileFieldSetup({
         </label>
         <label>
           Find a field
-          <input
+          <SearchInput
             aria-label="Find profile field definitions"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

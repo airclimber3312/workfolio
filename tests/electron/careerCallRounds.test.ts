@@ -25,6 +25,22 @@ function fixture(run: (value: { profileId: string; otherProfileId: string; jobId
 }
 const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
 
+it.each(["Failed", "No show"] as const)("rejects a new linked round after %s while keeping existing history editable", outcome => fixture(({ profileId, seed, save, read }) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-02T18:00:00Z"));
+  try {
+    const previous = makeCall(profileId, { outcome });
+    const next = makeCall(profileId, { previousCallId: previous.id, startsAt: "2027-01-03T18:00:00Z", outcome: "Scheduled" });
+    seed([previous]);
+    expect(() => save(next)).toThrow("A next round cannot be scheduled");
+    expect(read()).toHaveLength(1);
+    seed([previous, next]);
+    expect(() => save({ ...next, notes: "Correct existing history" })).not.toThrow();
+    expect(read().find(call => call.id === next.id)?.notes).toBe("Correct existing history");
+    save({ ...previous, outcome: "Passed" });
+    expect(() => save({ ...next, id: randomUUID() })).not.toThrow();
+  } finally { clock.mockRestore(); }
+}));
+
 it("passes only earlier awaiting-feedback rounds and preserves every other status, job, profile and future call", () => fixture(({ profileId, otherProfileId, jobId, otherJobId, seed, save, read }) => {
   const previous = ["Scheduled", "Awaiting feedback", "Failed", "Cancelled", "No show", "Passed"].map(outcome => makeCall(profileId, { applicationId: jobId, outcome: outcome as CareerCall["outcome"], autoFailed: outcome === "Failed" ? true : undefined }));
   const unrelated = [makeCall(profileId, { applicationId: otherJobId }), makeCall(otherProfileId), makeCall(profileId, { applicationId: jobId, startsAt: "2027-02-01T18:00:00Z", outcome: "Scheduled" })];

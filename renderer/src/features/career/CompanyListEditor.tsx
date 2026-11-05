@@ -1,3 +1,4 @@
+import { SearchInput } from "../../components/SearchInput";
 import { matchesSearch } from "../../../../shared/search";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Download, Plus, Upload, X } from "lucide-react";
@@ -122,7 +123,7 @@ export function CompanyListEditor({
           {query.trim() ? `${matches.length} of ${items.length}` : items.length}
         </span>
       </div>
-      <input
+      <SearchInput
         type="search"
         aria-label={"Search " + name}
         placeholder="Search companies..."

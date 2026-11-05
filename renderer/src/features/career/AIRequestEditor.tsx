@@ -1,3 +1,4 @@
+import { SearchInput } from "../../components/SearchInput";
 import { matchesSearch } from "../../../../shared/search";
 import { useState } from "react";
 import type { CareerProfile } from "../../../../shared/career";
@@ -39,7 +40,7 @@ export function AIRequestEditor({
       </p>
       <label>
         Find available variables
-        <input
+        <SearchInput
           aria-label="Find AI input variables"
           value={query}
           onChange={(e) => setQuery(e.target.value)}

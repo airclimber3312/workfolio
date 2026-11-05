@@ -9,7 +9,7 @@ export const callCalendarPreferencesSchema = z.object({
 });
 export type CallCalendarPreferences = z.infer<typeof callCalendarPreferencesSchema>;
 export const callOutcomes = ["Scheduled", "Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"] as const;
-export const interviewStages = ["Intro", "Recruiter", "HR", "Assessment", "Technical", "System design", "Hiring manager", "Final", "Reference", "Offer"];
+export const interviewStages = ["Intro", "Recruiter", "HR", "Assessment", "Technical", "System design", "Culture", "Behavioral", "Hiring manager", "Final", "Reference", "Offer"];
 export const callSchema = z.object({
   id: z.string().uuid(), profileId: z.string().uuid(), applicationId: z.string().uuid().optional(),
   profileName: z.string().trim().min(1).max(500).optional(),

@@ -1,3 +1,4 @@
+import { SearchInput } from "../../components/SearchInput";
 import { useEffect, useRef, useState } from "react";
 import type { CareerProfile } from "../../../../shared/career";
 import { matchesSearch } from "../../../../shared/search";
@@ -55,7 +56,7 @@ export function ProfileLinkFilter({
         role="group"
         aria-label="Profiles shown in Links"
       >
-        <input
+        <SearchInput
           type="search"
           aria-label="Search link profiles"
           placeholder="Find profiles"

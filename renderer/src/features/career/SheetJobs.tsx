@@ -1,3 +1,4 @@
+import { SearchInput } from "../../components/SearchInput";
 import { CallDialog } from "./CallDialogs";
 import { type CareerCall } from "../../../../shared/careerCalls";
 import { CallCalendar } from "./CallCalendar";
@@ -711,7 +712,7 @@ export function SheetJobs({
           <div className="career-search-field">
             <label className="career-search-filter">
               Search jobs
-              <input
+              <SearchInput
                 aria-label="Search Google Sheet jobs"
                 value={query}
                 disabled={busy}
