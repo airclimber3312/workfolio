@@ -10,9 +10,10 @@ export function InterviewWorkspace() {
   useEffect(() => {
     let alive = true;
     setError("");
-    // This snapshot reads local profile metadata; it does not sync Sheets.
-    void window.desktop.careerSnapshot(undefined, { includeApplications: false }).then(value => {
-      if (alive) setProfiles(value.profiles);
+    if (typeof window.desktop.careerInterviewProfiles !== "function") { setError("Restart Workfolio to load the independent calendar service."); return; }
+    // Calendar profiles use their local service, independently of Sheets and AI.
+    void window.desktop.careerInterviewProfiles().then(value => {
+      if (alive) setProfiles(value);
     }).catch(e => { if (alive) setError(e.message); });
     return () => { alive = false; };
   }, [attempt]);

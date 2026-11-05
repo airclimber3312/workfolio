@@ -1736,7 +1736,57 @@ it.each([true, false])("finishes aggressive workflow retries for one profile bef
   } finally { finish(); await vi.runAllTimersAsync(); vi.useRealTimers(); f.close(); }
 });
 
-it("holds protection during aggressive backoff and unlocks safely on cancellation without starting another profile", async () => {
+it.each([
+  { stage: "protection", aggressive: false, failures: 1 },
+  { stage: "refresh", aggressive: false, failures: 1 },
+  { stage: "protection", aggressive: true, failures: 5 },
+  { stage: "refresh", aggressive: true, failures: 5 },
+])("retries workflow startup $stage failures without skipping a profile (aggressive=$aggressive)", async ({ stage, aggressive, failures }) => {
+  vi.useFakeTimers();
+  const f = fixture(), events: string[] = [], held = new Set<string>();
+  let attempts = 0;
+  try {
+    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true, generationConcurrency: 2 });
+    const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
+    f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
+    const failStartup = (id: string, step: string) => {
+      if (id === f.profile.id && stage === step && ++attempts <= failures)
+        throw new TypeError("fetch failed");
+    };
+    const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(),
+      protectGeneration: async id => {
+        // The remote lock may have succeeded even if its response was lost.
+        held.add(id);
+        failStartup(id, "protection");
+      },
+      releaseProtection: async id => { events.push("unlock:" + id); held.delete(id); },
+      sync: async id => { events.push("sync:" + id); failStartup(id, "refresh"); },
+      salary: async id => { events.push("salary:" + id); },
+      generate: async id => { events.push("documents:" + id); return {}; },
+      generationResults: async id => { events.push("results:" + id); },
+      reconcile: async id => { events.push("verify:" + id); },
+    });
+    f.handlers.get("career:batch:start")!("workflow", [f.profile.id, second.id], undefined, { aggressive });
+    await vi.runAllTimersAsync();
+    expect(attempts).toBeGreaterThan(failures);
+    expect(batch.running()).toBe(false);
+    const tasks = f.handlers.get("career:batch:snapshot")!().tasks;
+    for (const id of [f.profile.id, second.id]) {
+      expect(tasks.filter((task: any) => task.profileId === id).map((task: any) => [task.action, task.state]))
+        .toEqual([["workflow", "Done"], ["salary", "Done"], ["tailor", "Done"]]);
+      expect(events.filter(event => event === "salary:" + id)).toHaveLength(1);
+      expect(events.filter(event => event === "documents:" + id)).toHaveLength(1);
+      expect(events.filter(event => event === "unlock:" + id)).toHaveLength(1);
+    }
+    const unlock = events.indexOf("unlock:" + f.profile.id);
+    expect(unlock).toBeGreaterThan(events.indexOf("verify:" + f.profile.id));
+    expect(events.indexOf("sync:" + second.id)).toBeGreaterThan(unlock);
+    expect(held.size).toBe(0);
+  } finally { f.handlers.get("career:batch:cancel")?.(); await vi.runAllTimersAsync(); vi.useRealTimers(); f.close(); }
+});
+
+it.each(["salary", "workflow"])("holds protection during aggressive %s backoff and unlocks safely on cancellation without starting another profile", async failureStage => {
   vi.useFakeTimers();
   const f = fixture(), held = new Set<string>(), events: string[] = [];
   let attempts = 0;
@@ -1748,8 +1798,13 @@ it("holds protection during aggressive backoff and unlocks safely on cancellatio
       unlocked: () => {}, locked: async (_id, fn) => fn(),
       protectGeneration: async id => { held.add(id); },
       releaseProtection: async id => { events.push("unlock:" + id); held.delete(id); },
-      sync: async id => { events.push("sync:" + id); },
-      generate: async () => ({}), salary: async () => { attempts++; throw Object.assign(new Error("HTTP 502"), { status: 502 }); },
+      sync: async id => {
+        events.push("sync:" + id);
+        if (failureStage === "workflow") { attempts++; throw new TypeError("fetch failed"); }
+      },
+      generate: async () => ({}), salary: async () => {
+        if (failureStage === "salary") { attempts++; throw Object.assign(new Error("HTTP 502"), { status: 502 }); }
+      },
     });
     f.handlers.get("career:batch:start")!("workflow", [f.profile.id, second.id], undefined, { aggressive: true });
     await vi.waitFor(() => expect(f.handlers.get("career:batch:snapshot")!().tasks.some((task: any) => task.retryCycle === 1)).toBe(true), { timeout: 20000, interval: 50 });

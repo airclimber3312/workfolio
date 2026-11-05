@@ -522,6 +522,7 @@ export interface CareerFormattingUpdate {
   updatedAt: number;
 }
 export interface CareerAPI {
+  careerInterviewProfiles(): Promise<CareerProfile[]>;
   careerCallCalendar(): Promise<import("./careerCalls").CallCalendarData>;
   careerSaveCall(value: import("./careerCalls").CareerCall): Promise<void>;
   careerInterviewJobContext(profileId: string, applicationId: string): Promise<import("./careerCalls").InterviewJobContext>;

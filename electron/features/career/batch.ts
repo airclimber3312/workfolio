@@ -684,10 +684,6 @@ export function registerCareerBatch(
                 try {
                   assertProfileWritable(repo.profile(t.profileId));
                   if (["salary", "tailor", "workflow"].includes(t.action)) protectingProfiles.add(t.profileId);
-                  if (["salary", "tailor", "workflow"].includes(t.action) && ops.protectGeneration && repo.config().lockSheetsDuringGeneration) {
-                    progress("Checking Google Sheet protection");
-                    await ops.protectGeneration(t.profileId);
-                  }
                   const retryable = ["salary", "tailor", "workflow"].includes(
                     t.action,
                   );
@@ -699,6 +695,11 @@ export function registerCareerBatch(
                     t.attempt = attempt;
                     persist();
                     try {
+                      context.signal.throwIfAborted();
+                      if (["salary", "tailor", "workflow"].includes(t.action) && ops.protectGeneration && repo.config().lockSheetsDuringGeneration) {
+                        progress("Checking Google Sheet protection");
+                        await ops.protectGeneration(t.profileId);
+                      }
                       context.logResponse = (body, status) =>
                         ops.responseLogger?.(
                           t.profileId,
@@ -1029,12 +1030,16 @@ export function registerCareerBatch(
             task.retryableFailure &&
             task.state === "Error" &&
             (!profileScope || task.profileId === profileScope) &&
-            ["salary", "tailor"].includes(task.action),
+            (["salary", "tailor"].includes(task.action) ||
+              (task.action === "workflow" && !preparedWorkflows.has(task.id))),
         );
         if (!profileScope && !cancelled && repeat.length) await cleanupWorkflows(false);
         const liveByProfile = new Map<string, Set<string>>();
         repeat = repeat.filter((task) => {
           if (failedCleanup.has(task.profileId)) return false;
+          // A startup failure has no application ID yet. Retry protection and
+          // refresh before releasing this profile or starting the next one.
+          if (task.action === "workflow") return true;
           if (!liveByProfile.has(task.profileId))
             liveByProfile.set(
               task.profileId,

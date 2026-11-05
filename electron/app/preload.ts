@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DesktopAPI } from "../../shared/api";
 
 const api: DesktopAPI = {
+  careerInterviewProfiles: () => ipcRenderer.invoke("career:calls:profiles"),
   careerCallCalendar: () => ipcRenderer.invoke("career:calls:read"),
   careerSaveCall: value => ipcRenderer.invoke("career:calls:save", value),
   careerInterviewJobContext: (profile, application) => ipcRenderer.invoke("career:calls:job-context", profile, application),

@@ -6,6 +6,7 @@ import { osCipher, CareerRepository } from "./repository";
 import { readCareerClipboard, writeCareerClipboard } from "./workerHost";
 import { printDocument } from "./documents";
 import { ProfileDocuments } from "./profileDocuments";
+import { registerCalendarWorker } from "./calendarWorkerService";
 
 /** Profile I/O, parsing, cache transactions and AI orchestration never execute on Electron's UI thread. */
 export async function registerCareerWorker(
@@ -116,7 +117,7 @@ export async function registerCareerWorker(
         if (message.type === "ready") {
           ready = true;
           for (const name of message.channels)
-            if (!channels.has(name)) {
+            if (!name.startsWith("career:calls:") && !channels.has(name)) {
               channels.add(name);
               handle(name, (...args) => invoke(name, args));
             }
@@ -173,23 +174,25 @@ export async function registerCareerWorker(
         }
       });
     });
-  await start();
+  const calendar = await registerCalendarWorker(handle, db.root);
+  try { await start(); } catch (error) { await calendar.close(); throw error; }
   return {
-    reminderSnapshot: (): Promise<import("../../../shared/careerCallReminders").CallReminderSnapshot> => invoke("career:calls:reminder-snapshot", []),
-    reminderPayload: (id?: string): Promise<import("../../../shared/careerCallReminders").CallReminderPayload> => invoke("career:calls:reminder-payload", [id]),
-    busy: () => running || pending.size > 0,
+    reminderSnapshot: (): Promise<import("../../../shared/careerCallReminders").CallReminderSnapshot> => calendar.invoke("career:calls:reminder-snapshot", []),
+    reminderPayload: (id?: string): Promise<import("../../../shared/careerCallReminders").CallReminderPayload> => calendar.invoke("career:calls:reminder-payload", [id]),
+    busy: () => running || pending.size > 0 || calendar.busy(),
     profileDocumentResponse: (request: Request) =>
       profileDocuments.response(request),
     close: async () => {
       closed = true;
       fail(new Error("Profile service closed."));
-      await worker.terminate();
+      await Promise.all([worker.terminate(), calendar.close()]);
     },
     reload: async () => {
       fail(new Error("Profile service reloaded."));
       const old = worker;
       worker = null as any;
       await old.terminate();
+      await calendar.reload();
       await start();
     },
   };
