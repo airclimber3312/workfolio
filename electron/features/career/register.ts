@@ -1,7 +1,7 @@
 import { callCalendarSchema, callCalendarPreferencesSchema, callSchema } from "../../../shared/careerCalls";
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
-import { applyCallOutcomeRules, callOutcomeRulesSchema } from "../../../shared/careerCallOutcomes";
+import { applyCallOutcomeRules, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
 import { GenerationSheetProtection } from "./sheetProtection";
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
 import { careerReadiness, assertProfileWritable, profileReadOnly } from "../../../shared/careerReadiness";
@@ -288,7 +288,8 @@ export function registerCareer(
       call.resumeText ||= context.resumeText; call.resumeUrl ||= context.resumeUrl; call.salaryExpectation ||= context.salaryExpectation;
       call.resumeStack ??= context.resumeStack;
     }
-    writeCallCalendar({...data, calls: [...data.calls.filter(c => c.id !== call.id), call]});
+    const previousRounds = existing ? data.calls : passPreviousCallRounds(data.calls, call);
+    writeCallCalendar({...data, calls: [...previousRounds.filter(c => c.id !== call.id), call]});
   }));
   handle("career:calls:delete", input => db.transaction(() => {
     const id = uuid.parse(input), data = readCallCalendar();

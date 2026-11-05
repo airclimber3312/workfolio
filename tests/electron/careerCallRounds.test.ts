@@ -1,0 +1,71 @@
+import { expect, it, vi } from "vitest";
+vi.mock("electron", () => ({ safeStorage: {}, BrowserWindow: class {} }));
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { WorkspaceDatabase } from "../../electron/infrastructure/database";
+import { CareerRepository } from "../../electron/features/career/repository";
+import { registerCareer } from "../../electron/features/career/register";
+import { profileSchema, applicationSchema } from "../../shared/career";
+import { callSchema, callCalendarSchema, type CareerCall } from "../../shared/careerCalls";
+
+function fixture(run: (value: { profileId: string; otherProfileId: string; jobId: string; otherJobId: string; seed: (calls: CareerCall[]) => void; save: (call: CareerCall) => void; read: () => CareerCall[] }) => void) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-call-rounds-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: value => value, open: value => value }), handlers = new Map<string, Function>();
+  try {
+    const [profile, other] = ["Candidate", "Other"].map(name => repo.saveProfile(profileSchema.parse({ id: randomUUID(), name, createdAt: 1, updatedAt: 1 })));
+    const jobs = [1, 2].map(() => repo.saveApplication(applicationSchema.parse({ id: randomUUID(), profileId: profile.id, company: "Example", title: "Engineer", url: "https://example.com/jobs/" + randomUUID(), date: "2026-11-05", createdAt: 1, updatedAt: 1 })));
+    registerCareer((channel, handler) => handlers.set(channel, handler), db, () => null as any);
+    run({ profileId: profile.id, otherProfileId: other.id, jobId: jobs[0].id, otherJobId: jobs[1].id,
+      seed: calls => db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(JSON.stringify(callCalendarSchema.parse({ calls, outcomeRules: { autoFail: false } }))),
+      save: call => { handlers.get("career:calls:save")!(call); }, read: () => handlers.get("career:calls:read")!().calls,
+    });
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+}
+const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
+
+it("passes all earlier rounds for the linked job on save, clears automatic failure, and isolates other jobs, profiles and future calls", () => fixture(({ profileId, otherProfileId, jobId, otherJobId, seed, save, read }) => {
+  const previous = ["Scheduled", "Awaiting feedback", "Failed", "Cancelled", "No show"].map(outcome => makeCall(profileId, { applicationId: jobId, outcome: outcome as CareerCall["outcome"], autoFailed: outcome === "Failed" ? true : undefined }));
+  const unrelated = [makeCall(profileId, { applicationId: otherJobId }), makeCall(otherProfileId), makeCall(profileId, { applicationId: jobId, startsAt: "2027-02-01T18:00:00Z", outcome: "Scheduled" })];
+  seed([...previous, ...unrelated]);
+  const next = makeCall(profileId, { applicationId: jobId, stage: "Technical", startsAt: "2027-01-05T18:00:00Z", outcome: "Scheduled" });
+  save(next);
+  const calls = read();
+  expect(previous.map(call => calls.find(saved => saved.id === call.id)!.outcome)).toEqual(["Passed", "Passed", "Passed", "Cancelled", "No show"]);
+  expect(calls.find(call => call.id === previous[2].id)!.autoFailed).toBeUndefined();
+  for (const call of unrelated) expect(calls.find(saved => saved.id === call.id)).toEqual(call);
+  expect(calls.find(call => call.id === next.id)!.outcome).toBe("Scheduled");
+}));
+
+it("only advances rounds for a newly saved interview, preserving prior results during edits and cancelled invitations", () => fixture(({ profileId, jobId, seed, save, read }) => {
+  const previous = makeCall(profileId, { applicationId: jobId });
+  const next = makeCall(profileId, { applicationId: jobId, stage: "Technical", startsAt: "2027-01-05T18:00:00Z", outcome: "Scheduled" });
+  seed([previous, next]);
+  save({ ...next, notes: "Rescheduled existing interview", startsAt: "2027-01-06T18:00:00Z" });
+  expect(read().find(call => call.id === previous.id)!.outcome).toBe("Awaiting feedback");
+  save({ ...next, id: randomUUID(), outcome: "Cancelled" });
+  expect(read().find(call => call.id === previous.id)!.outcome).toBe("Awaiting feedback");
+}));
+
+it("matches manual rounds by job URL or company and title, and follows explicit next-round ancestry when the title is blank", () => fixture(({ profileId, otherProfileId, seed, save, read }) => {
+  const urlRound = makeCall(profileId, { title: "Original title", jobUrl: "https://example.com/jobs/1?utm_source=mail" });
+  const differentUrl = makeCall(profileId, { jobUrl: "https://example.com/jobs/2" });
+  const namedRound = makeCall(profileId, { company: " Example ", title: "Senior   Engineer" });
+  const blankTitle = makeCall(profileId, { title: "" });
+  const unrelatedBlank = makeCall(profileId, { title: "" });
+  const otherProfile = makeCall(otherProfileId);
+  seed([urlRound, differentUrl, namedRound, blankTitle, unrelatedBlank, otherProfile]);
+  save(makeCall(profileId, { jobUrl: "https://example.com/jobs/1", startsAt: "2027-01-05T18:00:00Z", outcome: "Scheduled" }));
+  expect(read().find(call => call.id === urlRound.id)!.outcome).toBe("Passed");
+  expect(read().find(call => call.id === differentUrl.id)!.outcome).toBe("Awaiting feedback");
+  save(makeCall(profileId, { company: "example", title: "senior engineer", startsAt: "2027-01-06T18:00:00Z", outcome: "Scheduled" }));
+  expect(read().find(call => call.id === namedRound.id)!.outcome).toBe("Passed");
+  const next = makeCall(profileId, { title: "", previousCallId: blankTitle.id, startsAt: "2027-01-07T18:00:00Z", outcome: "Scheduled" });
+  save(next);
+  expect(read().find(call => call.id === blankTitle.id)!.outcome).toBe("Passed");
+  expect(read().find(call => call.id === unrelatedBlank.id)!.outcome).toBe("Awaiting feedback");
+  save(makeCall(profileId, { title: "", previousCallId: next.id, startsAt: "2027-01-08T18:00:00Z", outcome: "Scheduled" }));
+  expect(read().find(call => call.id === next.id)!.outcome).toBe("Passed");
+  expect(read().find(call => call.id === otherProfile.id)).toEqual(otherProfile);
+}));

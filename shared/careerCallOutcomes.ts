@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { CallCalendarData } from "./careerCalls";
+import type { CallCalendarData, CareerCall } from "./careerCalls";
+import { normalizedJobUrl } from "./careerRules";
 
 export const callOutcomeRulesSchema = z.object({
   awaitFeedbackAfterEnd: z.boolean().default(true),
@@ -7,6 +8,32 @@ export const callOutcomeRulesSchema = z.object({
   feedbackDays: z.number().int().min(1).max(365).default(7),
 });
 export type CallOutcomeRules = z.infer<typeof callOutcomeRulesSchema>;
+
+/** Advance earlier rounds only when a new round is saved, never when merely opening its dialog. */
+export function passPreviousCallRounds(calls: CareerCall[], next: CareerCall): CareerCall[] {
+  if (!["Scheduled", "Awaiting feedback", "Passed"].includes(next.outcome)) return calls;
+  const ancestors = new Set<string>(), byId = new Map(calls.map(call => [call.id, call]));
+  let previous = next.previousCallId;
+  while (previous && !ancestors.has(previous)) {
+    const call = byId.get(previous);
+    if (!call || call.profileId !== next.profileId) break;
+    ancestors.add(previous); previous = call.previousCallId;
+  }
+  const text = (value: string) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  const sameJob = (call: CareerCall) => {
+    if (call.profileId !== next.profileId) return false;
+    if (call.applicationId && next.applicationId) return call.applicationId === next.applicationId;
+    if (call.jobUrl && next.jobUrl) return normalizedJobUrl(call.jobUrl) === normalizedJobUrl(next.jobUrl);
+    if (call.applicationId || next.applicationId || text(call.company) !== text(next.company)) return false;
+    return ancestors.has(call.id) || !!text(next.title) && text(call.title) === text(next.title);
+  };
+  return calls.map(call => {
+    if (call.id === next.id || Date.parse(call.startsAt) >= Date.parse(next.startsAt) || !sameJob(call) || ["Passed", "Cancelled", "No show"].includes(call.outcome)) return call;
+    const passed: CareerCall = { ...call, outcome: "Passed" };
+    delete passed.autoFailed;
+    return passed;
+  });
+}
 
 export function applyCallOutcomeRules(data: CallCalendarData, now: number): CallCalendarData {
   let changed = false;

@@ -69,9 +69,11 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
     const id = previous?.profileId || job?.profileId || profileId || profiles.find(p => !hidden.includes(p.id))?.id || crypto.randomUUID();
     try {
       const wall = `${day}T${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-      setDraft({ id: crypto.randomUUID(), profileId: id, profileName: previous?.profileName, applicationId: previous?.applicationId || job?.id,
+      const proposedTime = callTimeToIso(wall, zone);
+      const startsAt = previous ? new Date(Math.max(Date.parse(proposedTime), Date.parse(previous.startsAt) + previous.duration * 60000)).toISOString() : proposedTime;
+      setDraft({ id: crypto.randomUUID(), profileId: id, profileName: previous?.profileName, previousCallId: previous?.id, applicationId: previous?.applicationId || job?.id,
         company: previous?.company || job?.company || "", title: previous?.title || job?.title || "", stage: "Intro",
-        startsAt: callTimeToIso(wall, zone), timezone: zone, duration: 30, outcome: "Scheduled",
+        startsAt, timezone: zone, duration: 30, outcome: "Scheduled",
         contact: previous?.contact || "", meetingUrl: "", notes: "",
         jobDescription: previous?.jobDescription || job?.description || "", jobUrl: previous?.jobUrl || "", resumeText: previous?.resumeText || "",
         resumeStack: previous?.resumeStack ?? job?.stack, resumeUrl: previous?.resumeUrl || job?.resumeUrl || "", salaryExpectation: previous?.salaryExpectation || (job ? job.salaryText || salaryRangeLabel(job) : "") });
