@@ -1,10 +1,37 @@
 import { expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { callSchema, interviewStages } from "../../shared/careerCalls";
-import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, interviewChartScale, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
+import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, deleteInterviewCalls, interviewChartScale, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
 
 const profileId = randomUUID(), applicationId = randomUUID();
 const call = (values: Record<string, unknown> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2026-11-01T18:00:00Z", duration: 30, outcome: "Passed", ...values });
+
+it("reconnects branches through deleted middle steps without changing surviving results or metadata", () => {
+  const first = call(), middle = call({ previousCallId: first.id }), secondMiddle = call({ previousCallId: middle.id });
+  const last = call({ previousCallId: secondMiddle.id, notes: "Keep feedback", outcome: "Awaiting feedback" }), branch = call({ previousCallId: middle.id });
+  const source = [first, middle, secondMiddle, last, branch];
+  const result = deleteInterviewCalls(source, new Set([middle.id, secondMiddle.id]));
+  expect(result).toEqual([first, { ...last, previousCallId: first.id }, { ...branch, previousCallId: first.id }]);
+  expect(source[3].previousCallId).toBe(secondMiddle.id);
+});
+
+it("clears links when deleting the first step and leaves the rest unchanged when deleting the last", () => {
+  const first = call(), middle = call({ previousCallId: first.id }), last = call({ previousCallId: middle.id });
+  const { previousCallId: _previous, ...unlinked } = middle;
+  expect(deleteInterviewCalls([first, middle, last], new Set([first.id]))).toEqual([unlinked, last]);
+  expect(deleteInterviewCalls([first, middle, last], new Set([last.id]))).toEqual([first, middle]);
+  expect(deleteInterviewCalls([first, middle, last], new Set([first.id, middle.id, last.id]))).toEqual([]);
+});
+
+it("does not bridge profiles or retain dangling, cyclic or self links through deleted steps", () => {
+  const middle = call(), last = call({ previousCallId: middle.id });
+  for (const previousCallId of [randomUUID(), middle.id, last.id]) {
+    const broken = { ...middle, previousCallId };
+    expect(deleteInterviewCalls([broken, last], new Set([middle.id]))[0].previousCallId).toBeUndefined();
+  }
+  const other = call({ profileId: randomUUID() });
+  expect(deleteInterviewCalls([other, { ...middle, previousCallId: other.id }, last], new Set([middle.id]))[1].previousCallId).toBeUndefined();
+});
 
 it("excludes calendar-only and deleted profile calls from every analytics aggregation", () => {
   const career = call(), guest = call({ profileId: randomUUID(), outcome: "Failed" });

@@ -5,6 +5,27 @@ import { interviewRecordTime, normalizeInterviewStage } from "./careerInterviewT
 
 export const canScheduleNextRound = (call: Pick<CareerCall, "outcome"> & Partial<Pick<CareerCall, "stage">>) => normalizeInterviewStage(call.stage || "") !== "Offer" && !["Failed", "No show"].includes(call.outcome);
 
+/** Remove records while reconnecting each surviving child through deleted ancestors. */
+export function deleteInterviewCalls(calls: CareerCall[], deleted: ReadonlySet<string>) {
+  const byId = new Map(calls.map(call => [call.id, call]));
+  return calls.filter(call => !deleted.has(call.id)).map(call => {
+    if (!call.previousCallId || !deleted.has(call.previousCallId)) return call;
+    let previousId: string | undefined = call.previousCallId;
+    const visited = new Set([call.id]);
+    while (previousId) {
+      const previous = byId.get(previousId);
+      if (visited.has(previousId) || !previous || previous.profileId !== call.profileId) { previousId = undefined; break; }
+      visited.add(previousId);
+      if (!deleted.has(previousId)) break;
+      previousId = previous.previousCallId;
+    }
+    const next = { ...call };
+    if (previousId) next.previousCallId = previousId;
+    else delete next.previousCallId;
+    return next;
+  });
+}
+
 export function careerProfileCalls(calls: CareerCall[], profiles: { id: string }[]) {
   const ids = new Set(profiles.map(profile => profile.id));
   return calls.filter(call => ids.has(call.profileId));

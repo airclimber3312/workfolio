@@ -9,8 +9,9 @@ import { CareerRepository } from "../../electron/features/career/repository";
 import { registerCareer } from "../../electron/features/career/register";
 import { profileSchema, applicationSchema } from "../../shared/career";
 import { callSchema, callCalendarSchema, type CareerCall } from "../../shared/careerCalls";
+import { interviewJourneys } from "../../shared/careerInterviewFlow";
 
-function fixture(run: (value: { profileId: string; otherProfileId: string; jobId: string; otherJobId: string; seed: (calls: CareerCall[]) => void; save: (call: CareerCall) => void; read: () => CareerCall[] }) => void) {
+function fixture(run: (value: { profileId: string; otherProfileId: string; jobId: string; otherJobId: string; seed: (calls: CareerCall[]) => void; save: (call: CareerCall) => void; read: () => CareerCall[]; remove: (ids: string | string[]) => void }) => void) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-call-rounds-")), db = new WorkspaceDatabase(root);
   const repo = new CareerRepository(db, { seal: value => value, open: value => value }), handlers = new Map<string, Function>();
   try {
@@ -19,11 +20,33 @@ function fixture(run: (value: { profileId: string; otherProfileId: string; jobId
     registerCareer((channel, handler) => handlers.set(channel, handler), db, () => null as any);
     run({ profileId: profile.id, otherProfileId: other.id, jobId: jobs[0].id, otherJobId: jobs[1].id,
       seed: calls => db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(JSON.stringify(callCalendarSchema.parse({ calls, outcomeRules: { autoFail: false } }))),
+      remove: ids => { handlers.get(Array.isArray(ids) ? "career:calls:delete-many" : "career:calls:delete")!(ids); },
       save: call => { handlers.get("career:calls:save")!(call); }, read: () => handlers.get("career:calls:read")!().calls,
     });
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
 const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
+
+it.each([false, true])("reconnects deleted middle steps through the calendar API and preserves later milestone eligibility (bulk=%s)", bulk => fixture(({ profileId, otherProfileId, seed, remove, save, read }) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-04T18:00:00Z"));
+  try {
+    const first = makeCall(profileId, { title: "Original role", outcome: "Passed" });
+    const middle = makeCall(profileId, { title: "Second role", previousCallId: first.id, outcome: "Passed" });
+    const secondMiddle = makeCall(profileId, { title: "Third role", previousCallId: middle.id, outcome: "Passed" });
+    const reference = makeCall(profileId, { stage: "Reference", title: "Reference follow-up", previousCallId: bulk ? secondMiddle.id : middle.id, recordedAt: "2027-01-03T18:00:00Z" });
+    const other = makeCall(otherProfileId);
+    seed([first, middle, ...(bulk ? [secondMiddle] : []), reference, other]);
+    remove(bulk ? [middle.id, secondMiddle.id] : middle.id);
+    const remaining = read();
+    expect(remaining).toHaveLength(3);
+    expect(remaining.find(call => call.id === reference.id)).toEqual({ ...reference, previousCallId: first.id });
+    expect(remaining.find(call => call.id === first.id)).toEqual(first);
+    expect(remaining.find(call => call.id === other.id)).toEqual(other);
+    expect(interviewJourneys(remaining).byCall.get(first.id)?.map(call => call.id)).toEqual([first.id, reference.id]);
+    expect(() => save(makeCall(profileId, { stage: "Offer", previousCallId: reference.id }))).not.toThrow();
+    expect(read().find(call => call.stage === "Offer")?.previousCallId).toBe(reference.id);
+  } finally { clock.mockRestore(); }
+}));
 
 it("rejects timed and untimed follow-ups after Offer while keeping the offer editable", () => fixture(({ profileId, seed, save, read }) => {
   const first = makeCall(profileId), offer = makeCall(profileId, { stage: "Offer", previousCallId: first.id, outcome: "Passed" });

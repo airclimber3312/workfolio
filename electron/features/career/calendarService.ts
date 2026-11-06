@@ -5,7 +5,7 @@ import { callCalendarSchema, callCalendarPreferencesSchema, callSchema } from ".
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
 import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
-import { canScheduleNextRound } from "../../../shared/careerInterviewFlow";
+import { canScheduleNextRound, deleteInterviewCalls } from "../../../shared/careerInterviewFlow";
 import { canAddUntimedStep, interviewStages, isUntimedInterviewStage } from "../../../shared/careerInterviewTypes";
 
 type Handle = (channel: string, callback: (...args: any[]) => unknown) => void;
@@ -143,12 +143,12 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
   }));
   handle("career:calls:delete", input => db.transaction(() => {
     const id = uuid.parse(input), data = readCallCalendar();
-    writeCallCalendar({...data, calls: data.calls.filter(c => c.id !== id)});
+    writeCallCalendar({...data, calls: deleteInterviewCalls(data.calls, new Set([id]))});
   }));
   handle("career:calls:delete-many", input => db.transaction(() => {
     const ids = new Set(z.array(uuid).min(1).max(50000).parse(input));
     const data = readCallCalendar();
-    const calls = data.calls.filter(call => !ids.has(call.id));
+    const calls = deleteInterviewCalls(data.calls, ids);
     writeCallCalendar({ ...data, calls });
     return data.calls.length - calls.length;
   }));
