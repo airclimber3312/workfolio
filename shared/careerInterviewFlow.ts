@@ -1,9 +1,36 @@
 import type { CareerCall } from "./careerCalls";
 import { normalizedJobUrl } from "./careerRules";
 import { zonedCallInput } from "./careerCallTime";
-import { interviewRecordTime, isUntimedInterviewStage, normalizeInterviewStage } from "./careerInterviewTypes";
+import { canAddUntimedStep, interviewRecordTime, isUntimedInterviewStage, normalizeInterviewStage } from "./careerInterviewTypes";
 
 export const canScheduleNextRound = (call: Pick<CareerCall, "outcome"> & Partial<Pick<CareerCall, "stage">>) => normalizeInterviewStage(call.stage || "") !== "Offer" && !["Failed", "No show"].includes(call.outcome);
+
+/** Resolve placement by time across the entire job flow, validating both neighbors. */
+export function placeInterviewCall(calls: CareerCall[], call: CareerCall, relativeToId: string) {
+  const anchor = calls.find(item => item.id === relativeToId);
+  if (!anchor) throw new Error("The selected interview no longer exists. Refresh and try again.");
+  if (calls.some(item => item.id === call.id)) throw new Error("Use a new call when adding an interview step.");
+  if (anchor.profileId !== call.profileId || anchor.applicationId !== call.applicationId) throw new Error("Use the same profile and linked job as the interview flow.");
+  const journey = interviewJourneys(calls).byCall.get(anchor.id)!;
+  let previous: CareerCall | undefined, next: CareerCall | undefined;
+  if (isUntimedInterviewStage(call.stage)) {
+    previous = journey.at(-1);
+    if (!canAddUntimedStep(previous?.id, call.profileId, calls)) throw new Error("Reference and Offer can only follow a past interview, and Offer is the final step.");
+  } else {
+    const timed = journey.filter(item => !isUntimedInterviewStage(item.stage)).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+    const start = Date.parse(call.startsAt), end = start + call.duration * 60000;
+    const index = timed.findIndex(item => Date.parse(item.startsAt) >= start);
+    previous = index < 0 ? timed.at(-1) : timed[index - 1];
+    next = index < 0 ? journey.find(item => isUntimedInterviewStage(item.stage)) : timed[index];
+    if (previous && start < Date.parse(previous.startsAt) + previous.duration * 60000) throw new Error("This call overlaps the preceding interview. Choose a time after it ends.");
+    if (next && end > Date.parse(interviewRecordTime(next))) throw new Error("This call overlaps or follows the next interview step. Choose an earlier time or shorter duration.");
+    if (timed.some(item => start < Date.parse(item.startsAt) + item.duration * 60000 && end > Date.parse(item.startsAt))) throw new Error("This call overlaps an existing interview in this flow.");
+  }
+  if (previous && !canScheduleNextRound(previous)) throw new Error("A call cannot follow a Failed, No show or Offer step.");
+  if (next && !canScheduleNextRound(call)) throw new Error("A Failed or No show call cannot precede another interview.");
+  const inserted = { ...call, previousCallId: previous?.id };
+  return { calls: [...calls.map(item => item.id === next?.id ? { ...item, previousCallId: inserted.id } : item), inserted], previous, next, inserted };
+}
 
 export function previousInterviewCall(calls: CareerCall[], current: CareerCall) {
   if (current.previousCallId) return calls.find(call => call.id === current.previousCallId && call.profileId === current.profileId);

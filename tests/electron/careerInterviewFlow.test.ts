@@ -1,10 +1,37 @@
 import { expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { callSchema, interviewStages } from "../../shared/careerCalls";
-import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, deleteInterviewCalls, insertPreviousInterviewCall, previousInterviewTime, interviewChartScale, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
+import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, deleteInterviewCalls, insertPreviousInterviewCall, placeInterviewCall, previousInterviewTime, interviewChartScale, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
 
 const profileId = randomUUID(), applicationId = randomUUID();
 const call = (values: Record<string, unknown> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2026-11-01T18:00:00Z", duration: 30, outcome: "Passed", ...values });
+
+it("automatically places calls before, between or after rounds independently of the selected anchor", () => {
+  const first = call({ startsAt: "2026-11-01T16:00:00Z" }), last = call({ previousCallId: first.id });
+  const source = [first, last];
+  const before = call({ startsAt: "2026-11-01T15:30:00Z" }), middle = call({ startsAt: "2026-11-01T17:00:00Z" }), after = call({ startsAt: "2026-11-01T18:30:00Z" });
+  for (const anchor of source) {
+    const early = placeInterviewCall(source, before, anchor.id), between = placeInterviewCall(source, middle, anchor.id), late = placeInterviewCall(source, after, anchor.id);
+    expect(early.previous).toBeUndefined(); expect(early.next?.id).toBe(first.id);
+    expect(early.calls.find(item => item.id === first.id)?.previousCallId).toBe(before.id);
+    expect(between.inserted.previousCallId).toBe(first.id); expect(between.next?.id).toBe(last.id);
+    expect(between.calls.find(item => item.id === last.id)?.previousCallId).toBe(middle.id);
+    expect(late.inserted.previousCallId).toBe(last.id); expect(late.next).toBeUndefined();
+  }
+  expect(source[1].previousCallId).toBe(first.id);
+});
+
+it("checks timing on both sides and prevents successors to failed or no-show calls", () => {
+  const first = call({ startsAt: "2026-11-01T16:00:00Z" }), last = call({ previousCallId: first.id });
+  for (const startsAt of ["2026-11-01T16:15:00Z", "2026-11-01T17:45:00Z", "2026-11-01T18:15:00Z"])
+    expect(() => placeInterviewCall([first, last], call({ startsAt }), first.id)).toThrow(/overlaps/);
+  for (const outcome of ["Failed", "No show"] as const) {
+    const failed = { ...last, outcome };
+    expect(() => placeInterviewCall([first, failed], call({ startsAt: "2026-11-01T18:30:00Z" }), failed.id)).toThrow("cannot follow");
+    expect(() => placeInterviewCall([failed], call({ startsAt: "2026-11-01T17:30:00Z" }), failed.id)).not.toThrow();
+  }
+  expect(() => placeInterviewCall([first, last], call({ startsAt: "2026-11-01T17:00:00Z", outcome: "Failed" }), first.id)).toThrow("cannot precede");
+});
 
 it("inserts previous calls before the first and between linked rounds, preserving existing results and branches", () => {
   const first = call({ startsAt: "2026-11-01T16:00:00Z", outcome: "Awaiting feedback" });

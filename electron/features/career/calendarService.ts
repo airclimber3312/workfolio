@@ -5,7 +5,7 @@ import { callCalendarSchema, callCalendarPreferencesSchema, callSaveOptionsSchem
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
 import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
-import { canScheduleNextRound, deleteInterviewCalls, insertPreviousInterviewCall } from "../../../shared/careerInterviewFlow";
+import { canScheduleNextRound, deleteInterviewCalls, insertPreviousInterviewCall, placeInterviewCall } from "../../../shared/careerInterviewFlow";
 import { canAddUntimedStep, interviewStages, isUntimedInterviewStage } from "../../../shared/careerInterviewTypes";
 
 type Handle = (channel: string, callback: (...args: any[]) => unknown) => void;
@@ -98,19 +98,20 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
     writeCallCalendar({ ...readCallCalendar(), preferences });
   }));
   handle("career:calls:save", (input, options) => db.transaction(() => {
-    const beforeCallId = callSaveOptionsSchema.optional().parse(options)?.beforeCallId;
+    const { beforeCallId, relativeToCallId } = callSaveOptionsSchema.optional().parse(options) || {};
     const call = callSchema.parse(input);
     const data = readCallCalendar();
     const existing = data.calls.find(c => c.id === call.id);
-    if (!beforeCallId && call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
+    if (!beforeCallId && !relativeToCallId && call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
       const previous = data.calls.find(item => item.id === call.previousCallId);
       if (!previous || previous.profileId !== call.profileId) throw new Error("Choose a previous round from the same profile.");
       if (previous.stage === "Offer") throw new Error("Offer is the final step. No further steps can be added after it.");
       if (!canScheduleNextRound(previous)) throw new Error("A next round cannot be scheduled after a Failed or No show call. Update the previous outcome first.");
+      if (!isUntimedInterviewStage(call.stage) && Date.parse(call.startsAt) < Date.parse(previous.startsAt) + previous.duration * 60000) throw new Error("A next call must start after the previous interview ends.");
     }
     if (!interviewStages.includes(call.stage) && (!existing || existing.stage !== call.stage)) throw new Error("Choose an interview type from the list.");
     if (isUntimedInterviewStage(call.stage)) {
-      if ((!existing || !isUntimedInterviewStage(existing.stage) || existing.stage !== call.stage || existing.previousCallId !== call.previousCallId || existing.profileId !== call.profileId) && !canAddUntimedStep(call.previousCallId, call.profileId, data.calls)) throw new Error("Reference and Offer can only be added after a past interview. Open that call and choose Next step.");
+      if (!relativeToCallId && (!existing || !isUntimedInterviewStage(existing.stage) || existing.stage !== call.stage || existing.previousCallId !== call.previousCallId || existing.profileId !== call.profileId) && !canAddUntimedStep(call.previousCallId, call.profileId, data.calls)) throw new Error("Reference and Offer can only be added after a past interview. Open that call and choose Add call / step.");
       call.recordedAt = existing?.recordedAt || new Date(Date.now()).toISOString();
     }
     if (existing?.applicationId && existing.profileId !== call.profileId) throw new Error("The profile is set by the linked job. Only manually added interviews can move to another profile.");
@@ -139,7 +140,12 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
       call.resumeText ||= context.resumeText; call.resumeUrl ||= context.resumeUrl; call.salaryExpectation ||= context.salaryExpectation;
       call.resumeStack ??= context.resumeStack;
     }
-    const previousRounds = existing || beforeCallId ? data.calls : passPreviousCallRounds(data.calls, call);
+    const previousRounds = existing || beforeCallId || relativeToCallId ? data.calls : passPreviousCallRounds(data.calls, call);
+    if (relativeToCallId) {
+      const placed = placeInterviewCall(data.calls, call, relativeToCallId);
+      writeCallCalendar({ ...data, calls: placed.next ? placed.calls : passPreviousCallRounds(placed.calls, placed.inserted) });
+      return;
+    }
     writeCallCalendar({...data, calls: beforeCallId ? insertPreviousInterviewCall(data.calls, call, beforeCallId) : [...previousRounds.filter(c => c.id !== call.id), call]});
   }));
   handle("career:calls:delete", input => db.transaction(() => {

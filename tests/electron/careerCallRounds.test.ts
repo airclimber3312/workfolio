@@ -8,10 +8,10 @@ import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { registerCareer } from "../../electron/features/career/register";
 import { profileSchema, applicationSchema } from "../../shared/career";
-import { callSchema, callCalendarSchema, type CareerCall } from "../../shared/careerCalls";
+import { callSchema, callCalendarSchema, type CareerCall, type CallSaveOptions } from "../../shared/careerCalls";
 import { interviewJourneys } from "../../shared/careerInterviewFlow";
 
-function fixture(run: (value: { profileId: string; otherProfileId: string; jobId: string; otherJobId: string; seed: (calls: CareerCall[]) => void; save: (call: CareerCall, options?: { beforeCallId: string }) => void; read: () => CareerCall[]; remove: (ids: string | string[]) => void }) => void) {
+function fixture(run: (value: { profileId: string; otherProfileId: string; jobId: string; otherJobId: string; seed: (calls: CareerCall[]) => void; save: (call: CareerCall, options?: CallSaveOptions) => void; read: () => CareerCall[]; remove: (ids: string | string[]) => void }) => void) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-call-rounds-")), db = new WorkspaceDatabase(root);
   const repo = new CareerRepository(db, { seal: value => value, open: value => value }), handlers = new Map<string, Function>();
   try {
@@ -26,6 +26,43 @@ function fixture(run: (value: { profileId: string; otherProfileId: string; jobId
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
 const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
+
+it("places new calls by time from either end of a job flow and rejects overlaps atomically", () => fixture(({ profileId, seed, save, read }) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-04T18:00:00Z"));
+  try {
+    const first = makeCall(profileId, { startsAt: "2027-01-01T16:00:00Z" }), last = makeCall(profileId, { previousCallId: first.id });
+    seed([first, last]);
+    const middle = makeCall(profileId, { startsAt: "2027-01-01T17:00:00Z", previousCallId: last.id });
+    save(middle, { relativeToCallId: last.id });
+    expect(read().find(item => item.id === middle.id)?.previousCallId).toBe(first.id);
+    expect(read().find(item => item.id === last.id)?.previousCallId).toBe(middle.id);
+    expect(read().find(item => item.id === first.id)?.outcome).toBe("Awaiting feedback");
+    const snapshot = read();
+    expect(() => save(makeCall(profileId, { startsAt: "2027-01-01T18:15:00Z" }), { relativeToCallId: first.id })).toThrow("overlaps");
+    expect(read()).toEqual(snapshot);
+    const next = makeCall(profileId, { startsAt: "2027-01-01T18:30:00Z" });
+    save(next, { relativeToCallId: first.id });
+    expect(read().find(item => item.id === next.id)?.previousCallId).toBe(last.id);
+    expect(read().find(item => item.id === last.id)?.outcome).toBe("Passed");
+    expect(() => save(makeCall(profileId, { startsAt: "2027-01-01T15:00:00Z", previousCallId: first.id }))).toThrow("next call must start");
+  } finally { clock.mockRestore(); }
+}));
+
+it("appends untimed steps to the latest round and keeps Offer terminal", () => fixture(({ profileId, seed, save, read }) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-04T18:00:00Z"));
+  try {
+    const first = makeCall(profileId, { startsAt: "2027-01-01T16:00:00Z" }), last = makeCall(profileId, { previousCallId: first.id });
+    seed([first, last]);
+    const reference = makeCall(profileId, { stage: "Reference" });
+    save(reference, { relativeToCallId: first.id });
+    expect(read().find(item => item.id === reference.id)?.previousCallId).toBe(last.id);
+    const offer = makeCall(profileId, { stage: "Offer" });
+    save(offer, { relativeToCallId: first.id });
+    expect(read().find(item => item.id === offer.id)?.previousCallId).toBe(reference.id);
+    expect(() => save(makeCall(profileId, { stage: "Reference" }), { relativeToCallId: first.id })).toThrow("Offer is the final step");
+    expect(() => save(makeCall(profileId, { startsAt: "2027-01-05T18:00:00Z" }), { relativeToCallId: first.id })).toThrow("next interview step");
+  } finally { clock.mockRestore(); }
+}));
 
 it("atomically inserts an earlier call without passing existing awaiting-feedback rounds", () => fixture(({ profileId, seed, save, read }) => {
   const first = makeCall(profileId, { startsAt: "2027-01-01T16:00:00Z" });

@@ -11,9 +11,9 @@ import { InterviewXYChart } from "./InterviewXYChart";
 const statusClass = (value: string) => value.toLowerCase().replaceAll(" ", "-");
 const name = (profile: CareerProfile) => profile.label || profile.preferredName || profile.name;
 
-export function InterviewFlow({ calls, selectedId, profileName, zone, hasNext, onOpen, onNext, onPrevious, onClose }: {
-  calls: CareerCall[]; selectedId: string; profileName: string; zone: string; hasNext: Set<string>;
-  onOpen: (call: CareerCall) => void; onNext: (call: CareerCall) => void; onPrevious?: (call: CareerCall) => void; onClose: () => void;
+export function InterviewFlow({ calls, selectedId, profileName, zone, onOpen, onAdd, onClose }: {
+  calls: CareerCall[]; selectedId: string; profileName: string; zone: string;
+  onOpen: (call: CareerCall) => void; onAdd: (call: CareerCall) => void; onClose: () => void;
 }) {
   const current = calls.find(call => call.id === selectedId);
   const first = calls[0], stats = interviewStats(calls);
@@ -38,7 +38,7 @@ export function InterviewFlow({ calls, selectedId, profileName, zone, hasNext, o
           </li>;
         })}
       </ol>
-      <div className="interview-flow-next">{current && onPrevious && !isUntimedInterviewStage(current.stage) && <button type="button" onClick={() => onPrevious(current)}><Plus size={14}/>Add previous call</button>}{calls.filter(call => !hasNext.has(call.id) && canScheduleNextRound(call)).map(call => <button type="button" className="primary" key={call.id} onClick={() => onNext(call)}><Plus size={14}/>Add next step</button>)}</div>
+      <div className="interview-flow-next">{current && (!isUntimedInterviewStage(current.stage) || canScheduleNextRound(current)) && <button type="button" className="primary" onClick={() => onAdd(current)}><Plus size={14}/>Add call / step</button>}</div>
     </div>
   </CallDialog>;
 }
