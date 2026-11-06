@@ -1,4 +1,5 @@
 import { SearchInput } from "../../components/SearchInput";
+import { usePageSize } from "../../hooks/usePageSize";
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { BarChart3, GitBranch, BellRing, BookOpen, Settings2, CalendarDays, ChevronLeft, ChevronRight, Clock3, Globe2, History, Plus, Search, Trash2, Undo2, UsersRound, X } from "lucide-react";
 import { profileSchema, type CareerApplication, type CareerProfile } from "../../../../shared/career";
@@ -34,7 +35,7 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const [stageFilter, setStageFilter] = useState("");
   const [periodFrom, setPeriodFrom] = useState(""), [periodTo, setPeriodTo] = useState("");
   const flow = useMemo(() => interviewJourneys(data.calls), [data.calls]);
-  const [historyPage, setHistoryPage] = useState(0), [historyPageSize, setHistoryPageSize] = useState(25);
+  const [historyPage, setHistoryPage] = useState(0), [historyPageSize, setHistoryPageSize] = usePageSize("interviews");
   const historyList = useRef<HTMLDivElement>(null);
   const [selectedCalls, setSelectedCalls] = useState<string[]>([]);
   const [lastMove, setLastMove] = useState<{ id: string; before: string; after: string; company: string }>();

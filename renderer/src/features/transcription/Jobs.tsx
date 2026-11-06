@@ -1,4 +1,5 @@
 import { SearchInput } from "../../components/SearchInput";
+import { usePageSize } from "../../hooks/usePageSize";
 import {JobNameEditor} from './JobNameEditor';
 import {AnimatedCollapse} from '../../components/AnimatedCollapse';
 import {DateFilter} from '../../components/DateFilter';
@@ -19,7 +20,7 @@ export function exportSettings(job: Job, state: DesktopState) {
 }
 export function Jobs({state, openTranscript, visible=true}: {state: DesktopState; openTranscript: (id: string) => void; visible?:boolean}) {
  const [date,setDate]=useState('');
-  const [now,setNow]=useState(Date.now()),[query,setQuery]=useState(''),[filter,setFilter]=useState<HistoryFilter>('all'),[sort,setSort]=useState<HistorySort>('recent'),[page,setPage]=useState(1),[size,setSize]=useState(20),[expanded,setExpanded]=useState('');
+  const [now,setNow]=useState(Date.now()),[query,setQuery]=useState(''),[filter,setFilter]=useState<HistoryFilter>('all'),[sort,setSort]=useState<HistorySort>('recent'),[page,setPage]=useState(1),[size,setSize]=usePageSize('jobs'),[expanded,setExpanded]=useState('');
   const [deleting,setDeleting]=useState<Job>(),[clearing,setClearing]=useState<Job[]>(),[checked,setChecked]=useState<string[]>([]),[bulk,setBulk]=useState<Job[]>();
   const jobs=state.jobs;
   const completed=jobs.filter(j=>j.state==='Completed').length;
