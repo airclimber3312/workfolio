@@ -1,3 +1,4 @@
+import { isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import type { CareerCall } from "../../../../shared/careerCalls";
 import { profileCallColor } from "../../../../shared/careerCalls";
@@ -29,6 +30,7 @@ export function CallTimeGrid({ days, referenceDay, zones, labels, calls, colors,
   const columns = useMemo(() => days.map(day => {
     const start = callDayStart(day, zone), end = callDayStart(shiftCallDate(day, 1), zone);
     const placements = calls.flatMap(call => {
+      if (isUntimedInterviewStage(call.stage)) return [];
       const a = new Date(call.startsAt).getTime(), b = a + call.duration * 60000;
       if (a >= end || b <= start) return [];
       const top = a < start ? 0 : minutesIn(a, zone) / 60 * HOUR_HEIGHT;

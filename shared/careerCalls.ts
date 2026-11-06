@@ -2,6 +2,8 @@ import { z } from "zod";
 import { validCallTimezone } from "./careerCallTime";
 import { callReminderSettingsSchema } from "./careerCallReminders";
 import { callOutcomeRulesSchema } from "./careerCallOutcomes";
+import { isUntimedInterviewStage, normalizeInterviewStage } from "./careerInterviewTypes";
+export { interviewStages } from "./careerInterviewTypes";
 export const callTimezoneSchema = z.string().max(100).refine(validCallTimezone, "Choose a valid IANA timezone.");
 export const callCalendarPreferencesSchema = z.object({
   timezones: z.array(callTimezoneSchema).max(5).default([]).refine(zones => new Set(zones).size === zones.length, "Use each timezone once."),
@@ -9,14 +11,14 @@ export const callCalendarPreferencesSchema = z.object({
 });
 export type CallCalendarPreferences = z.infer<typeof callCalendarPreferencesSchema>;
 export const callOutcomes = ["Scheduled", "Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"] as const;
-export const interviewStages = ["Intro", "Recruiter", "HR", "Assessment", "Technical", "System design", "Culture", "Behavioral", "Hiring manager", "Final", "Reference", "Offer"];
 export const callSchema = z.object({
   id: z.string().uuid(), profileId: z.string().uuid(), applicationId: z.string().uuid().optional(),
   profileName: z.string().trim().min(1).max(500).optional(),
   previousCallId: z.string().uuid().optional(),
   company: z.string().trim().min(1).max(500), title: z.string().trim().max(500).default(""),
-  stage: z.string().trim().min(1).max(100),
-  startsAt: z.string().datetime({ offset: true }), duration: z.number().int().min(5).max(1440),
+  stage: z.string().trim().min(1).max(100).transform(normalizeInterviewStage),
+  startsAt: z.union([z.literal(""), z.string().datetime({ offset: true })]).default(""), duration: z.number().int().min(0).max(1440).default(0),
+  recordedAt: z.string().datetime({ offset: true }).optional(),
   outcome: z.enum(callOutcomes), contact: z.string().max(500).default(""),
   meetingUrl: z.string().trim().max(4000).refine(value => !/^(javascript|data|vbscript|file|shell):/i.test(value), "Use a meeting link.").default(""),
   notes: z.string().max(10000).default(""),
@@ -32,7 +34,13 @@ export const callSchema = z.object({
   salaryExpectation: z.string().max(1000).optional(),
   autoFail: z.boolean().optional(),
   autoFailed: z.boolean().optional(),
-});
+}).superRefine((call, context) => {
+  if (!isUntimedInterviewStage(call.stage) && (!call.startsAt || call.duration < 5)) context.addIssue({ code: "custom", path: ["startsAt"], message: "Choose a date, time and duration for this interview." });
+}).transform(call => isUntimedInterviewStage(call.stage) ? {
+  ...call, recordedAt: call.recordedAt || call.startsAt || undefined, startsAt: "", duration: 0,
+  outcome: call.outcome === "Scheduled" ? "Awaiting feedback" as const : call.outcome,
+  reminderMinutes: null, autoFail: false, meetingUrl: "", timezone: undefined,
+} : call);
 export type CareerCall = z.infer<typeof callSchema>;
 export interface InterviewJobContext {
   jobDescription: string;

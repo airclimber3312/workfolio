@@ -6,6 +6,7 @@ import { callReminderSettingsSchema } from "../../../shared/careerCallReminders"
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
 import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
 import { canScheduleNextRound } from "../../../shared/careerInterviewFlow";
+import { canAddUntimedStep, interviewStages, isUntimedInterviewStage } from "../../../shared/careerInterviewTypes";
 
 type Handle = (channel: string, callback: (...args: any[]) => unknown) => void;
 export const calendarReadChannels = new Set(["career:calls:profiles", "career:calls:read", "career:calls:job-context", "career:calls:reminder-snapshot", "career:calls:reminder-payload"]);
@@ -81,7 +82,7 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
   }));
   handle("career:calls:reminder-snapshot", () => {
     const data = maintainCallCalendar(), now = Date.now();
-    return { settings: data.reminders, calls: data.calls.filter(call => Date.parse(call.startsAt) >= now - 86400000 && Date.parse(call.startsAt) <= now + 7 * 86400000) };
+    return { settings: data.reminders, calls: data.calls.filter(call => !isUntimedInterviewStage(call.stage) && Date.parse(call.startsAt) >= now - 86400000 && Date.parse(call.startsAt) <= now + 7 * 86400000) };
   });
   handle("career:calls:reminder-payload", value => interviewReminderPayload(readCallCalendar(), repo, value === undefined ? undefined : uuid.parse(value)));
   handle("career:calls:reminder-settings", input => db.transaction(() => {
@@ -100,6 +101,11 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
     const call = callSchema.parse(input);
     const data = readCallCalendar();
     const existing = data.calls.find(c => c.id === call.id);
+    if (!interviewStages.includes(call.stage) && (!existing || existing.stage !== call.stage)) throw new Error("Choose an interview type from the list.");
+    if (isUntimedInterviewStage(call.stage)) {
+      if ((!existing || !isUntimedInterviewStage(existing.stage) || existing.stage !== call.stage || existing.previousCallId !== call.previousCallId || existing.profileId !== call.profileId) && !canAddUntimedStep(call.previousCallId, call.profileId, data.calls)) throw new Error("Reference and Offer can only be added after a past interview. Open that call and choose Next step.");
+      call.recordedAt = existing?.recordedAt || new Date(Date.now()).toISOString();
+    }
     if (call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
       const previous = data.calls.find(item => item.id === call.previousCallId);
       if (!previous || previous.profileId !== call.profileId) throw new Error("Choose a previous round from the same profile.");

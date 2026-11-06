@@ -1,10 +1,27 @@
 import { expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { callSchema, interviewStages } from "../../shared/careerCalls";
-import { callWithinPeriod, canScheduleNextRound, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
+import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, interviewChartScale, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
 
 const profileId = randomUUID(), applicationId = randomUUID();
 const call = (values: Record<string, unknown> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2026-11-01T18:00:00Z", duration: 30, outcome: "Passed", ...values });
+
+it("excludes calendar-only and deleted profile calls from every analytics aggregation", () => {
+  const career = call(), guest = call({ profileId: randomUUID(), outcome: "Failed" });
+  const removed = call({ profileId: randomUUID(), outcome: "No show" });
+  expect(careerProfileCalls([career, guest, removed], [{ id: profileId }])).toEqual([career]);
+  expect(interviewStats(careerProfileCalls([career, guest, removed], [{ id: profileId }])).passRate).toBe(100);
+  expect(careerProfileCalls([guest], [])).toEqual([]);
+});
+
+it.each([0, 1, 2, 5, 53, 50000])("provides integer Y-axis ticks that cover %s interviews", maximum => {
+  const scale = interviewChartScale(maximum);
+  expect(scale.max).toBeGreaterThanOrEqual(Math.max(1, maximum));
+  expect(scale.ticks[0]).toBe(0);
+  expect(scale.ticks.at(-1)).toBe(scale.max);
+  expect(scale.ticks.length).toBeLessThanOrEqual(6);
+  expect(scale.ticks.every(Number.isInteger)).toBe(true);
+});
 
 it("blocks next rounds after Failed and No show outcomes", () => {
   for (const outcome of ["Failed", "No show"] as const) expect(canScheduleNextRound({ outcome })).toBe(false);
@@ -80,8 +97,8 @@ it("calculates pass rate only from passed and failed calls and counts future sch
   expect(interviewStats([call({ outcome: "Scheduled" })], Date.parse("2026-11-05T18:00:00Z")).upcoming).toBe(0);
 });
 
-it("includes Culture and Behavioral types and groups common legacy type spellings", () => {
-  expect(interviewStages).toContain("Culture"); expect(interviewStages).toContain("Behavioral");
-  for (const [input, expected] of [["tech", "Technical"], ["HR interview", "HR"], ["Culture fit", "Culture"], ["Behavioural", "Behavioral"], ["Custom round", "Custom round"]])
+it("provides the simplified type list and groups common legacy type spellings", () => {
+  expect(interviewStages).toEqual(["Intro", "HR", "Assessment", "Culture", "Technical", "Live Coding", "System Design", "Final", "Reference", "Offer"]);
+  for (const [input, expected] of [["tech", "Technical"], ["HR interview", "HR"], ["Culture fit", "Culture"], ["Behavioural", "Culture"], ["Recruiter", "Intro"], ["Hiring manager", "HR"], ["System design", "System Design"], ["Custom round", "Custom round"]])
     expect(interviewType(input)).toBe(expected);
 });

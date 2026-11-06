@@ -1,13 +1,28 @@
 import type { CareerCall } from "./careerCalls";
 import { normalizedJobUrl } from "./careerRules";
 import { zonedCallInput } from "./careerCallTime";
+import { interviewRecordTime, normalizeInterviewStage } from "./careerInterviewTypes";
 
 export const canScheduleNextRound = (call: Pick<CareerCall, "outcome">) => !["Failed", "No show"].includes(call.outcome);
 
-export function callWithinPeriod(call: Pick<CareerCall, "startsAt">, from: string, to: string, zone: string) {
+export function careerProfileCalls(calls: CareerCall[], profiles: { id: string }[]) {
+  const ids = new Set(profiles.map(profile => profile.id));
+  return calls.filter(call => ids.has(call.profileId));
+}
+
+export function interviewChartScale(maximum: number) {
+  const rough = Math.max(1, maximum / 4), magnitude = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].find(value => value * magnitude >= rough)! * magnitude;
+  const max = Math.max(step, Math.ceil(maximum / step) * step);
+  return { max, ticks: Array.from({ length: max / step + 1 }, (_, index) => index * step) };
+}
+
+export function callWithinPeriod(call: Pick<CareerCall, "startsAt"> & Partial<Pick<CareerCall, "stage" | "recordedAt">>, from: string, to: string, zone: string) {
   if (!from && !to) return true;
   if (from && to && from > to) return false;
-  const day = zonedCallInput(call.startsAt, zone).slice(0, 10);
+  const time = interviewRecordTime(call);
+  if (!time) return false;
+  const day = zonedCallInput(time, zone).slice(0, 10);
   return (!from || day >= from) && (!to || day <= to);
 }
 
@@ -44,8 +59,18 @@ export function interviewJourneys(calls: CareerCall[]) {
   const groups = new Map<string, CareerCall[]>();
   for (const call of calls) { const key = root(call.id), group = groups.get(key) || []; group.push(call); groups.set(key, group); }
   const byCall = new Map<string, CareerCall[]>(), hasNext = new Set<string>();
-  const journeys = [...groups.values()].map(group => {
-    group.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt) || a.id.localeCompare(b.id));
+  const journeys = [...groups.values()].map(records => {
+    records.sort((a, b) => (Date.parse(interviewRecordTime(a)) || 0) - (Date.parse(interviewRecordTime(b)) || 0) || a.id.localeCompare(b.id));
+    const group: CareerCall[] = [], included = new Set(records.map(call => call.id)), ordered = new Set<string>();
+    for (const call of records) {
+      const chain: CareerCall[] = [], visiting = new Set<string>();
+      let current: CareerCall | undefined = call;
+      while (current && included.has(current.id) && !ordered.has(current.id) && !visiting.has(current.id)) {
+        visiting.add(current.id); chain.push(current);
+        current = current.previousCallId ? byId.get(current.previousCallId) : undefined;
+      }
+      while (chain.length) { const item = chain.pop()!; ordered.add(item.id); group.push(item); }
+    }
     group.forEach((call, index) => {
       byCall.set(call.id, group);
       if (index < group.length - 1) hasNext.add(call.id);
@@ -69,8 +94,8 @@ export function interviewType(stage: string) {
   const name = stage.trim().toLowerCase();
   if (/^(tech|technical)( interview| round)?$/.test(name)) return "Technical";
   if (/^(culture|cultural)( fit| interview| round)?$/.test(name)) return "Culture";
-  if (/^behavio[u]?ral( interview| round)?$/.test(name)) return "Behavioral";
+  if (/^behavio[u]?ral( interview| round)?$/.test(name)) return "Culture";
   if (/^(intro|introduction)( call| interview| round)?$/.test(name)) return "Intro";
   if (/^hr( call| interview| round)?$/.test(name)) return "HR";
-  return stage.trim() || "Other";
+  return normalizeInterviewStage(stage) || "Other";
 }

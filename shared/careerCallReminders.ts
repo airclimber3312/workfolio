@@ -3,6 +3,7 @@ import type { CareerApplication, CareerProfile } from "./career";
 import type { CareerCall } from "./careerCalls";
 import { callTimeLabel } from "./careerCallTime";
 import { salaryRangeLabel } from "./careerSalary";
+import { isUntimedInterviewStage } from "./careerInterviewTypes";
 
 export const defaultInterviewPrompt = `### Persona
 You are my interview assistant.
@@ -57,6 +58,7 @@ export function callReminderKey(call: CareerCall, settings: CallReminderSettings
 }
 
 export function callReminderDue(call: CareerCall, settings: CallReminderSettings, now: number, receipt?: CallReminderReceipt) {
+  if (isUntimedInterviewStage(call.stage)) return false;
   const start = Date.parse(call.startsAt), end = start + call.duration * 60000;
   // Start-time outcome maintenance must not swallow a zero-minute reminder or
   // the existing five-minute catch-up window after an app restart.
@@ -77,8 +79,8 @@ export function buildInterviewPrompt(template: string, call: CareerCall, profile
     resume: call.resumeText || resumeText || profileInterviewResume(profile),
     resumeStack: call.resumeStack ?? job?.stack ?? "", resumeUrl: call.resumeUrl || job?.resumeUrl || "", salaryExpectation: call.salaryExpectation || (job ? job.salaryText || salaryRangeLabel(job) : ""),
     company: call.company, jobTitle: call.title || job?.title || "", jobDescription: call.jobDescription || job?.description || "", jobUrl: call.jobUrl || job?.url || "",
-    interviewStage: call.stage, interviewDate: new Date(call.startsAt).toLocaleDateString("en-US", { timeZone: zone, dateStyle: "full" }),
-    interviewTime: callTimeLabel(call.startsAt, zone), duration: String(call.duration), timezone: zone,
+    interviewStage: call.stage, interviewDate: isUntimedInterviewStage(call.stage) ? "" : new Date(call.startsAt).toLocaleDateString("en-US", { timeZone: zone, dateStyle: "full" }),
+    interviewTime: isUntimedInterviewStage(call.stage) ? "" : callTimeLabel(call.startsAt, zone), duration: isUntimedInterviewStage(call.stage) ? "" : String(call.duration), timezone: zone,
     interviewer: call.contact, interviewerTitle: call.interviewerTitle || "", meetingUrl: call.meetingUrl, notes: call.notes,
   };
   const aliases: Record<string, string> = { "profile.name": "userName", "profile.email": "email", "job.description": "jobDescription", "job.title": "jobTitle", "job.company": "company" };

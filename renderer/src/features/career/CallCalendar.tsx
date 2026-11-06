@@ -3,12 +3,13 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } fr
 import { BarChart3, GitBranch, BellRing, BookOpen, Settings2, CalendarDays, ChevronLeft, ChevronRight, Clock3, Globe2, History, Plus, Search, Trash2, Undo2, UsersRound, X } from "lucide-react";
 import { profileSchema, type CareerApplication, type CareerProfile } from "../../../../shared/career";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
+import { interviewRecordTime, isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
 import { callHasStarted } from "../../../../shared/careerCallOutcomes";
 import { calendarDays, callCalendarSchema, callDateKey, callOutcomes, interviewStages, profileCallColor, type CareerCall, type CallCalendarData } from "../../../../shared/careerCalls";
 import { callTimeLabel, callTimeToIso, callZoneLabel, shiftCallDate, zonedCallInput } from "../../../../shared/careerCallTime";
 import { CallDialog, CallEditor, CallTimezoneDialog } from "./CallDialogs";
 import { CallRemindersDialog, CallPromptLibraryDialog, CallOutcomeRulesDialog } from "./CallReminderSettings";
-import { callWithinPeriod, canScheduleNextRound, interviewJourneys, interviewType } from "../../../../shared/careerInterviewFlow";
+import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, interviewJourneys, interviewType } from "../../../../shared/careerInterviewFlow";
 import { InterviewFlow, InterviewAnalytics } from "./InterviewInsights";
 import { CallTimeGrid } from "./CallTimeGrid";
 import "../../styles/callCalendar.css";
@@ -81,7 +82,7 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
     try {
       const wall = `${day}T${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
       const proposedTime = callTimeToIso(wall, zone);
-      const startsAt = previous ? new Date(Math.max(Date.parse(proposedTime), Date.parse(previous.startsAt) + previous.duration * 60000)).toISOString() : proposedTime;
+      const startsAt = previous ? new Date(Math.max(Date.parse(proposedTime), (Date.parse(interviewRecordTime(previous)) || Date.now()) + previous.duration * 60000)).toISOString() : proposedTime;
       setDraft({ id: crypto.randomUUID(), profileId: id, profileName: previous?.profileName, previousCallId: previous?.id, applicationId: previous?.applicationId || job?.id,
         company: previous?.company || job?.company || "", title: previous?.title || job?.title || "", stage: previous ? "" : "Intro",
         startsAt, timezone: zone, duration: 30, outcome: "Scheduled",
@@ -91,11 +92,14 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
       setError("");
     } catch (e) { setError((e as Error).message); }
   };
-  const scoped = data.calls.filter(c => job ? c.applicationId === job.id && c.profileId === job.profileId : profileId ? c.profileId === profileId : !hidden.includes(c.profileId));
+  const analyticsProfileCalls = useMemo(() => careerProfileCalls(data.calls, careerProfiles), [data.calls, careerProfiles]);
+  const availableCalls = analytics ? analyticsProfileCalls : data.calls;
+  const availableProfiles = analytics ? careerProfiles : profiles;
+  const scoped = availableCalls.filter(c => job ? c.applicationId === job.id && c.profileId === job.profileId : profileId ? c.profileId === profileId : !hidden.includes(c.profileId));
   const periodScoped = history || analytics ? scoped.filter(call => callWithinPeriod(call, periodFrom, periodTo, zone)) : scoped;
   const filtered = periodScoped.filter(c => (!stageFilter || interviewType(c.stage) === stageFilter) && (!outcome || c.outcome === outcome) && `${c.company} ${c.title} ${c.stage} ${c.notes} ${c.contact} ${c.resumeStack || ""}`.toLowerCase().includes(query.toLowerCase()));
-  const calls = filtered.filter(c => !history || period === "All" || (period === "Past" ? callHasStarted(c, now.getTime()) : !callHasStarted(c, now.getTime())))
-    .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+  const calls = filtered.filter(c => (history || analytics || !isUntimedInterviewStage(c.stage)) && (!history || period === "All" || (period === "Past" ? callHasStarted(c, now.getTime()) : !callHasStarted(c, now.getTime()))))
+    .sort((a, b) => (Date.parse(interviewRecordTime(a)) || 0) - (Date.parse(interviewRecordTime(b)) || 0));
   const historyPages = Math.max(1, Math.ceil(calls.length / historyPageSize));
   const currentHistoryPage = Math.min(historyPage, historyPages - 1);
   useEffect(() => setHistoryPage(page => Math.min(page, historyPages - 1)), [historyPages]);
@@ -143,6 +147,8 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const openDay = (day: string) => { setAnchor(day); setCalendarView("Day"); setHistory(false); };
   const showProfileHistory = (id: string) => { setProfileId(id); setHistory(true); setAnalytics(false); setPeriod("Past"); setProfileDialog(false); };
   const rangeLabel = calendarView === "Month" ? dateLabel(anchor, { month: "long", year: "numeric" }) : calendarView === "Day" ? dateLabel(anchor, { weekday: "short", month: "long", day: "numeric", year: "numeric" }) : `${dateLabel(days[0], { month: "short", day: "numeric" })} – ${dateLabel(days.at(-1)!)}`;
+  const recordDay = (call: CareerCall) => interviewRecordTime(call) ? zonedCallInput(interviewRecordTime(call), zone).slice(0, 10) : "";
+  const recordLabel = (call: CareerCall, options: Intl.DateTimeFormatOptions) => recordDay(call) ? dateLabel(recordDay(call), options) : "Undated";
   const timeRange = (call: CareerCall) => `${callTimeLabel(call.startsAt, zone)} – ${callTimeLabel(new Date(new Date(call.startsAt).getTime() + call.duration * 60000), zone)}`;
   const profileFor = (call: CareerCall) => profiles.find(p => p.id === call.profileId);
   const deleteCalendarProfile = async (id: string) => {
@@ -159,8 +165,8 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
     }
   };
   const profileControls = () => <>
-    <button type="button" className={`call-all-profiles ${!profileId ? "selected" : ""}`} onClick={() => setProfileId("")}><UsersRound size={15}/>All profiles<span>{data.calls.length}</span></button>
-    <div className="call-profile-list">{profiles.map(p => {
+    <button type="button" className={`call-all-profiles ${!profileId ? "selected" : ""}`} onClick={() => setProfileId("")}><UsersRound size={15}/>All profiles<span>{availableCalls.length}</span></button>
+    <div className="call-profile-list">{availableProfiles.map(p => {
       const count = data.calls.filter(c => c.profileId === p.id).length;
       const calendarOnly = data.guestProfiles.some(profile => profile.id === p.id) && !careerProfiles.some(profile => profile.id === p.id);
       return <div className={`call-profile-row ${profileId === p.id ? "selected" : ""} ${calendarOnly ? "has-delete" : ""}`} key={p.id}>
@@ -176,7 +182,7 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   </button>;
   const orderedCalls = period === "Upcoming" ? calls : [...calls].reverse();
   const callsByDay = new Map<string, CareerCall[]>();
-  if (!history && calendarView === "Month") for (const call of calls) {
+  if (!history && !analytics && calendarView === "Month") for (const call of calls) {
     const key = zonedCallInput(call.startsAt, zone).slice(0, 10);
     const dayCalls = callsByDay.get(key) || [];
     dayCalls.push(call); callsByDay.set(key, dayCalls);
@@ -198,15 +204,15 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
         <div className="call-sidebar-section call-legend"><h3>Outcomes</h3>{callOutcomes.map(s => <span key={s}><i className={`call-status-dot ${statusClass(s)}`}/>{s}</span>)}</div>
       </aside>}
       <div className="call-main">
-        {!job && <div className="call-view-bar"><div className="call-segmented" aria-label="Interview workspace view"><button type="button" aria-pressed={!history && !analytics} onClick={() => { setAnalytics(false); setHistory(false); }}><CalendarDays size={15}/>Calendar</button><button type="button" aria-pressed={history && !analytics} onClick={() => { setAnalytics(false); setHistory(true); }}><History size={15}/>Call history</button><button type="button" aria-pressed={analytics} onClick={() => setAnalytics(true)}><BarChart3 size={15}/>Analytics</button></div><span className="call-view-context">{selectedProfile ? profileName(selectedProfile) : "All visible profiles"}</span><button type="button" className="call-profiles-button" onClick={() => setProfileDialog(true)}><UsersRound size={14}/>Profiles</button><button type="button" className="call-zone-button" onClick={() => setZoneDialog(true)}><Globe2 size={14}/>{zoneLabel(zone)}<span>Timezones</span></button></div>}
-        {history && !analytics && <div className="call-stats"><div><span>Past calls</span><strong>{past.length}</strong></div><div><span>Upcoming</span><strong>{upcoming.length}</strong></div><div><span>Passed rounds</span><strong>{passed}</strong></div><div><span>Awaiting feedback</span><strong>{periodScoped.filter(c => c.outcome === "Awaiting feedback").length}</strong></div></div>}
+        {!job && <div className="call-view-bar"><div className="call-segmented" aria-label="Interview workspace view"><button type="button" aria-pressed={!history && !analytics} onClick={() => { setAnalytics(false); setHistory(false); }}><CalendarDays size={15}/>Calendar</button><button type="button" aria-pressed={history && !analytics} onClick={() => { setAnalytics(false); setHistory(true); }}><History size={15}/>Call history</button><button type="button" aria-pressed={analytics} onClick={() => { if (profileId && !careerProfiles.some(profile => profile.id === profileId)) setProfileId(""); setAnalytics(true); }}><BarChart3 size={15}/>Analytics</button></div><span className="call-view-context">{selectedProfile ? profileName(selectedProfile) : "All visible profiles"}</span><button type="button" className="call-profiles-button" onClick={() => setProfileDialog(true)}><UsersRound size={14}/>Profiles</button><button type="button" className="call-zone-button" onClick={() => setZoneDialog(true)}><Globe2 size={14}/>{zoneLabel(zone)}<span>Timezones</span></button></div>}
+        {history && !analytics && <div className="call-stats"><div><span>Past calls & steps</span><strong>{past.length}</strong></div><div><span>Upcoming</span><strong>{upcoming.length}</strong></div><div><span>Passed rounds</span><strong>{passed}</strong></div><div><span>Awaiting feedback</span><strong>{periodScoped.filter(c => c.outcome === "Awaiting feedback").length}</strong></div></div>}
         {!history && !analytics && <div className="call-toolbar">
           <div className="call-navigation"><button type="button" aria-label="Previous period" onClick={() => move(-1)}><ChevronLeft size={16}/></button><button type="button" onClick={() => setAnchor(today)}>Today</button><button type="button" aria-label="Next period" onClick={() => move(1)}><ChevronRight size={16}/></button></div><h3>{rangeLabel}</h3>
           <div className="call-segmented call-calendar-views" aria-label="Calendar layout">{(["Day", "Work week", "Week", "Month"] as const).map(view => <button type="button" key={view} aria-pressed={calendarView === view} onClick={() => setCalendarView(view)}>{view}</button>)}</div>
         </div>}
         <div className="call-filters">
           <div className="call-search"><Search size={15}/><SearchInput aria-label="Search interviews" placeholder="Search company, type, contact..." value={query} onChange={e => setQuery(e.target.value)}/></div>
-          {!job && <select aria-label="Filter by profile" value={profileId} onChange={e => setProfileId(e.target.value)}><option value="">All visible profiles</option>{profiles.map(p => <option key={p.id} value={p.id}>{profileName(p)}</option>)}</select>}
+          {!job && <select aria-label="Filter by profile" value={profileId} onChange={e => setProfileId(e.target.value)}><option value="">All visible profiles</option>{availableProfiles.map(p => <option key={p.id} value={p.id}>{profileName(p)}</option>)}</select>}
           <select aria-label="Filter interview type" value={stageFilter} onChange={e => setStageFilter(e.target.value)}><option value="">All interview types</option>{[...new Set([...interviewStages, ...scoped.map(call => interviewType(call.stage))])].sort().map(type => <option key={type}>{type}</option>)}</select>
           <select aria-label="Filter call outcome" value={outcome} onChange={e => setOutcome(e.target.value)}><option value="">All outcomes</option>{callOutcomes.map(s => <option key={s}>{s}</option>)}</select>
           {(history || analytics) && <div className="call-date-range" role="group" aria-label="Interview date range">
@@ -219,17 +225,17 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
         </div>
         {(history || analytics) && periodFrom && periodTo && periodFrom > periodTo && <p role="alert" className="call-error">The From date must be on or before the To date.</p>}
         {!profiles.length && !analytics && <div className="call-empty"><UsersRound size={26}/><h3>Schedule your first interview</h3><p>Choose New interview and enter a profile name to get started.</p></div>}
-        {analytics ? <InterviewAnalytics calls={filtered} profiles={profiles} colors={data.colors} now={now.getTime()} onProfile={setProfileId} onType={setStageFilter}/> : profiles.length > 0 && (history ? <div className="call-history" ref={historyList}>
+        {analytics ? <InterviewAnalytics calls={filtered} profiles={careerProfiles} colors={data.colors} now={now.getTime()} onProfile={setProfileId} onType={setStageFilter}/> : profiles.length > 0 && (history ? <div className="call-history" ref={historyList}>
           {!!calls.length && <div className="call-history-selection"><label><input type="checkbox" aria-label="Select all filtered calls" checked={selectedVisible.length === calls.length} ref={node => { if (node) node.indeterminate = selectedVisible.length > 0 && selectedVisible.length < calls.length; }} disabled={busy} onChange={e => setSelectedCalls(e.target.checked ? calls.map(call => call.id) : [])}/>Select all ({calls.length})</label><span>{selectedVisible.length ? `${selectedVisible.length} selected across all pages` : "Select calls to manage"}</span>{!!selectedVisible.length && <button type="button" disabled={busy} onClick={() => setSelectedCalls([])}>Clear</button>}<button type="button" className="call-danger-button" disabled={busy || !selectedVisible.length} onClick={() => void deleteSelected()}><Trash2 size={14}/>Delete selected{selectedVisible.length ? ` (${selectedVisible.length})` : ""}</button></div>}
           {!calls.length && <div className="call-empty"><History size={26}/><h3>{period === "Past" ? "No past calls in this view" : period === "Upcoming" ? "No upcoming calls in this view" : "No interviews in this view"}</h3><p>{query || outcome || stageFilter || periodFrom || periodTo ? "Try changing your search or filters." : "Add an interview to start tracking rounds and results."}</p></div>}
           {orderedCalls.slice(currentHistoryPage * historyPageSize, (currentHistoryPage + 1) * historyPageSize).map(call => <article className="call-history-row" key={call.id}>
-            <input type="checkbox" className="call-history-checkbox" aria-label={`Select call ${call.company} ${call.stage} ${zonedCallInput(call.startsAt, zone)}`} checked={selectedCalls.includes(call.id)} disabled={busy} onChange={e => setSelectedCalls(previous => e.target.checked ? [...previous, call.id] : previous.filter(id => id !== call.id))}/>
-            <div className="call-history-date"><strong>{dateLabel(zonedCallInput(call.startsAt, zone).slice(0, 10), { month: "short", day: "numeric" })}</strong><span>{dateLabel(zonedCallInput(call.startsAt, zone).slice(0, 10), { year: "numeric", weekday: "short" })}</span></div>
-            <button type="button" className="call-history-details" style={{ borderLeftColor: profileCallColor(call.profileId, data.colors) }} onClick={() => setDraft(call)}><strong>{call.company}<span>{call.stage}</span>{call.resumeStack && <span className="call-resume-stack" title="Resume stack">{call.resumeStack}</span>}</strong><span className="call-history-role">{call.title || "Interview"}{!job && <> · {profileFor(call) ? profileName(profileFor(call)!) : "Removed profile"}</>}</span><span><Clock3 size={12}/>{timeRange(call)} {zoneLabel(zone)} · {call.duration}m</span>{zones.length > 1 && <small>{zones.slice(1).map(z => `${callTimeLabel(call.startsAt, z)} ${zoneLabel(z)}`).join(" · ")}</small>}{call.notes && <p>{call.notes}</p>}</button>
-            <span className={`call-outcome ${statusClass(call.outcome)}`} title={call.autoFailed ? "Automatically failed after the feedback waiting period" : undefined}>{call.outcome}</span><div className="call-round-actions"><button type="button" className="call-next-round" aria-label={`View interview flow for ${call.company} ${call.stage}`} onClick={() => setFlowId(call.id)}><GitBranch size={14}/><span>Flow · {flow.byCall.get(call.id)?.length || 1}</span></button>{!flow.hasNext.has(call.id) && canScheduleNextRound(call) && <button type="button" className="call-next-round" title={`Schedule next round with ${call.company}`} onClick={() => add(today, 9 * 60, call)}><Plus size={14}/><span>Next round</span></button>}</div>
+            <input type="checkbox" className="call-history-checkbox" aria-label={`Select call ${call.company} ${call.stage} ${recordDay(call)}`} checked={selectedCalls.includes(call.id)} disabled={busy} onChange={e => setSelectedCalls(previous => e.target.checked ? [...previous, call.id] : previous.filter(id => id !== call.id))}/>
+            <div className="call-history-date"><strong>{recordLabel(call, { month: "short", day: "numeric" })}</strong><span>{isUntimedInterviewStage(call.stage) ? "Recorded" : recordLabel(call, { year: "numeric", weekday: "short" })}</span></div>
+            <button type="button" className="call-history-details" style={{ borderLeftColor: profileCallColor(call.profileId, data.colors) }} onClick={() => setDraft(call)}><strong>{call.company}<span>{call.stage}</span>{call.resumeStack && <span className="call-resume-stack" title="Resume stack">{call.resumeStack}</span>}</strong><span className="call-history-role">{call.title || "Interview"}{!job && <> · {profileFor(call) ? profileName(profileFor(call)!) : "Removed profile"}</>}</span>{isUntimedInterviewStage(call.stage) ? <span><GitBranch size={12}/>No scheduled time</span> : <span><Clock3 size={12}/>{timeRange(call)} {zoneLabel(zone)} · {call.duration}m</span>}{!isUntimedInterviewStage(call.stage) && zones.length > 1 && <small>{zones.slice(1).map(z => `${callTimeLabel(call.startsAt, z)} ${zoneLabel(z)}`).join(" · ")}</small>}{call.notes && <p>{call.notes}</p>}</button>
+            <span className={`call-outcome ${statusClass(call.outcome)}`} title={call.autoFailed ? "Automatically failed after the feedback waiting period" : undefined}>{call.outcome}</span><div className="call-round-actions"><button type="button" className="call-next-round" aria-label={`View interview flow for ${call.company} ${call.stage}`} onClick={() => setFlowId(call.id)}><GitBranch size={14}/><span>Flow · {flow.byCall.get(call.id)?.length || 1}</span></button>{!flow.hasNext.has(call.id) && canScheduleNextRound(call) && <button type="button" className="call-next-round" title={`Add next step for ${call.company}`} onClick={() => add(today, 9 * 60, call)}><Plus size={14}/><span>Next step</span></button>}</div>
           </article>)}
           {!!calls.length && <div className="call-history-footer">
-            <span role="status">{currentHistoryPage * historyPageSize + 1}–{Math.min((currentHistoryPage + 1) * historyPageSize, calls.length)} of {calls.length} interviews · {zoneLabel(zone)}</span>
+            <span role="status">{currentHistoryPage * historyPageSize + 1}–{Math.min((currentHistoryPage + 1) * historyPageSize, calls.length)} of {calls.length} steps · {zoneLabel(zone)}</span>
             <label className="call-page-size">Per page<select aria-label="Interviews per page" value={historyPageSize} onChange={e => { setHistoryPageSize(Number(e.target.value)); goToHistoryPage(0); }}>{[10, 25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
             <nav className="call-pagination" aria-label="Call history pages">
               <button type="button" aria-label="Previous call history page" disabled={currentHistoryPage === 0} onClick={() => goToHistoryPage(currentHistoryPage - 1)}><ChevronLeft size={14}/></button>
@@ -254,7 +260,7 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
       </div>
     </div>}
     {flowId && flow.byCall.has(flowId) && <InterviewFlow calls={flow.byCall.get(flowId)!} selectedId={flowId} profileName={profiles.find(p => p.id === flow.byCall.get(flowId)![0].profileId)?.name || "Profile"} zone={zone} hasNext={flow.hasNext} onClose={() => setFlowId(undefined)} onOpen={call => { setFlowId(undefined); setDraft(call); }} onNext={call => { setFlowId(undefined); add(today, 9 * 60, call); }}/> }
-    {draft && <CallEditor key={draft.id} initial={draft} existing={data.calls.some(c => c.id === draft.id)} hasNextRound={flow.hasNext.has(draft.id)} onFlow={() => { setFlowId(draft.id); setDraft(undefined); }} profiles={profiles} defaultZone={zone} reminders={data.reminders} outcomeRules={data.outcomeRules} clipboardContext={{ companies: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.company))], jobTitles: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.title))] }} onClose={() => setDraft(undefined)} onNext={call => add(today, 9 * 60, call)} onSave={async call => { await window.desktop.careerSaveCall(call); await reload(); callCalendarChanged(); }} onDelete={async id => { await window.desktop.careerDeleteCall(id); await reload(); callCalendarChanged(); }}/>}
+    {draft && <CallEditor key={draft.id} initial={draft} existing={data.calls.some(c => c.id === draft.id)} rounds={data.calls} hasNextRound={flow.hasNext.has(draft.id)} onFlow={() => { setFlowId(draft.id); setDraft(undefined); }} profiles={profiles} defaultZone={zone} reminders={data.reminders} outcomeRules={data.outcomeRules} clipboardContext={{ companies: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.company))], jobTitles: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.title))] }} onClose={() => setDraft(undefined)} onNext={call => add(today, 9 * 60, call)} onSave={async call => { await window.desktop.careerSaveCall(call); await reload(); callCalendarChanged(); }} onDelete={async id => { await window.desktop.careerDeleteCall(id); await reload(); callCalendarChanged(); }}/>}
     {zoneDialog && <CallTimezoneDialog zones={zones} labels={data.preferences.timezoneLabels} busy={busy} error={error} onClose={() => { setZoneDialog(false); setError(""); }} onSave={next => { void run(() => window.desktop.careerSaveCalendarPreferences(next)).then(saved => { if (saved) { setZoneDialog(false); callCalendarChanged(); } }); }}/>}
     {reminderDialog && <CallRemindersDialog initial={data.reminders} onClose={() => setReminderDialog(false)} onSave={async value => { await window.desktop.careerSaveCallReminderSettings(value); await reload(); callCalendarChanged(); }}/>}
     {settingsDialog === "menu" && <CallDialog title="Interview settings" subtitle="Choose what you want to manage." onClose={() => setSettingsDialog(undefined)}><div className="call-dialog-body call-settings-choices"><button type="button" aria-label="Prompt library" onClick={() => setSettingsDialog("prompts")}><BookOpen size={18}/><span><strong>Prompt library</strong><small>Templates, variables and default preparation prompt</small></span><ChevronRight size={16}/></button><button type="button" aria-label="Outcome rules" onClick={() => setSettingsDialog("rules")}><Settings2 size={18}/><span><strong>Outcome rules</strong><small>Awaiting feedback and automatic failure timing</small></span><ChevronRight size={16}/></button></div></CallDialog>}

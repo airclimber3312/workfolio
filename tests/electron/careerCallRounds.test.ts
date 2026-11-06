@@ -25,6 +25,27 @@ function fixture(run: (value: { profileId: string; otherProfileId: string; jobId
 }
 const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
 
+it("saves Reference and Offer only as linked untimed follow-ups and advances awaiting-feedback steps", () => fixture(({ profileId, seed, save, read }) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-02T18:00:00Z"));
+  try {
+    const first = makeCall(profileId), future = makeCall(profileId, { startsAt: "2027-01-03T18:00:00Z", outcome: "Scheduled" });
+    seed([first, future]);
+    expect(() => save(makeCall(profileId, { stage: "Reference" }))).toThrow("only be added after a past interview");
+    expect(() => save(makeCall(profileId, { stage: "Offer", previousCallId: future.id }))).toThrow("only be added after a past interview");
+    const reference = makeCall(profileId, { stage: "Reference", previousCallId: first.id, startsAt: "", duration: 0 });
+    save(reference);
+    const saved = read().find(call => call.id === reference.id)!;
+    expect(saved.startsAt).toBe(""); expect(saved.duration).toBe(0); expect(saved.reminderMinutes).toBeNull();
+    expect(saved.recordedAt).toBeTruthy();
+    expect(read().find(call => call.id === first.id)?.outcome).toBe("Passed");
+    save(makeCall(profileId, { stage: "Offer", previousCallId: reference.id, startsAt: "", duration: 0 }));
+    expect(read().find(call => call.id === reference.id)?.outcome).toBe("Passed");
+    save({ ...saved, notes: "References provided" });
+    expect(read().find(call => call.id === reference.id)?.recordedAt).toBe(saved.recordedAt);
+    expect(() => save(makeCall(profileId, { stage: "Unknown custom type" }))).toThrow("Choose an interview type");
+  } finally { clock.mockRestore(); }
+}));
+
 it.each(["Failed", "No show"] as const)("rejects a new linked round after %s while keeping existing history editable", outcome => fixture(({ profileId, seed, save, read }) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-02T18:00:00Z"));
   try {

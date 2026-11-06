@@ -5,6 +5,7 @@ import type { CareerProfile } from "../../../../shared/career";
 import { interviewStages, type CareerCall, type CallCalendarPreferences } from "../../../../shared/careerCalls";
 import { getInterviewPrompts, type CallReminderSettings } from "../../../../shared/careerCallReminders";
 import { callOutcomeAtTime, callOutcomesAtTime, type CallOutcomeRules } from "../../../../shared/careerCallOutcomes";
+import { canAddUntimedStep, isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
 import { canScheduleNextRound } from "../../../../shared/careerInterviewFlow";
 import { callTimeCandidates, callTimeLabel, callTimeToIso, callZoneLabel, zonedCallInput } from "../../../../shared/careerCallTime";
 import { commonProfileTimezones, otherProfileTimezones } from "../../../../shared/careerTimezones";
@@ -69,16 +70,17 @@ export function CallTimezoneDialog({ zones, labels, busy, error, onSave, onClose
   </CallDialog>;
 }
 
-export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onDelete, onNext, onClose, hasNextRound = false, onFlow }: {
+export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onDelete, onNext, onClose, hasNextRound = false, onFlow, rounds = [] }: {
   initial: CareerCall; existing: boolean; profiles: CareerProfile[]; defaultZone: string;
   reminders: CallReminderSettings;
   outcomeRules: CallOutcomeRules;
   clipboardContext?: InterviewClipboardContext;
   onSave: (call: CareerCall) => Promise<void>; onDelete: (id: string) => Promise<void>;
   onNext: (call: CareerCall) => void; onClose: () => void;
-  hasNextRound?: boolean; onFlow?: () => void;
+  hasNextRound?: boolean; onFlow?: () => void; rounds?: CareerCall[];
 }) {
   const [draft, setDraft] = useState(initial);
+  const untimed = isUntimedInterviewStage(draft.stage);
   const [clock, setClock] = useState(Date.now);
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 10000); return () => window.clearInterval(timer); }, []);
   const [profileInput, setProfileInput] = useState(() => {
@@ -93,7 +95,7 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
     setDraft(current => ({ ...current, profileId: profile?.id || newProfileId.current, profileName: profile ? undefined : name.trim() || undefined }));
   };
   const [zone, setZone] = useState(initial.timezone || defaultZone);
-  const [time, setTime] = useState(() => zonedCallInput(initial.startsAt, initial.timezone || defaultZone));
+  const [time, setTime] = useState(() => zonedCallInput(initial.startsAt || new Date().toISOString(), initial.timezone || defaultZone));
   const [preferred, setPreferred] = useState(initial.startsAt);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [contextLoading, setContextLoading] = useState(!!initial.applicationId);
@@ -163,7 +165,8 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
   const promptOptions = getInterviewPrompts(reminders);
   const timedCall = { ...draft, startsAt: candidates.length ? callTimeToIso(time, zone, preferred) : draft.startsAt };
   const outcomeOptions = callOutcomesAtTime(timedCall, clock), outcome = callOutcomeAtTime(timedCall, clock);
-  const pastSchedule = outcome === "Awaiting feedback";
+  const pastSchedule = !untimed && outcome === "Awaiting feedback";
+  const allowUntimed = canAddUntimedStep(draft.previousCallId, draft.profileId, rounds, clock);
   useEffect(() => {
     if (candidates.length && outcome !== draft.outcome) setDraft(current => current.outcome === draft.outcome ? { ...current, outcome } : current);
   }, [outcome, draft.outcome, candidates.length]);
@@ -178,50 +181,51 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
     setBusy(true); setError("");
     try { await action(); onClose(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  return <CallDialog title={existing ? "Interview details" : "Schedule interview"} subtitle={draft.applicationId ? "Linked to this application." : "Plan a new interview or log a past call."} onClose={onClose} busy={busy} wide actions={!draft.applicationId && <button type="button" className="call-paste-button" disabled={busy} onClick={() => void pasteSheetRow()}><ClipboardPaste size={14}/>Paste sheet row</button>}>
-    <form className="call-editor-form" onSubmit={e => { e.preventDefault(); if (contextLoading) return; const call = { ...draft, startsAt: callTimeToIso(time, zone, preferred) }; void perform(() => onSave({ ...call, outcome: callOutcomeAtTime(call), timezone: zone })); }}>
+  return <CallDialog title={untimed ? existing ? "Step details" : "Add workflow step" : existing ? "Interview details" : "Schedule interview"} subtitle={untimed ? "Record a follow-up without a scheduled time." : draft.applicationId ? "Linked to this application." : "Plan a new interview or log a past call."} onClose={onClose} busy={busy} wide actions={!draft.applicationId && <button type="button" className="call-paste-button" disabled={busy} onClick={() => void pasteSheetRow()}><ClipboardPaste size={14}/>Paste sheet row</button>}>
+    <form className="call-editor-form" onSubmit={e => { e.preventDefault(); if (contextLoading) return; const call = untimed ? { ...draft, startsAt: "", duration: 0, recordedAt: initial.recordedAt || new Date().toISOString() } : { ...draft, startsAt: callTimeToIso(time, zone, preferred) }; void perform(() => onSave({ ...call, outcome: callOutcomeAtTime(call), timezone: zone })); }}>
       <fieldset className="call-editor-fields" disabled={busy}>
         {importMessage && <p className="call-full-field call-help" role="status">{importMessage}</p>}
-        {!existing && ["Scheduled", "Awaiting feedback", "Passed"].includes(outcome) && <p className="call-full-field call-help">Saving this interview marks earlier rounds for the same job as Passed only if they are awaiting feedback.</p>}
+        {!existing && ["Scheduled", "Awaiting feedback", "Passed"].includes(outcome) && <p className="call-full-field call-help">Saving this step marks earlier rounds for the same job as Passed only if they are awaiting feedback.</p>}
         <label>Profile name<input aria-label="Interview profile" required maxLength={500} list="call-profile-names" readOnly={!!initial.applicationId} disabled={contextLoading} title={initial.applicationId ? "Profile is set by the linked job." : "Choose an existing profile or type another name."} placeholder="Choose a profile or type a name" value={profileInput} onChange={e => changeProfile(e.target.value)}/><datalist id="call-profile-names">{profiles.map(profile => <option key={profile.id} value={profile.label || profile.preferredName || profile.name}/>)}</datalist></label>
-        <label>Interview type<input required list="call-interview-stages" placeholder="Choose or enter a type" maxLength={100} value={draft.stage} onChange={e => setDraft({ ...draft, stage: e.target.value })}/><datalist id="call-interview-stages">{interviewStages.map(s => <option key={s} value={s}/>)}</datalist></label>
+        <label>Interview type<select aria-label="Interview type" required value={draft.stage} onChange={e => setDraft({ ...draft, stage: e.target.value, duration: isUntimedInterviewStage(e.target.value) ? 0 : draft.duration || 30 })}><option value="" disabled>Choose a type</option>{!interviewStages.includes(draft.stage) && draft.stage && <option>{draft.stage}</option>}{interviewStages.filter(stage => !isUntimedInterviewStage(stage) || allowUntimed || existing && stage === initial.stage).map(stage => <option key={stage} value={stage}>{stage}</option>)}</select></label>
         <label>Company<input required maxLength={500} value={draft.company} onChange={e => setDraft({ ...draft, company: e.target.value })}/></label>
         <label>Job title<input maxLength={500} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })}/></label>
         <label className="call-full-field">Resume stack<input aria-label="Resume stack" list="call-resume-stacks" maxLength={500} placeholder="React, Java, .NET..." value={draft.resumeStack || ""} onChange={e => changeContext("resumeStack", e.target.value)}/><datalist id="call-resume-stacks">{[...new Set(profiles.find(profile => profile.id === draft.profileId)?.resumeTypes || [])].map(stack => <option key={stack} value={stack}/>)}</datalist></label>
         <label>Resume link URL<div className="call-copy-field"><input aria-label="Resume link URL" inputMode="url" maxLength={4000} placeholder="Paste resume URL" value={draft.resumeUrl || ""} onChange={e => changeContext("resumeUrl", e.target.value)}/><button type="button" className="call-icon-button" aria-label={resumeUrlCopied ? "Resume URL copied" : "Copy resume URL"} disabled={!draft.resumeUrl} onClick={() => { void window.desktop.copyText(draft.resumeUrl || "").then(() => setResumeUrlCopied(true)).catch(e => setError(e.message)); }}>{resumeUrlCopied ? <Check size={14}/> : <Copy size={14}/>}</button></div></label>
         <label>Salary expectation<input aria-label="Salary expectation" maxLength={1000} placeholder="$140k – $170k / year" value={draft.salaryExpectation || ""} onChange={e => changeContext("salaryExpectation", e.target.value)}/></label>
         {initial.applicationId && <div className="call-linked-resume"><FileText size={16}/><div aria-live="polite"><strong>{contextLoading ? "Loading linked resume..." : draft.resumeText?.trim() ? "Resume content ready" : "No saved HTML resume for this job"}</strong><small>{draft.resumeText?.trim() ? `${resumeSource} · ${draft.resumeText.trim().split(/\s+/).length.toLocaleString()} words` : "You can also paste resume text in job context."}{resumeTruncated ? " · First 100,000 characters" : ""}</small></div><button type="button" aria-label="View resume text" disabled={contextLoading} onClick={viewResume}>{draft.resumeText?.trim() ? "View text" : "Add text"}</button><button type="button" aria-label="Copy resume text" disabled={contextLoading || !draft.resumeText?.trim()} onClick={() => void copyResume()}>{resumeCopied ? <Check size={13}/> : <Copy size={13}/>}<span>{resumeCopied ? "Copied" : "Copy text"}</span></button></div>}
-        <div className="call-editor-schedule">
+        {!untimed && <div className="call-editor-schedule">
           <label>Date & time<input type="datetime-local" required value={time} onChange={e => setTime(e.target.value)}/></label>
           <label>Duration (min)<input type="number" required min={5} max={1440} value={draft.duration} onChange={e => setDraft({ ...draft, duration: Number(e.target.value) })}/></label>
           <label>Timezone<select aria-label="Interview timezone" value={zone} onChange={e => changeZone(e.target.value)}><CallTimezoneOptions/></select></label>
           {candidates.length > 1 && <label>Clock occurrence<select aria-label="Clock occurrence" value={candidates.includes(preferred) ? preferred : candidates[0]} onChange={e => setPreferred(e.target.value)}>{candidates.map((instant, i) => <option key={instant} value={instant}>{i === 0 ? "First" : "Second"} occurrence · {callTimeLabel(instant, zone, true)}</option>)}</select></label>}
           <p className="call-schedule-preview">{candidates.length ? <>Ends at <strong>{callTimeLabel(new Date(new Date(callTimeToIso(time, zone, preferred)).getTime() + draft.duration * 60000), zone)}</strong> {callZoneLabel(zone)}{zone !== defaultZone && <> · {callTimeLabel(callTimeToIso(time, zone, preferred), defaultZone)} {callZoneLabel(defaultZone)} on your calendar</>}</> : "Choose a valid time. This hour may be skipped by daylight saving."}</p>
-        </div>
+        </div>}
+        {untimed && <p className="call-full-field call-help" role="status">This is an untimed workflow step. It stays in history and the flow without a calendar event or reminder.</p>}
         <label>Outcome<select aria-label="Interview outcome" value={outcome} onChange={e => setDraft({ ...draft, outcome: e.target.value as CareerCall["outcome"] })}>{outcomeOptions.map(s => <option key={s}>{s}</option>)}</select></label>
-        <label>Reminder{!reminders.enabled ? " (off)" : ""}<select aria-label="Interview reminder" value={draft.reminderMinutes === undefined ? "default" : draft.reminderMinutes === null ? "off" : String(draft.reminderMinutes)} onChange={e => setDraft({ ...draft, reminderMinutes: e.target.value === "default" ? undefined : e.target.value === "off" ? null : Number(e.target.value) })}><option value="default">Default ({reminders.minutesBefore} minutes before)</option><option value="off">No reminder for this interview</option>{[0, 5, 10, 15, 30, 60].map(minutes => <option key={minutes} value={minutes}>{minutes === 0 ? "At start time" : `${minutes} minutes before`}</option>)}{draft.reminderMinutes != null && ![0, 5, 10, 15, 30, 60].includes(draft.reminderMinutes) && <option value={draft.reminderMinutes}>{draft.reminderMinutes} minutes before</option>}</select></label>
+        {!untimed && <label>Reminder{!reminders.enabled ? " (off)" : ""}<select aria-label="Interview reminder" value={draft.reminderMinutes === undefined ? "default" : draft.reminderMinutes === null ? "off" : String(draft.reminderMinutes)} onChange={e => setDraft({ ...draft, reminderMinutes: e.target.value === "default" ? undefined : e.target.value === "off" ? null : Number(e.target.value) })}><option value="default">Default ({reminders.minutesBefore} minutes before)</option><option value="off">No reminder for this interview</option>{[0, 5, 10, 15, 30, 60].map(minutes => <option key={minutes} value={minutes}>{minutes === 0 ? "At start time" : `${minutes} minutes before`}</option>)}{draft.reminderMinutes != null && ![0, 5, 10, 15, 30, 60].includes(draft.reminderMinutes) && <option value={draft.reminderMinutes}>{draft.reminderMinutes} minutes before</option>}</select></label>}
         {pastSchedule && <p className="call-full-field call-help" role="status">This interview's start time has passed. It will be saved as awaiting feedback.</p>}
-        {outcome !== draft.outcome && !pastSchedule && <p className="call-full-field call-help" role="status">This interview has not started. It will be saved as Scheduled.</p>}
+        {!untimed && outcome !== draft.outcome && !pastSchedule && <p className="call-full-field call-help" role="status">This interview has not started. It will be saved as Scheduled.</p>}
         {draft.autoFailed && outcome === "Failed" && <p className="call-full-field call-help">Automatically marked failed after the feedback waiting period. You can change it using the outcome field.</p>}
-        <details className="call-editor-section"><summary><span>Interviewer & meeting</span><small>{draft.contact || draft.interviewerTitle || draft.meetingUrl ? "Added" : "Optional"}</small></summary><div className="call-editor-section-grid">
+        <details className="call-editor-section"><summary><span>{untimed ? "Contact" : "Interviewer & meeting"}</span><small>{draft.contact || draft.interviewerTitle || draft.meetingUrl ? "Added" : "Optional"}</small></summary><div className="call-editor-section-grid">
           <label>Interviewer / contact<input maxLength={500} value={draft.contact} onChange={e => setDraft({ ...draft, contact: e.target.value })}/></label>
           <label>Interviewer title<input maxLength={500} value={draft.interviewerTitle || ""} placeholder="Engineering manager, recruiter..." onChange={e => setDraft({ ...draft, interviewerTitle: e.target.value })}/></label>
-          <label className="call-full-field">Meeting link<input inputMode="url" maxLength={4000} placeholder="Paste any meeting link (Zoom, Teams, or another provider)" value={draft.meetingUrl} onChange={e => setDraft({ ...draft, meetingUrl: e.target.value })}/></label>
+          {!untimed && <label className="call-full-field">Meeting link<input inputMode="url" maxLength={4000} placeholder="Paste any meeting link (Zoom, Teams, or another provider)" value={draft.meetingUrl} onChange={e => setDraft({ ...draft, meetingUrl: e.target.value })}/></label>}
         </div></details>
-        <details className="call-editor-section"><summary><span>Preparation & notes</span><small>{draft.promptId || draft.notes || draft.autoFail !== undefined ? "Custom" : "Defaults"}</small></summary><div className="call-editor-section-grid">
-          <label>Preparation prompt<select aria-label="Interview preparation prompt" value={promptOptions.some(prompt => prompt.id === draft.promptId) ? draft.promptId : "default"} onChange={e => setDraft({ ...draft, promptId: e.target.value === "default" ? undefined : e.target.value })}><option value="default">Use default prompt</option>{promptOptions.map(prompt => <option key={prompt.id} value={prompt.id}>{prompt.name}</option>)}</select></label>
-          <label>Automatic failure<select aria-label="Automatic failure for this call" value={draft.autoFail === undefined ? "default" : String(draft.autoFail)} onChange={e => setDraft({ ...draft, autoFail: e.target.value === "default" ? undefined : e.target.value === "true" })}><option value="default">Default ({outcomeRules.autoFail ? `after ${outcomeRules.feedbackDays} days without feedback` : "disabled"})</option><option value="false">Never automatically fail this call</option><option value="true">Fail after {outcomeRules.feedbackDays} days without feedback</option></select></label>
+        <details className="call-editor-section"><summary><span>{untimed ? "Notes & feedback" : "Preparation & notes"}</span><small>{draft.promptId || draft.notes || draft.autoFail !== undefined ? "Custom" : "Defaults"}</small></summary><div className="call-editor-section-grid">
+          {!untimed && <label>Preparation prompt<select aria-label="Interview preparation prompt" value={promptOptions.some(prompt => prompt.id === draft.promptId) ? draft.promptId : "default"} onChange={e => setDraft({ ...draft, promptId: e.target.value === "default" ? undefined : e.target.value })}><option value="default">Use default prompt</option>{promptOptions.map(prompt => <option key={prompt.id} value={prompt.id}>{prompt.name}</option>)}</select></label>}
+          {!untimed && <label>Automatic failure<select aria-label="Automatic failure for this call" value={draft.autoFail === undefined ? "default" : String(draft.autoFail)} onChange={e => setDraft({ ...draft, autoFail: e.target.value === "default" ? undefined : e.target.value === "true" })}><option value="default">Default ({outcomeRules.autoFail ? `after ${outcomeRules.feedbackDays} days without feedback` : "disabled"})</option><option value="false">Never automatically fail this call</option><option value="true">Fail after {outcomeRules.feedbackDays} days without feedback</option></select></label>}
           <label className="call-full-field">Notes & feedback<textarea aria-label="Notes & feedback" rows={2} maxLength={10000} placeholder="What happened? What should you prepare for the next round?" value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })}/></label>
         </div></details>
         <details ref={contextDetails} className="call-editor-section call-job-context"><summary><span>Job & resume context</span><small>{draft.jobDescription || draft.resumeText || draft.jobUrl ? "Added" : "Optional"}</small></summary><label>Job description<textarea aria-label="Job description" rows={3} maxLength={100000} value={draft.jobDescription || ""} placeholder="Uses the linked job's locally saved description by default." onChange={e => changeContext("jobDescription", e.target.value)}/></label><label>Job link<input type="url" pattern="https?://.*" maxLength={4000} value={draft.jobUrl || ""} onChange={e => changeContext("jobUrl", e.target.value)}/></label><label>Resume content (plain text)<textarea ref={resumeField} className="call-resume-text" aria-label="Resume content (plain text)" rows={6} maxLength={100000} value={draft.resumeText || ""} placeholder="Uses the job's generated resume or saved profile experience by default." onChange={e => changeContext("resumeText", e.target.value)}/></label></details>
       </fieldset>
       {error && <p role="alert" className="call-error">{error}</p>}
       <footer className="call-dialog-actions">
-        {existing && <button type="button" className="call-danger-button" disabled={busy} onClick={() => { if (window.confirm("Delete this call from history and the calendar?")) void perform(() => onDelete(initial.id)); }}><Trash2 size={14}/>Delete call</button>}
+        {existing && <button type="button" className="call-danger-button" disabled={busy} onClick={() => { if (window.confirm(untimed ? "Delete this step from history and the interview flow?" : "Delete this call from history and the calendar?")) void perform(() => onDelete(initial.id)); }}><Trash2 size={14}/>{untimed ? "Delete step" : "Delete call"}</button>}
         {existing && onFlow && <button type="button" disabled={busy} onClick={onFlow}>View flow</button>}
-        {existing && !hasNextRound && canScheduleNextRound(initial) && canScheduleNextRound(draft) && <button type="button" disabled={busy} onClick={() => onNext(initial)}>Next round</button>}
+        {existing && !hasNextRound && canScheduleNextRound(initial) && canScheduleNextRound(draft) && <button type="button" disabled={busy} onClick={() => onNext(initial)}>Next step</button>}
         <span/>
-        <button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy || contextLoading || !candidates.length} className="primary">{busy ? "Saving..." : pastSchedule ? "Save past call" : "Save interview"}</button>
+        <button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy || contextLoading || !untimed && !candidates.length} className="primary">{busy ? "Saving..." : untimed ? "Save step" : pastSchedule ? "Save past call" : "Save interview"}</button>
       </footer>
     </form>
   </CallDialog>;
