@@ -4,7 +4,7 @@ import type { DesktopAPI } from "../../shared/api";
 const api: DesktopAPI = {
   careerInterviewProfiles: () => ipcRenderer.invoke("career:calls:profiles"),
   careerCallCalendar: () => ipcRenderer.invoke("career:calls:read"),
-  careerSaveCall: value => ipcRenderer.invoke("career:calls:save", value),
+  careerSaveCall: (value, options) => ipcRenderer.invoke("career:calls:save", value, options),
   careerInterviewJobContext: (profile, application) => ipcRenderer.invoke("career:calls:job-context", profile, application),
   careerDeleteCall: id => ipcRenderer.invoke("career:calls:delete", id),
   careerDeleteCalls: ids => ipcRenderer.invoke("career:calls:delete-many", ids),

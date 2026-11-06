@@ -2,11 +2,14 @@ import { Worker } from "node:worker_threads";
 import path from "node:path";
 import { dialog, shell, type BrowserWindow } from "electron";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
-import { osCipher, CareerRepository } from "./repository";
+import { CareerRepository } from "./repository";
 import { readCareerClipboard, writeCareerClipboard } from "./workerHost";
 import { printDocument } from "./documents";
 import { ProfileDocuments } from "./profileDocuments";
 import { registerCalendarWorker } from "./calendarWorkerService";
+import { registerBackgroundWorker } from "./backgroundWorkerService";
+import { registerCareerLocalActions } from "./localHostActions";
+import { replyCareerCipher } from "./workerCipher";
 
 /** Profile I/O, parsing, cache transactions and AI orchestration never execute on Electron's UI thread. */
 export async function registerCareerWorker(
@@ -25,6 +28,7 @@ export async function registerCareerWorker(
     { resolve: (value: any) => void; reject: (error: Error) => void }
   >();
   const channels = new Set<string>();
+  registerCareerLocalActions((name, callback) => { channels.add(name); handle(name, callback); }, new CareerRepository(db), window, id => invoke("career:sheet", [id, "pull"]));
   const profileDocuments = new ProfileDocuments(new CareerRepository(db));
   const fail = (error: Error) => {
     running = false;
@@ -146,53 +150,32 @@ export async function registerCareerWorker(
                 error: (error as Error).message,
               }),
           );
-        else if (message.type === "cipher") {
-          const state = new Int32Array(message.state),
-            bytes = new Uint8Array(message.bytes);
-          let result;
-          try {
-            result = {
-              value:
-                message.method === "seal"
-                  ? osCipher.seal(message.value)
-                  : osCipher.open(message.value),
-            };
-          } catch (error) {
-            result = { error: (error as Error).message };
-          }
-          let encoded = Buffer.from(JSON.stringify(result));
-          if (encoded.length > bytes.length)
-            encoded = Buffer.from(
-              JSON.stringify({
-                error: "Secure-storage response is too large.",
-              }),
-            );
-          bytes.set(encoded);
-          state[1] = encoded.length;
-          Atomics.store(state, 0, 1);
-          Atomics.notify(state, 0);
-        }
+        else if (message.type === "cipher") replyCareerCipher(message);
       });
     });
   const calendar = await registerCalendarWorker(handle, db.root);
-  try { await start(); } catch (error) { await calendar.close(); throw error; }
+  let reads: Awaited<ReturnType<typeof registerBackgroundWorker>>;
+  try {
+    reads = await registerBackgroundWorker((name, callback) => { channels.add(name); handle(name, callback); }, db.root, "localReadWorker.js", "Local read");
+  } catch (error) { await calendar.close(); throw error; }
+  try { await start(); } catch (error) { await Promise.all([calendar.close(), reads.close()]); throw error; }
   return {
     reminderSnapshot: (): Promise<import("../../../shared/careerCallReminders").CallReminderSnapshot> => calendar.invoke("career:calls:reminder-snapshot", []),
     reminderPayload: (id?: string): Promise<import("../../../shared/careerCallReminders").CallReminderPayload> => calendar.invoke("career:calls:reminder-payload", [id]),
-    busy: () => running || pending.size > 0 || calendar.busy(),
+    busy: () => running || pending.size > 0 || calendar.busy() || reads.busy(),
     profileDocumentResponse: (request: Request) =>
       profileDocuments.response(request),
     close: async () => {
       closed = true;
       fail(new Error("Profile service closed."));
-      await Promise.all([worker.terminate(), calendar.close()]);
+      await Promise.all([worker.terminate(), calendar.close(), reads.close()]);
     },
     reload: async () => {
       fail(new Error("Profile service reloaded."));
       const old = worker;
       worker = null as any;
       await old.terminate();
-      await calendar.reload();
+      await Promise.all([calendar.reload(), reads.reload()]);
       await start();
     },
   };

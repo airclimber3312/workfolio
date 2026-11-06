@@ -1,11 +1,11 @@
 import { z } from "zod";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 import { CareerRepository } from "./repository";
-import { callCalendarSchema, callCalendarPreferencesSchema, callSchema } from "../../../shared/careerCalls";
+import { callCalendarSchema, callCalendarPreferencesSchema, callSaveOptionsSchema, callSchema } from "../../../shared/careerCalls";
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
 import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
-import { canScheduleNextRound, deleteInterviewCalls } from "../../../shared/careerInterviewFlow";
+import { canScheduleNextRound, deleteInterviewCalls, insertPreviousInterviewCall } from "../../../shared/careerInterviewFlow";
 import { canAddUntimedStep, interviewStages, isUntimedInterviewStage } from "../../../shared/careerInterviewTypes";
 
 type Handle = (channel: string, callback: (...args: any[]) => unknown) => void;
@@ -97,11 +97,12 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
     const preferences = callCalendarPreferencesSchema.parse(input);
     writeCallCalendar({ ...readCallCalendar(), preferences });
   }));
-  handle("career:calls:save", input => db.transaction(() => {
+  handle("career:calls:save", (input, options) => db.transaction(() => {
+    const beforeCallId = callSaveOptionsSchema.optional().parse(options)?.beforeCallId;
     const call = callSchema.parse(input);
     const data = readCallCalendar();
     const existing = data.calls.find(c => c.id === call.id);
-    if (call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
+    if (!beforeCallId && call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
       const previous = data.calls.find(item => item.id === call.previousCallId);
       if (!previous || previous.profileId !== call.profileId) throw new Error("Choose a previous round from the same profile.");
       if (previous.stage === "Offer") throw new Error("Offer is the final step. No further steps can be added after it.");
@@ -138,8 +139,8 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
       call.resumeText ||= context.resumeText; call.resumeUrl ||= context.resumeUrl; call.salaryExpectation ||= context.salaryExpectation;
       call.resumeStack ??= context.resumeStack;
     }
-    const previousRounds = existing ? data.calls : passPreviousCallRounds(data.calls, call);
-    writeCallCalendar({...data, calls: [...previousRounds.filter(c => c.id !== call.id), call]});
+    const previousRounds = existing || beforeCallId ? data.calls : passPreviousCallRounds(data.calls, call);
+    writeCallCalendar({...data, calls: beforeCallId ? insertPreviousInterviewCall(data.calls, call, beforeCallId) : [...previousRounds.filter(c => c.id !== call.id), call]});
   }));
   handle("career:calls:delete", input => db.transaction(() => {
     const id = uuid.parse(input), data = readCallCalendar();

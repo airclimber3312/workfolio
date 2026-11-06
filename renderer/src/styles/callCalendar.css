@@ -425,7 +425,7 @@
 .interview-flow-node strong { font-size: 14px; overflow-wrap: anywhere; }
 .interview-flow-node time { font-size: 10px; color: var(--muted); line-height: 1.5; }
 .interview-flow-node small { font-size: 9px; color: var(--muted); margin-top: auto; }
-.interview-flow-next { display: flex; justify-content: flex-end; padding-top: 8px; }
+.interview-flow-next { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding-top: 8px; }
 .interview-analytics { display: flex; flex-direction: column; gap: 22px; padding: 4px 0 14px; }
 .interview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .interview-metrics > div { padding: 14px 16px; border-radius: 8px; background: var(--input); }

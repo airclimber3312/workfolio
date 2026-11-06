@@ -5,11 +5,16 @@ import path from 'node:path';
 export type Collection='jobs'|'recordings'|'notes'|'assets';
 const collections:Collection[]=['jobs','recordings','notes','assets'];
 
-/** One main-process repository. Python workers share only the transcripts table. */
+/** Workspace SQLite connection. Local query workers can open a read-only view. */
 export class WorkspaceDatabase {
  readonly connection:DatabaseSync;
  private depth=0;
- constructor(readonly root:string){
+ constructor(readonly root:string,options:{readOnly?:boolean}={}){
+  if(options.readOnly){
+   this.connection=new DatabaseSync(path.join(root,'workspace.sqlite'),{readOnly:true});
+   this.connection.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=0; PRAGMA query_only=ON;');
+   return;
+  }
   fs.mkdirSync(root,{recursive:true});
   this.connection=new DatabaseSync(path.join(root,'workspace.sqlite'));
   this.connection.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;');

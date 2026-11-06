@@ -1,10 +1,46 @@
 import { expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { callSchema, interviewStages } from "../../shared/careerCalls";
-import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, deleteInterviewCalls, interviewChartScale, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
+import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, deleteInterviewCalls, insertPreviousInterviewCall, previousInterviewTime, interviewChartScale, interviewJourneys, interviewStats, interviewType } from "../../shared/careerInterviewFlow";
 
 const profileId = randomUUID(), applicationId = randomUUID();
 const call = (values: Record<string, unknown> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2026-11-01T18:00:00Z", duration: 30, outcome: "Passed", ...values });
+
+it("inserts previous calls before the first and between linked rounds, preserving existing results and branches", () => {
+  const first = call({ startsAt: "2026-11-01T16:00:00Z", outcome: "Awaiting feedback" });
+  const last = call({ previousCallId: first.id, stage: "Technical" });
+  const branch = call({ previousCallId: first.id, startsAt: "2026-11-02T18:00:00Z" });
+  const previous = call({ startsAt: "2026-11-01T17:30:00Z", previousCallId: randomUUID() });
+  const source = [first, last, branch], result = insertPreviousInterviewCall(source, previous, last.id);
+  expect(result).toEqual([first, { ...last, previousCallId: previous.id }, branch, { ...previous, previousCallId: first.id }]);
+  expect(source[1]).toEqual(last);
+  const earlier = call({ startsAt: "2026-11-01T15:30:00Z" });
+  expect(insertPreviousInterviewCall([first], earlier, first.id)).toEqual([{ ...first, previousCallId: earlier.id }, { ...earlier, previousCallId: undefined }]);
+});
+
+it("infers a predecessor for old unlinked rounds and chooses a duration that fits the gap", () => {
+  const first = call({ startsAt: "2026-11-01T17:15:00Z", duration: 30 });
+  const current = call();
+  expect(previousInterviewTime([current], current)).toEqual({ startsAt: "2026-11-01T17:30:00.000Z", duration: 30 });
+  expect(previousInterviewTime([first, current], current)).toEqual({ startsAt: "2026-11-01T17:45:00.000Z", duration: 15 });
+  const previous = call(previousInterviewTime([first, current], current));
+  expect(insertPreviousInterviewCall([first, current], previous, current.id).at(-1)?.previousCallId).toBe(first.id);
+  expect(() => previousInterviewTime([{ ...first, duration: 45 }, current], current)).toThrow("no room");
+});
+
+it("rejects invalid previous-call inserts without mutating the original flow", () => {
+  const first = call({ startsAt: "2026-11-01T16:00:00Z" }), current = call({ previousCallId: first.id });
+  const previous = call({ startsAt: "2026-11-01T17:00:00Z" }), source = [first, current];
+  for (const patch of [
+    { startsAt: "2026-11-01T17:45:00Z" }, { startsAt: "2026-11-01T16:15:00Z" },
+    { profileId: randomUUID() }, { applicationId: randomUUID() }, { outcome: "Failed" as const },
+    { outcome: "No show" as const }, { stage: "Offer", startsAt: "", duration: 0 }, { id: current.id },
+  ]) expect(() => insertPreviousInterviewCall(source, { ...previous, ...patch }, current.id)).toThrow();
+  expect(() => insertPreviousInterviewCall(source, previous, randomUUID())).toThrow("no longer exists");
+  expect(() => insertPreviousInterviewCall([{ ...first, outcome: "Failed" }, current], previous, current.id)).toThrow("cannot be inserted");
+  expect(() => insertPreviousInterviewCall([{ ...current, previousCallId: randomUUID() }], previous, current.id)).toThrow("unavailable");
+  expect(current.previousCallId).toBe(first.id);
+});
 
 it("reconnects branches through deleted middle steps without changing surviving results or metadata", () => {
   const first = call(), middle = call({ previousCallId: first.id }), secondMiddle = call({ previousCallId: middle.id });

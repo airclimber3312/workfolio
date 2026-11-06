@@ -11,7 +11,7 @@ import { profileSchema, applicationSchema } from "../../shared/career";
 import { callSchema, callCalendarSchema, type CareerCall } from "../../shared/careerCalls";
 import { interviewJourneys } from "../../shared/careerInterviewFlow";
 
-function fixture(run: (value: { profileId: string; otherProfileId: string; jobId: string; otherJobId: string; seed: (calls: CareerCall[]) => void; save: (call: CareerCall) => void; read: () => CareerCall[]; remove: (ids: string | string[]) => void }) => void) {
+function fixture(run: (value: { profileId: string; otherProfileId: string; jobId: string; otherJobId: string; seed: (calls: CareerCall[]) => void; save: (call: CareerCall, options?: { beforeCallId: string }) => void; read: () => CareerCall[]; remove: (ids: string | string[]) => void }) => void) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-call-rounds-")), db = new WorkspaceDatabase(root);
   const repo = new CareerRepository(db, { seal: value => value, open: value => value }), handlers = new Map<string, Function>();
   try {
@@ -21,11 +21,26 @@ function fixture(run: (value: { profileId: string; otherProfileId: string; jobId
     run({ profileId: profile.id, otherProfileId: other.id, jobId: jobs[0].id, otherJobId: jobs[1].id,
       seed: calls => db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(JSON.stringify(callCalendarSchema.parse({ calls, outcomeRules: { autoFail: false } }))),
       remove: ids => { handlers.get(Array.isArray(ids) ? "career:calls:delete-many" : "career:calls:delete")!(ids); },
-      save: call => { handlers.get("career:calls:save")!(call); }, read: () => handlers.get("career:calls:read")!().calls,
+      save: (call, options) => { handlers.get("career:calls:save")!(call, options); }, read: () => handlers.get("career:calls:read")!().calls,
     });
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
 const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
+
+it("atomically inserts an earlier call without passing existing awaiting-feedback rounds", () => fixture(({ profileId, seed, save, read }) => {
+  const first = makeCall(profileId, { startsAt: "2027-01-01T16:00:00Z" });
+  const current = makeCall(profileId, { previousCallId: first.id });
+  seed([first, current]);
+  const earlier = makeCall(profileId, { startsAt: "2027-01-01T17:00:00Z" });
+  save(earlier, { beforeCallId: current.id });
+  const result = read();
+  expect(result.find(call => call.id === current.id)?.previousCallId).toBe(earlier.id);
+  expect(result.find(call => call.id === earlier.id)?.previousCallId).toBe(first.id);
+  expect(result.find(call => call.id === first.id)?.outcome).toBe("Awaiting feedback");
+  const snapshot = read();
+  expect(() => save(makeCall(profileId, { startsAt: "2027-01-01T19:00:00Z" }), { beforeCallId: current.id })).toThrow("must end");
+  expect(read()).toEqual(snapshot);
+}));
 
 it.each([false, true])("reconnects deleted middle steps through the calendar API and preserves later milestone eligibility (bulk=%s)", bulk => fixture(({ profileId, otherProfileId, seed, remove, save, read }) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-04T18:00:00Z"));

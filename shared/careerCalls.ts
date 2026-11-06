@@ -42,6 +42,8 @@ export const callSchema = z.object({
   reminderMinutes: null, autoFail: false, meetingUrl: "", timezone: undefined,
 } : call);
 export type CareerCall = z.infer<typeof callSchema>;
+export const callSaveOptionsSchema = z.object({ beforeCallId: z.string().uuid().optional() }).strict();
+export type CallSaveOptions = z.infer<typeof callSaveOptionsSchema>;
 export interface InterviewJobContext {
   jobDescription: string;
   jobUrl: string;

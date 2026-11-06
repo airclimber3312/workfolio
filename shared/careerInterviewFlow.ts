@@ -1,9 +1,42 @@
 import type { CareerCall } from "./careerCalls";
 import { normalizedJobUrl } from "./careerRules";
 import { zonedCallInput } from "./careerCallTime";
-import { interviewRecordTime, normalizeInterviewStage } from "./careerInterviewTypes";
+import { interviewRecordTime, isUntimedInterviewStage, normalizeInterviewStage } from "./careerInterviewTypes";
 
 export const canScheduleNextRound = (call: Pick<CareerCall, "outcome"> & Partial<Pick<CareerCall, "stage">>) => normalizeInterviewStage(call.stage || "") !== "Offer" && !["Failed", "No show"].includes(call.outcome);
+
+export function previousInterviewCall(calls: CareerCall[], current: CareerCall) {
+  if (current.previousCallId) return calls.find(call => call.id === current.previousCallId && call.profileId === current.profileId);
+  const journey = interviewJourneys(calls).byCall.get(current.id) || [];
+  return journey[journey.findIndex(call => call.id === current.id) - 1];
+}
+
+export function previousInterviewTime(calls: CareerCall[], current: CareerCall) {
+  if (isUntimedInterviewStage(current.stage)) throw new Error("Choose a timed interview to add a previous call.");
+  const previous = previousInterviewCall(calls, current), end = Date.parse(current.startsAt);
+  const available = previous ? Math.floor((end - Date.parse(previous.startsAt) - previous.duration * 60000) / 60000) : 30;
+  if (!Number.isFinite(available) || available < 5) throw new Error("There is no room for another call between these interviews. Adjust their times first.");
+  const duration = Math.min(30, available);
+  return { startsAt: new Date(end - duration * 60000).toISOString(), duration };
+}
+
+/** Insert a new predecessor and reconnect the selected interview in one operation. */
+export function insertPreviousInterviewCall(calls: CareerCall[], call: CareerCall, beforeId: string) {
+  const current = calls.find(item => item.id === beforeId);
+  if (!current) throw new Error("The selected interview no longer exists. Refresh and try again.");
+  if (calls.some(item => item.id === call.id)) throw new Error("Use a new call when adding a previous interview.");
+  if (current.profileId !== call.profileId || current.applicationId !== call.applicationId) throw new Error("A previous call must use the same profile and linked job.");
+  if (isUntimedInterviewStage(current.stage) || isUntimedInterviewStage(call.stage)) throw new Error("Previous calls need a scheduled date and time. Reference and Offer are follow-up steps.");
+  if (!canScheduleNextRound(call)) throw new Error("A Failed or No show call cannot precede another interview.");
+  const previous = previousInterviewCall(calls, current);
+  if (current.previousCallId && !previous) throw new Error("The previous interview link is unavailable. Refresh the interview flow first.");
+  const start = Date.parse(call.startsAt), end = start + call.duration * 60000;
+  if (end > Date.parse(current.startsAt)) throw new Error("The previous call must end at or before the selected interview starts.");
+  if (previous && (!canScheduleNextRound(previous) || isUntimedInterviewStage(previous.stage))) throw new Error("A call cannot be inserted after a Failed, No show, Reference or Offer step.");
+  if (previous && start < Date.parse(previous.startsAt) + previous.duration * 60000) throw new Error("The previous call must start after the preceding interview ends.");
+  const inserted = { ...call, previousCallId: previous?.id };
+  return [...calls.map(item => item.id === beforeId ? { ...item, previousCallId: inserted.id } : item), inserted];
+}
 
 /** Remove records while reconnecting each surviving child through deleted ancestors. */
 export function deleteInterviewCalls(calls: CareerCall[], deleted: ReadonlySet<string>) {

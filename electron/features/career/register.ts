@@ -1,3 +1,5 @@
+import { registerCareerLocalActions } from "./localHostActions";
+import { registerCareerLocalReads, readUrlCleanerRules, urlCleanerSchema } from "./localReadService";
 import { registerInterviewCalendar } from "./calendarService";
 import { GenerationSheetProtection } from "./sheetProtection";
 import { careerWorkspacePreferencesSchema } from "../../../shared/careerWorkspacePreferences";
@@ -7,11 +9,7 @@ import { fieldSheetValue, getProfileFields, normalizeInfoLabel } from "../../../
 import { profileTimezoneForSheet } from "../../../shared/careerTimezones";
 import { careerJobPreferencesSchema } from "../../../shared/careerJobPreferences";
 import { careerResponseLogger } from "./responseLog";
-import {
-  defaultUrlCleanerRules,
-  cleanJobUrl,
-} from "../../../shared/careerUrlCleaner";
-import { careerSheetTemplateUrl } from "../../../shared/careerSheetTemplate";
+import { cleanJobUrl } from "../../../shared/careerUrlCleaner";
 import { uniqueCompanies } from "../../../shared/careerCompanies";
 import { emitCareerLog } from "./workerHost";
 import { profileTemplateValues } from "../../../shared/careerTemplateData";
@@ -22,7 +20,6 @@ import {
   generationControl,
 } from "./generationControl";
 import { birthdayForSheet, ssnLastFour } from "../../../shared/careerIdentity";
-import { fileURLToPath } from "node:url";
 import {
   saveProfilePdf,
   saveProfileHtml,
@@ -53,7 +50,7 @@ import {
   type SheetActionResult,
 } from "../../../shared/career";
 import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
-import { CareerRepository, strongPassword } from "./repository";
+import { CareerRepository } from "./repository";
 import { CareerGoogle } from "./google";
 import { NativeCareerSheets } from "./nativeSheets";
 import { serviceCredentials } from "./serviceAccount";
@@ -338,12 +335,8 @@ export function registerCareer(
       ],
     };
   }
-  handle("career:clipboard:read", async () => {
-    return readCareerClipboard();
-  });
-  handle("career:sheet-template:open", () =>
-    shell.openExternal(careerSheetTemplateUrl),
-  );
+  registerCareerLocalActions(handle, repo, window);
+  registerCareerLocalReads(handle, repo);
   handle("career:date-sync:save", (value) => {
     const enabled = z.boolean().parse(value);
     db.connection
@@ -616,7 +609,6 @@ export function registerCareer(
       return repo.profile(p.id);
     });
   });
-  handle("career:private", (value) => repo.privateProfile(uuid.parse(value)));
   handle("career:profile-documents:list", (id) =>
     locked(uuid.parse(id), () => profileDocuments.list(uuid.parse(id))),
   );
@@ -692,7 +684,6 @@ export function registerCareer(
       });
     });
   });
-  handle("career:password", () => strongPassword());
   handle("career:profile:delete", async (value) => {
     const id = uuid.parse(value);
     unlocked(id);
@@ -1206,13 +1197,6 @@ export function registerCareer(
       repo.saveProfile({ ...p, autoWorkflowAfterCopy: enabled });
     }
   });
-  handle("career:folder:choose", async () => {
-    const result = await dialog.showOpenDialog(window(), {
-      title: "Select local resume and cover letter folder",
-      properties: ["openDirectory", "createDirectory"],
-    });
-    return result.canceled ? null : result.filePaths[0] || null;
-  });
   handle(
     "career:links:sortStack",
     async (values, dateValue, directionValue) => {
@@ -1266,32 +1250,6 @@ export function registerCareer(
       });
     }
   });
-  handle("career:url", async (value) => {
-    const url = z.string().url().max(3000).parse(value),
-      parsed = new URL(url);
-    if (parsed.protocol === "file:") {
-      const local = fileURLToPath(parsed);
-      const known = repo.db.connection
-        .prepare(
-          "SELECT 1 FROM career_documents WHERE json_extract(data,'$.resumePath')=? OR json_extract(data,'$.coverPath')=?",
-        )
-        .get(local, local);
-      if (!known || path.extname(local).toLowerCase() !== ".pdf")
-        throw new Error(
-          "This local PDF is not available in the workspace. Regenerate it first.",
-        );
-      const error = await shell.openPath(local);
-      if (error) throw new Error(error);
-      return;
-    }
-    if (
-      !["https:", "http:"].includes(parsed.protocol) ||
-      parsed.username ||
-      parsed.password
-    )
-      throw new Error("Use an HTTP or HTTPS URL without credentials.");
-    await shell.openExternal(url);
-  });
   const jobPreferencesKey = (value: unknown) => {
     if (value === undefined) return "jobs:preferences:batch";
     const id = uuid.parse(value);
@@ -1306,9 +1264,6 @@ export function registerCareer(
       row ? JSON.parse(String(row.data)) : {},
     );
   };
-  handle("career:jobs:preferences", (value) =>
-    readJobPreferences(jobPreferencesKey(value)),
-  );
   handle("career:jobs:preferences:save", (value, input) => {
     const key = jobPreferencesKey(value);
     const patch = careerJobPreferencesSchema.partial().strict().parse(input);
@@ -1525,32 +1480,9 @@ export function registerCareer(
       deferResult(id, "salary", key);
     },
   });
-  const cleanerSchema = z.object({
-    parameters: z
-      .array(
-        z
-          .string()
-          .trim()
-          .min(1)
-          .max(128)
-          .refine(
-            (value) => !/[&=#\s]/.test(value),
-            "Use a parameter name or wildcard, without &, =, # or spaces.",
-          ),
-      )
-      .max(200),
-    removeTrailingSlash: z.boolean(),
-  });
-  const cleanerRules = () => {
-    const row = db.connection
-      .prepare("SELECT data FROM career_settings WHERE key='url-cleaner:rules'")
-      .get();
-    return row
-      ? cleanerSchema.parse(JSON.parse(String(row.data)))
-      : defaultUrlCleanerRules;
-  };
+  const cleanerSchema = urlCleanerSchema;
+  const cleanerRules = () => readUrlCleanerRules(repo);
   void protections.recover().catch(error => emitLog((error as Error).message, "normal"));
-  handle("career:urls:rules", cleanerRules);
   handle("career:urls:rules:save", (value) => {
     const parsed = cleanerSchema.parse(value);
     const rules = { ...parsed, parameters: uniqueCompanies(parsed.parameters) };
