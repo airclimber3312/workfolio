@@ -101,15 +101,16 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
     const call = callSchema.parse(input);
     const data = readCallCalendar();
     const existing = data.calls.find(c => c.id === call.id);
+    if (call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
+      const previous = data.calls.find(item => item.id === call.previousCallId);
+      if (!previous || previous.profileId !== call.profileId) throw new Error("Choose a previous round from the same profile.");
+      if (previous.stage === "Offer") throw new Error("Offer is the final step. No further steps can be added after it.");
+      if (!canScheduleNextRound(previous)) throw new Error("A next round cannot be scheduled after a Failed or No show call. Update the previous outcome first.");
+    }
     if (!interviewStages.includes(call.stage) && (!existing || existing.stage !== call.stage)) throw new Error("Choose an interview type from the list.");
     if (isUntimedInterviewStage(call.stage)) {
       if ((!existing || !isUntimedInterviewStage(existing.stage) || existing.stage !== call.stage || existing.previousCallId !== call.previousCallId || existing.profileId !== call.profileId) && !canAddUntimedStep(call.previousCallId, call.profileId, data.calls)) throw new Error("Reference and Offer can only be added after a past interview. Open that call and choose Next step.");
       call.recordedAt = existing?.recordedAt || new Date(Date.now()).toISOString();
-    }
-    if (call.previousCallId && (!existing || existing.previousCallId !== call.previousCallId)) {
-      const previous = data.calls.find(item => item.id === call.previousCallId);
-      if (!previous || previous.profileId !== call.profileId) throw new Error("Choose a previous round from the same profile.");
-      if (!canScheduleNextRound(previous)) throw new Error("A next round cannot be scheduled after a Failed or No show call. Update the previous outcome first.");
     }
     if (existing?.applicationId && existing.profileId !== call.profileId) throw new Error("The profile is set by the linked job. Only manually added interviews can move to another profile.");
     const careerProfile = repo.profiles().find(profile => profile.id === call.profileId);

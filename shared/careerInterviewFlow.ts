@@ -3,7 +3,7 @@ import { normalizedJobUrl } from "./careerRules";
 import { zonedCallInput } from "./careerCallTime";
 import { interviewRecordTime, normalizeInterviewStage } from "./careerInterviewTypes";
 
-export const canScheduleNextRound = (call: Pick<CareerCall, "outcome">) => !["Failed", "No show"].includes(call.outcome);
+export const canScheduleNextRound = (call: Pick<CareerCall, "outcome"> & Partial<Pick<CareerCall, "stage">>) => normalizeInterviewStage(call.stage || "") !== "Offer" && !["Failed", "No show"].includes(call.outcome);
 
 export function careerProfileCalls(calls: CareerCall[], profiles: { id: string }[]) {
   const ids = new Set(profiles.map(profile => profile.id));

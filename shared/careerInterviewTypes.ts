@@ -15,7 +15,7 @@ export function canAddUntimedStep(previousId: string | undefined, profileId: str
   while (previousId && !seen.has(previousId)) {
     seen.add(previousId);
     const previous = byId.get(previousId);
-    if (!previous || previous.profileId !== profileId || ["Failed", "No show"].includes(previous.outcome || "")) return false;
+    if (!previous || previous.profileId !== profileId || normalizeInterviewStage(previous.stage) === "Offer" || ["Failed", "No show"].includes(previous.outcome || "")) return false;
     if (!isUntimedInterviewStage(previous.stage)) return Date.parse(previous.startsAt) <= now;
     previousId = previous.previousCallId;
   }

@@ -28,6 +28,12 @@ it("blocks next rounds after Failed and No show outcomes", () => {
   for (const outcome of ["Scheduled", "Awaiting feedback", "Passed", "Cancelled"] as const) expect(canScheduleNextRound({ outcome })).toBe(true);
 });
 
+it("treats Offer as the final step regardless of its outcome", () => {
+  for (const outcome of ["Scheduled", "Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"] as const)
+    expect(canScheduleNextRound({ stage: "Offer", outcome })).toBe(false);
+  expect(canScheduleNextRound({ stage: "Reference", outcome: "Passed" })).toBe(true);
+});
+
 it("uses inclusive local calendar dates for period filtering and supports one-sided ranges", () => {
   const from = "2026-11-05", to = "2026-11-05", zone = "America/Los_Angeles";
   expect(callWithinPeriod(call({ startsAt: "2026-11-05T07:59:59Z" }), from, to, zone)).toBe(false);

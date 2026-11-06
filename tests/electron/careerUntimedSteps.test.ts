@@ -35,6 +35,8 @@ it("permits milestones only after a past call in the same profile, including Ref
   expect(canAddUntimedStep(first.id, profileId, [{ ...first, outcome: "Failed" }], now)).toBe(false);
   expect(canAddUntimedStep(reference.id, profileId, [first, reference], now)).toBe(true);
   expect(canAddUntimedStep(reference.id, profileId, [reference], now)).toBe(false);
+  const offer = make({ stage: "Offer", previousCallId: reference.id });
+  expect(canAddUntimedStep(offer.id, profileId, [first, reference, offer], now)).toBe(false);
 });
 
 it("keeps steps in flow order and filters by recorded date without a scheduled time", () => {

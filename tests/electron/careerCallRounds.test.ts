@@ -25,6 +25,15 @@ function fixture(run: (value: { profileId: string; otherProfileId: string; jobId
 }
 const makeCall = (profileId: string, values: Partial<CareerCall> = {}) => callSchema.parse({ id: randomUUID(), profileId, company: "Example", title: "Engineer", stage: "Intro", startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Awaiting feedback", ...values });
 
+it("rejects timed and untimed follow-ups after Offer while keeping the offer editable", () => fixture(({ profileId, seed, save, read }) => {
+  const first = makeCall(profileId), offer = makeCall(profileId, { stage: "Offer", previousCallId: first.id, outcome: "Passed" });
+  seed([first, offer]);
+  for (const stage of ["Technical", "Reference", "Offer"]) expect(() => save(makeCall(profileId, { stage, previousCallId: offer.id }))).toThrow("Offer is the final step");
+  expect(read()).toHaveLength(2);
+  expect(() => save({ ...offer, notes: "Offer accepted" })).not.toThrow();
+  expect(read().find(step => step.id === offer.id)?.notes).toBe("Offer accepted");
+}));
+
 it("saves Reference and Offer only as linked untimed follow-ups and advances awaiting-feedback steps", () => fixture(({ profileId, seed, save, read }) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-02T18:00:00Z"));
   try {
