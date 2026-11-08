@@ -514,7 +514,7 @@ export function strongPassword() {
     "ABCDEFGHJKLMNPQRSTUVWXYZ",
     "abcdefghijkmnopqrstuvwxyz",
     "23456789",
-    "!@#$%&*+-=?",
+    "@$!%*?^&_#",
   ];
   const all = groups.join(""),
     chars = groups.map((g) => g[randomInt(g.length)]);

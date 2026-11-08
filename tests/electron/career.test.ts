@@ -268,7 +268,8 @@ describe("career workspace boundaries", () => {
       expect(s).toMatch(/[A-Z]/);
       expect(s).toMatch(/[a-z]/);
       expect(s).toMatch(/[0-9]/);
-      expect(s).toMatch(/[!@#$%&*+\-=?]/);
+      expect(s).toMatch(/[@$!%*?^&_#]/);
+      expect(s).toMatch(/^[A-Za-z0-9@$!%*?^&_#]+$/);
     }
   });
   it("round-trips multiline sheet cells and idempotently imports profile-local jobs", () => {
