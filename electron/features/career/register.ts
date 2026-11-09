@@ -1297,6 +1297,8 @@ export function registerCareer(
   });
   handle("career:generation-lock:save", async (value) => {
     const enabled = z.boolean().parse(value);
+    if (!enabled && batch.running() && batch.contentProtectionProfiles().length)
+      throw new Error("Wait for document content syncing to finish before removing sheet protection.");
     repo.saveConfig({ ...repo.config(), lockSheetsDuringGeneration: enabled });
     if (enabled) { for (const id of new Set([...batch.protectionProfiles(), ...[...directGenerations].map(key => key.split(":")[0])])) await protections.acquire(id); }
     else {
@@ -1375,8 +1377,8 @@ export function registerCareer(
     });
   });
   const batch = registerCareerBatch(handle, repo, window, {
-    fillDocumentContents: (id, key) => locked(id, () => sheets.fillDocumentContents(id, key)),
-    protectGeneration: id => protections.acquire(id),
+    fillDocumentContents: (id, keys) => locked(id, () => sheets.fillDocumentContents(id, keys)),
+    protectGeneration: (id, force) => protections.acquire(id, force),
     releaseProtection: releaseProfileProtection,
     debug,
     responseLogger,

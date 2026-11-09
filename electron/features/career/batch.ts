@@ -29,7 +29,7 @@ export function registerCareerBatch(
   window: () => BrowserWindow,
   ops: {
     debug?: (message: string) => void;
-    protectGeneration?: (profile: string) => Promise<void>;
+    protectGeneration?: (profile: string, force?: boolean) => Promise<void>;
     releaseProtection?: (profile: string) => Promise<void>;
     unlocked: (id: string) => void;
     locked: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
@@ -64,7 +64,7 @@ export function registerCareerBatch(
       keys: string[],
     ) => Promise<void>;
     validateDocuments?: (id: string) => void;
-    fillDocumentContents?: (id: string, app: string) => Promise<void>;
+    fillDocumentContents?: (id: string, apps: string[]) => Promise<void>;
     reconcile?: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
     syncDate?: (id: string, date: string) => Promise<unknown>;
@@ -171,11 +171,13 @@ export function registerCareerBatch(
     if (task.state === "Error" && task.error.startsWith("Status sync failed:"))
       task.stage = "Status sync failed";
   const protectingProfiles = new Set<string>();
+  const contentProtectedProfiles = new Set<string>();
   const finalizingProfiles = new Set<string>();
   const currentJobs = new Set<string>();
   const syncingGroups = new Set<string>();
   const generationProfiles = () => [...new Set([
-    ...tasks.filter(t => ["salary", "tailor", "workflow"].includes(t.action) && ["Queued", "Running"].includes(t.state)).map(t => t.profileId),
+    ...tasks.filter(t => ["salary", "tailor", "workflow", "contents"].includes(t.action) && ["Queued", "Running"].includes(t.state)).map(t => t.profileId),
+    ...(running ? [...contentProtectedProfiles] : []),
     ...(running ? [...currentJobs, ...syncingGroups].map(key => key.split(":")[0]) : []),
   ])];
   const pendingStatus = new Map<string, Set<string>>();
@@ -410,22 +412,25 @@ export function registerCareerBatch(
     const preparedWorkflows = new Map<string, CareerBatchTask>();
     const finishGenerationGroup = async (
       id: string,
-      kind: "salary" | "tailor",
+      kind: "salary" | "tailor" | "contents",
     ) => {
       const key = id + ":" + kind;
+      const matches = (t: CareerBatchTask) => kind === "contents"
+        ? t.action === "contents" || (t.action === "tailor" && t.fillDocumentContents)
+        : t.action === kind;
       if (
         syncingGroups.has(key) ||
         tasks.some(
           (t) =>
             t.profileId === id &&
-            t.action === kind &&
+            matches(t) &&
             ["Queued", "Running"].includes(t.state),
         )
       )
         return;
       const completed = [...touched].filter(
         (t) =>
-          t.profileId === id && t.action === kind && !syncedTasks.has(t.id),
+          t.profileId === id && matches(t) && !syncedTasks.has(kind + ":" + t.id) && (kind !== "contents" || t.state === "Done"),
       );
       if (!completed.length) return;
       syncingGroups.add(key);
@@ -434,7 +439,7 @@ export function registerCareerBatch(
       for (const t of completed) {
         if (t.state === "Done") t.state = "Running";
         t.stage =
-          kind === "salary"
+          kind === "contents" ? "Syncing profile document contents to Google Sheets" : kind === "salary"
             ? "Syncing profile salary results to Google Sheets"
             : "Syncing profile resume and cover-letter results to Google Sheets";
       }
@@ -446,9 +451,11 @@ export function registerCareerBatch(
           try {
             await retryGenerationOperation(
               () =>
-                ops.generationResults?.(id, kind, [
-                  ...new Set(remaining.map((t) => t.applicationId)),
-                ]) || Promise.resolve(),
+                kind === "contents"
+                  ? ops.fillDocumentContents
+                    ? ops.fillDocumentContents(id, [...new Set(remaining.map(t => t.applicationId))])
+                    : Promise.reject(new Error("Document content syncing is unavailable."))
+                  : ops.generationResults?.(id, kind, [...new Set(remaining.map(t => t.applicationId))]) || Promise.resolve(),
             );
             for (const t of remaining) {
               t.state = savedStates.get(t.id)!;
@@ -458,7 +465,7 @@ export function registerCareerBatch(
           } catch (error) {
             const identity = error as { code?: string; applicationId?: string };
             const affected =
-              identity.code === "SHEET_JOB_IDENTITY" &&
+              (identity.code === "SHEET_JOB_IDENTITY" || kind === "contents") &&
               remaining.some((t) => t.applicationId === identity.applicationId)
                 ? remaining.filter(
                     (t) => t.applicationId === identity.applicationId,
@@ -483,7 +490,7 @@ export function registerCareerBatch(
           }
         }
       } finally {
-        for (const t of completed) syncedTasks.add(t.id);
+        for (const t of completed) syncedTasks.add(kind + ":" + t.id);
         syncingGroups.delete(key);
         persist();
         await flushStatuses(id);
@@ -608,7 +615,7 @@ export function registerCareerBatch(
       // Verify only the touched rows, after their independent writes finish.
       if (!cancelled && ops.reconcile) {
         const completed = [...touched].filter(
-          (t) => t.state === "Done" && t.applicationId && !verifiedTasks.has(t.id) &&
+          (t) => t.action !== "contents" && t.state === "Done" && t.applicationId && !verifiedTasks.has(t.id) &&
             (!profileId || t.profileId === profileId),
         );
         const seen = new Set<string>();
@@ -651,7 +658,7 @@ export function registerCareerBatch(
       while (true) {
         // Aggressive retries stay inside the same profile session. Keep its
         // protection until generation, writes, verification and cleanup finish.
-        const perProfile = repo.config().lockSheetsDuringGeneration || tasks.some(task => task.aggressive && ["Queued", "Running"].includes(task.state));
+        const perProfile = repo.config().lockSheetsDuringGeneration || tasks.some(task => (task.aggressive || task.action === "contents" || task.fillDocumentContents) && ["Queued", "Running"].includes(task.state));
         const profileScope = continuingProfile || (perProfile ? tasks.find(task => task.state === "Queued")?.profileId : undefined);
         await Promise.all(
           Array.from(
@@ -684,7 +691,7 @@ export function registerCareerBatch(
                 const context = contextFor(t.profileId, t.applicationId);
                 try {
                   assertProfileWritable(repo.profile(t.profileId));
-                  if (["salary", "tailor", "workflow"].includes(t.action)) protectingProfiles.add(t.profileId);
+                  if (["salary", "tailor", "workflow", "contents"].includes(t.action)) protectingProfiles.add(t.profileId);
                   const retryable = ["salary", "tailor", "workflow"].includes(
                     t.action,
                   );
@@ -697,9 +704,11 @@ export function registerCareerBatch(
                     persist();
                     try {
                       context.signal.throwIfAborted();
-                      if (["salary", "tailor", "workflow"].includes(t.action) && ops.protectGeneration && repo.config().lockSheetsDuringGeneration) {
+                      const contentLock = t.action === "contents" || !!t.fillDocumentContents;
+                      if (contentLock) contentProtectedProfiles.add(t.profileId);
+                      if (["salary", "tailor", "workflow", "contents"].includes(t.action) && ops.protectGeneration && (repo.config().lockSheetsDuringGeneration || contentLock)) {
                         progress("Checking Google Sheet protection");
-                        await ops.protectGeneration(t.profileId);
+                        await ops.protectGeneration(t.profileId, contentLock);
                       }
                       context.logResponse = (body, status) =>
                         ops.responseLogger?.(
@@ -905,10 +914,9 @@ export function registerCareerBatch(
                             throw new Error(
                               "Documents saved; " + result.syncError,
                             );
-                          if (t.fillDocumentContents) await ops.fillDocumentContents?.(t.profileId, t.applicationId);
                         } else if (t.action === "contents") {
                           if (!ops.fillDocumentContents) throw new Error("Document content syncing is unavailable.");
-                          await ops.fillDocumentContents(t.profileId, t.applicationId);
+                          progress("Document contents queued for profile batch sync");
                         } else if (t.action === "prepare")
                           await ops.locked(t.profileId, async () => {
                             const result = await validateApplication(
@@ -1029,6 +1037,8 @@ export function registerCareerBatch(
             },
           ),
         );
+        for (const id of new Set([...touched].filter(t => !profileScope || t.profileId === profileScope).map(t => t.profileId)))
+          await finishGenerationGroup(id, "contents");
         await flushStatuses(profileScope);
         if (profileScope) {
           finalizingProfiles.add(profileScope);
@@ -1042,7 +1052,7 @@ export function registerCareerBatch(
             task.retryableFailure &&
             task.state === "Error" &&
             (!profileScope || task.profileId === profileScope) &&
-            (["salary", "tailor"].includes(task.action) ||
+            (["salary", "tailor", "contents"].includes(task.action) ||
               (task.action === "workflow" && !preparedWorkflows.has(task.id))),
         );
         if (!profileScope && !cancelled && repeat.length) await cleanupWorkflows(false);
@@ -1088,7 +1098,7 @@ export function registerCareerBatch(
             }
             pendingStatus.delete(profileScope);
             protectingProfiles.delete(profileScope);
-            try { await ops.releaseProtection?.(profileScope); }
+            try { await ops.releaseProtection?.(profileScope); contentProtectedProfiles.delete(profileScope); }
             catch (error) {
               protectingProfiles.add(profileScope);
               stopReason = (error as Error).message;
@@ -1136,7 +1146,8 @@ export function registerCareerBatch(
           if (task.state !== "Queued") continue;
           task.error = "";
           task.reuseGenerated = true;
-          syncedTasks.delete(task.id);
+          syncedTasks.delete(task.action + ":" + task.id);
+          syncedTasks.delete("contents:" + task.id);
           verifiedTasks.delete(task.id);
         }
         persist();
@@ -1152,7 +1163,7 @@ export function registerCareerBatch(
       try { await flushStatuses(); } catch (error) { stopReason = "Final status sync failed: " + (error as Error).message; }
       for (const id of [...protectingProfiles]) {
         protectingProfiles.delete(id);
-        try { await ops.releaseProtection?.(id); }
+        try { await ops.releaseProtection?.(id); contentProtectedProfiles.delete(id); }
         catch (error) { stopReason = (error as Error).message + ". Uncheck Protect Google Sheets during generation to retry unlocking."; }
       }
       running = false;
@@ -1468,10 +1479,11 @@ export function registerCareerBatch(
   });
   return {
     running: () => running,
+    contentProtectionProfiles: () => [...contentProtectedProfiles],
     generationProfiles,
     protectionProfiles: () => [...new Set([
       ...protectingProfiles,
-      ...tasks.filter(t => ["salary", "tailor", "workflow"].includes(t.action) && t.state === "Running").map(t => t.profileId),
+      ...tasks.filter(t => ["salary", "tailor", "workflow", "contents"].includes(t.action) && t.state === "Running").map(t => t.profileId),
       ...[...syncingGroups].map(key => key.split(":")[0]),
       ...finalizingProfiles,
     ])],

@@ -66,6 +66,15 @@ it("is opt-in, protects only Links for the service account, and preserves existi
   expect(f.sheets[4].protectedRanges).toEqual([]);
   expect(f.sheets[5].protectedRanges).toEqual([]);
 });
+it("forces a content-job lock without changing the general generation preference", async () => {
+  const f = fixture();
+  expect(f.repo.config().lockSheetsDuringGeneration).toBe(false);
+  await f.manager.acquire(f.p.id, true);
+  expect(f.sheets[0].protectedRanges).toHaveLength(2);
+  expect(f.repo.config().lockSheetsDuringGeneration).toBe(false);
+  await f.manager.releaseAll();
+  expect(f.sheets[0].protectedRanges).toHaveLength(1);
+});
 it("journals before sending and recovers only its own protections after an interrupted app", async () => {
   const f = fixture();
   f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });

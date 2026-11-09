@@ -41,7 +41,7 @@ it.each([
     const app = repo.saveApplication({ ...job(p.id), salaryText: "120k", resumeUrl: complete ? "https://example.com/resume" : "", coverUrl: complete ? "https://example.com/cover" : "" });
     let generated = complete;
     const generate = vi.fn(async () => { generated = true; return {}; });
-    const contents = vi.fn(async (id: string, key: string) => { expect(id).toBe(p.id); expect(key).toBe(app.id); expect(generated).toBe(true); });
+    const contents = vi.fn(async (id: string, keys: string[]) => { expect(id).toBe(p.id); expect(keys).toEqual([app.id]); expect(generated).toBe(true); });
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, { unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary: async () => {}, sync: async () => {}, fillDocumentContents: contents });
     handlers.get("career:batch:start")!(action, [p.id], [app.id], { fillDocumentContents: fill, onlyMissingOrFailed: true });
     await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
@@ -61,6 +61,65 @@ const job = (p: string, i = 0) =>
     createdAt: i + 1,
     updatedAt: 1,
   });
+it.each(["contents", "workflow"] as const)("batches %s content per profile and holds its forced lock through verification", async action => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-batched-content-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  let held = false;
+  try {
+    const p = repo.saveProfile(profile());
+    const apps = Array.from({ length: 3 }, (_, i) => repo.saveApplication(job(p.id, i)));
+    const generated = new Set<string>();
+    const protect = vi.fn(async (_id: string, force?: boolean) => { expect(force).toBe(true); held = true; });
+    const release = vi.fn(async () => { held = false; });
+    const contents = vi.fn(async (_id: string, keys: string[]) => {
+      expect(held).toBe(true);
+      expect(new Set(keys)).toEqual(new Set(apps.map(app => app.id)));
+      if (action === "workflow") expect(generated.size).toBe(3);
+      await gate;
+      expect(held).toBe(true);
+    });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), protectGeneration: protect, releaseProtection: release,
+      generate: async (_id, key) => { generated.add(key); return {}; }, salary: async () => {}, sync: async () => {},
+      fillDocumentContents: contents, reconcile: async () => { expect(held).toBe(true); },
+    });
+    handlers.get("career:batch:start")!(action, [p.id], apps.map(app => app.id), { fillDocumentContents: true });
+    await vi.waitFor(() => expect(contents).toHaveBeenCalledTimes(1));
+    expect(release).not.toHaveBeenCalled();
+    expect(handlers.get("career:batch:snapshot")!().running).toBe(true);
+    finish();
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    expect(held).toBe(false);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(handlers.get("career:batch:snapshot")!().tasks.every((t: any) => t.state === "Done")).toBe(true);
+  } finally { finish(); db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+it("isolates a failed content row, syncs the remaining jobs and releases protection", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-content-error-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
+  let held = false;
+  try {
+    const p = repo.saveProfile(profile()), bad = repo.saveApplication(job(p.id)), good = repo.saveApplication(job(p.id, 1));
+    const contents = vi.fn(async (_id: string, keys: string[]) => {
+      expect(held).toBe(true);
+      if (keys.includes(bad.id)) throw Object.assign(new Error("Generate documents first"), { applicationId: bad.id });
+      expect(keys).toEqual([good.id]);
+    });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), generate: async () => ({}), salary: async () => {}, sync: async () => {},
+      fillDocumentContents: contents, protectGeneration: async () => { held = true; }, releaseProtection: async () => { held = false; },
+    });
+    handlers.get("career:batch:start")!("contents", [p.id], [bad.id, good.id]);
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    expect(contents).toHaveBeenCalledTimes(2);
+    const tasks = handlers.get("career:batch:snapshot")!().tasks;
+    expect(tasks.find((t: any) => t.applicationId === bad.id).state).toBe("Error");
+    expect(tasks.find((t: any) => t.applicationId === good.id).state).toBe("Done");
+    expect(held).toBe(false);
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
 it("evaluates all six supplied conditional rules per profile and leaves red tech labels irrelevant", () => {
   const p = {
       ...profile(),

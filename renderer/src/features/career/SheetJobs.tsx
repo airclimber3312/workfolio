@@ -504,7 +504,7 @@ export function SheetJobs({
               }); }} />
             Protect Google Sheets during generation
           </label>
-          <small>Temporarily protects only Links; the owner and service account can still edit. Workfolio controls stay editable. Protections are removed after generation and syncing.</small>
+          <small>Temporarily protects only Links; the owner and service account can still edit. Content filling always locks Links until its batch write and verification finish.</small>
           <div className="button-row">
             <label className="native-check">
               <input

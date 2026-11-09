@@ -2387,22 +2387,35 @@ export class NativeCareerSheets {
     if (chunk.length) result.push(...(await read(chunk)));
     return result;
   }
-  async fillDocumentContents(id: string, applicationId: string) {
-    const row = this.repo.db.connection.prepare("SELECT data FROM career_documents WHERE profile_id=? AND application_id=? ORDER BY json_extract(data,'$.createdAt') DESC LIMIT 1").get(id, applicationId);
-    if (!row) throw new Error("No saved resume and cover letter for this job. Generate documents first.");
-    const document = JSON.parse(String(row.data));
-    const values = [interviewResumeText(document.resumeHtml || ""), interviewResumeText(document.coverHtml || "")];
-    if (values.some(value => !value)) throw new Error("Saved resume or cover letter is empty. Generate documents first.");
-    if (values.some(value => value.length > 50000)) throw new Error("Document content exceeds Google Sheets' 50,000-character cell limit.");
+  async fillDocumentContents(id: string, applicationIds: string[]) {
+    const prepared = [...new Set(applicationIds)].map(applicationId => {
+      try {
+        const row = this.repo.db.connection.prepare("SELECT data FROM career_documents WHERE profile_id=? AND application_id=? ORDER BY json_extract(data,'$.createdAt') DESC LIMIT 1").get(id, applicationId);
+        if (!row) throw new Error("No saved resume and cover letter for this job. Generate documents first.");
+        const document = JSON.parse(String(row.data));
+        const values = [interviewResumeText(document.resumeHtml || ""), interviewResumeText(document.coverHtml || "")];
+        if (values.some(value => !value)) throw new Error("Saved resume or cover letter is empty. Generate documents first.");
+        if (values.some(value => value.length > 50000)) throw new Error("Document content exceeds Google Sheets' 50,000-character cell limit.");
+        return { applicationId, values };
+      } catch (error) {
+        throw Object.assign(error as Error, { applicationId });
+      }
+    });
+    if (!prepared.length) return;
     await this.tabs(id);
     await this.ensureContentColumns(id);
-    await this.updateApplications(id, [this.repo.application(id, applicationId)], [], undefined, true);
-    const app = this.repo.application(id, applicationId);
-    const range = quotedTab(app.sheetTab) + "!M" + app.sheetRow + ":N" + app.sheetRow;
-    await this.write(id, [{ range, values: [values] }]);
-    const actual = await this.applicationRanges(id, [range]);
-    if (values.some((value, i) => actual[0]?.[0]?.[i] !== value))
-      throw new Error("Google Sheets did not confirm document contents. Retry filling contents.");
+    // Validate all row identities in bounded batches before writing any content.
+    await this.updateApplications(id, prepared.map(item => this.repo.application(id, item.applicationId)), [], undefined, true);
+    const data = prepared.map(item => {
+      const app = this.repo.application(id, item.applicationId);
+      return { range: quotedTab(app.sheetTab) + "!M" + app.sheetRow + ":N" + app.sheetRow, values: [item.values] };
+    });
+    // write() caps each request at 200 jobs or 1.5 MB; readback is batched too.
+    await this.write(id, data);
+    const actual = await this.applicationRanges(id, data.map(item => item.range));
+    for (const [index, item] of prepared.entries())
+      if (item.values.some((value, i) => actual[index]?.[0]?.[i] !== value))
+        throw Object.assign(new Error("Google Sheets did not confirm document contents. Retry filling contents."), { applicationId: item.applicationId });
   }
   async updateApplications(
     id: string,

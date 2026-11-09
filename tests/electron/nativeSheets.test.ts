@@ -147,7 +147,7 @@ it.each([false, true])("fills saved document text and keeps shifted status colum
   await f.service.syncDate(f.p.id, "2026-10-24");
   const app = f.service.applications(f.p.id).find(a => a.title === "Engineer")!;
   f.repo.saveDocument({ id: randomUUID(), profileId: f.p.id, applicationId: app.id, createdAt: 1, model: "test", result: generatedSchema.parse({}), resumeHtml: "<head><style>hidden</style></head><h1>Resume</h1><p>=SUM(1,2)</p>", coverHtml: "<p>Dear team &amp; hiring manager</p>" });
-  await f.service.fillDocumentContents(f.p.id, app.id);
+  await f.service.fillDocumentContents(f.p.id, [app.id]);
   const row = f.tables[f.names[2]][app.sheetRow - 1];
   expect(row.slice(12,14)).toEqual(["Resume\n\n=SUM(1,2)", "Dear team & hiring manager"]);
   await f.service.updateApplications(f.p.id, [{ ...f.repo.application(f.p.id, app.id), processingStatus: "Done", error: "" }], [12,13,14], undefined, true);
@@ -164,10 +164,29 @@ it.each([false, true])("fills saved document text and keeps shifted status colum
 it("reports missing and oversized document contents before changing the sheet", async () => {
   const f = fixture(); await f.service.syncDate(f.p.id, "2026-10-24");
   const app = f.service.applications(f.p.id)[0];
-  await expect(f.service.fillDocumentContents(f.p.id, app.id)).rejects.toThrow("Generate documents first");
+  await expect(f.service.fillDocumentContents(f.p.id, [app.id])).rejects.toThrow("Generate documents first");
   f.repo.saveDocument({ id: randomUUID(), profileId: f.p.id, applicationId: app.id, createdAt: 1, model: "test", result: generatedSchema.parse({}), resumeHtml: "x".repeat(50001), coverHtml: "Cover" });
-  await expect(f.service.fillDocumentContents(f.p.id, app.id)).rejects.toThrow("50,000-character");
+  await expect(f.service.fillDocumentContents(f.p.id, [app.id])).rejects.toThrow("50,000-character");
   expect(f.tables[f.names[2]][0]).toEqual(visibleLogHeaders);
+});
+
+it("writes 205 jobs in two bounded content requests and verifies all cells in batches", async () => {
+  const f = fixture();
+  f.tables[f.names[2]].splice(1, Infinity, ...Array.from({ length: 205 }, (_, i) => [i + 1, "10/24/2026", "Job " + i, "Company " + i, "https://example.com/batch-" + i]));
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const apps = f.service.applications(f.p.id);
+  expect(apps).toHaveLength(205);
+  for (const app of apps) f.repo.saveDocument({ id: randomUUID(), profileId: f.p.id, applicationId: app.id, createdAt: 1, model: "test", result: generatedSchema.parse({}), resumeHtml: "<p>Resume " + app.title + "</p>", coverHtml: "<p>Cover " + app.title + "</p>" });
+  f.request.mockClear();
+  await f.service.fillDocumentContents(f.p.id, apps.map(app => app.id));
+  const writes = f.request.mock.calls.filter(call => call[1].includes("/values:batchUpdate"));
+  expect(writes.map(call => call[3].data.length)).toEqual([200, 5]);
+  expect(writes.every(call => call[3].valueInputOption === "RAW")).toBe(true);
+  for (const app of apps) expect(f.tables[f.names[2]][app.sheetRow - 1].slice(12,14)).toEqual(["Resume " + app.title, "Cover " + app.title]);
+  const reads = f.request.mock.calls.filter(call => call[1].includes("/values:batchGet") && !headerRead(call[1]));
+  const ranges = reads.flatMap(call => new URL(call[1]).searchParams.getAll("ranges"));
+  expect(ranges.filter(range => /!M\d+:N\d+$/.test(range))).toHaveLength(205);
+  expect(ranges.filter(range => /!B\d+:E\d+$/.test(range))).toHaveLength(205);
 });
 
 it("preserves contents while aligning the archive, archiving old rows and appending new jobs", async () => {
