@@ -48,6 +48,11 @@ export function importSheetTables(
       ssn: "ssnLast4",
       bidprompt: "bidPrompt",
       ethnicity: "ethnicity",
+      sex: "sex",
+      transgender: "transgender",
+      sexualorientation: "sexualOrientation",
+      veteranstatus: "veteranStatus",
+      veteran: "veteranStatus",
       citizenship: "citizenship",
       citizenshipstatus: "citizenship",
       citystate: "city",
@@ -60,7 +65,7 @@ export function importSheetTables(
       field &&
       (!definition||definition.sync) &&
       row.length > 1 &&
-      (row[1] !== "" || !["name", "ethnicity", "citizenship", "timezone"].includes(field))
+      (row[1] !== "" || !["name", "ethnicity", "citizenship", "timezone", "transgender", "sexualOrientation", "veteranStatus"].includes(field))
     )
       patch[field] =
         field === "skills"

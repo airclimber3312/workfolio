@@ -20,6 +20,7 @@ import {
 } from "../../electron/features/career/repository";
 import { NativeCareerSheets } from "../../electron/features/career/nativeSheets";
 import { profileSchema } from "../../shared/career";
+import { defaultProfileFields } from "../../shared/careerProfileFields";
 import { randomUUID } from "node:crypto";
 import { registerCareer } from "../../electron/features/career/register";
 it("removes legacy Google-user configuration and credentials on startup while preserving service-account and AI keys", () => {
@@ -271,7 +272,7 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
     });
   const info = vi
     .spyOn(NativeCareerSheets.prototype, "readInfo")
-    .mockResolvedValue([["Ethnicity:", "East Asian"], ["Citizenship", "Citizen"], ["County", ""]]);
+    .mockResolvedValue([["Ethnicity:", "East Asian"], ["Citizenship", "Citizen"], ["County", ""], ["Sex", "Male"], ["Transgender", "No"], ["Sexual orientation", "Heterosexual / Straight"], ["Veteran status", "Not a veteran"]]);
   const refreshInfo = vi
     .spyOn(NativeCareerSheets.prototype, "refreshTab")
     .mockResolvedValue(0);
@@ -347,7 +348,7 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
   }
 });
 
-it("reconciles unchanged ethnicity and citizenship on every explicit profile save without rewriting matching values", async () => {
+it.each([false, true])("reconciles unchanged default Info fields without rewriting matching values (configured: %s)", async configured => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-ethnicity-")),
     db = new WorkspaceDatabase(root),
     repo = new CareerRepository(db),
@@ -370,6 +371,7 @@ it("reconciles unchanged ethnicity and citizenship on every explicit profile sav
         id: randomUUID(),
         name: "Example",
         sheetId: "sheet",
+        fieldDefinitions: configured ? defaultProfileFields : undefined,
         createdAt: 1,
         updatedAt: 1,
       }),
@@ -386,6 +388,10 @@ it("reconciles unchanged ethnicity and citizenship on every explicit profile sav
       ["Ethnicity:", "East Asian"],
       ["Citizenship", "Citizen"],
       ["County", ""],
+      ["Sex", "Male"],
+      ["Transgender", "No"],
+      ["Sexual orientation", "Heterosexual / Straight"],
+      ["Veteran status", "Not a veteran"],
     ]);
     expect(write).toHaveBeenCalledTimes(1);
     await handlers.get("career:profile:save")!(repo.profile(p.id));

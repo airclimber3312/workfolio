@@ -579,6 +579,23 @@ it("places Citizenship immediately before MVR for new and existing profiles whil
   const saved=profileSchema.parse({...legacy,fieldDefinitions:edited});
   expect(getProfileFields(saved).findIndex(f=>f.key==="citizenship")).toBeLessThan(getProfileFields(saved).findIndex(f=>f.key==="ethnicity"));
 });
+it("defaults identity answers and migrates legacy Sex sync while preserving later sync choices", () => {
+  const legacyFields = defaultProfileFields
+    .filter(f => !["transgender", "sexualOrientation", "veteranStatus"].includes(f.key))
+    .map(f => f.key === "sex" ? { ...f, sync: false, sheetLabel: "" } : f);
+  const p = profileSchema.parse({ ...profile(), identitySyncVersion: undefined, fieldDefinitions: legacyFields, sex: "Female" });
+  expect(p).toMatchObject({ transgender: "No", sexualOrientation: "Heterosexual / Straight", veteranStatus: "Not a veteran", sex: "Female" });
+  const rows = configuredInfoRows(p, privateSchema.parse({}), p, []);
+  expect(rows).toEqual(expect.arrayContaining([
+    ["Sex", "Female"], ["Transgender", "No"], ["Sexual orientation", "Heterosexual / Straight"], ["Veteran status", "Not a veteran"],
+  ]));
+  const saved = profileSchema.parse({ ...p, transgender: "Yes", sexualOrientation: "Bisexual", veteranStatus: "Veteran", fieldDefinitions: getProfileFields(p).map(f => ({ ...f, sync: f.key === "sex" ? false : f.sync })) });
+  expect(saved).toMatchObject({ transgender: "Yes", sexualOrientation: "Bisexual", veteranStatus: "Veteran" });
+  expect(getProfileFields(saved).find(f => f.key === "sex")?.sync).toBe(false);
+  expect(readConfiguredInfo(p, privateSchema.parse({}), [["Sex:", "Other"], ["Transgender", "Yes"], ["Sexual orientation", "Bisexual"], ["Veteran:", "Veteran"]]).profile)
+    .toMatchObject({ sex: "Other", transgender: "Yes", sexualOrientation: "Bisexual", veteranStatus: "Veteran" });
+});
+
 it("adds County to existing address layouts with Info syncing enabled and preserves its value through sheet import", () => {
   const p=profileSchema.parse({...profile(),county:"San Mateo County",fieldDefinitions:defaultProfileFields.filter(f=>f.key!=="county")});
   const fields=getProfileFields(p),county=fields.find(f=>f.key==="county")!;

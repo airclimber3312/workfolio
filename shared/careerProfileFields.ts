@@ -108,11 +108,20 @@ export const defaultProfileFields: ProfileField[] = [
     "text",
     "Current company",
   ),
-  field("sex", "Sex", "Identity", "select", "", [], "profile", [
+  field("sex", "Sex", "Identity", "select", "Sex", [], "profile", [
     "Male",
     "Female",
     "Other",
     "Prefer not to say",
+  ]),
+  field("transgender", "Transgender", "Identity", "select", "Transgender", [], "profile", [
+    "No", "Yes", "Prefer not to say",
+  ]),
+  field("sexualOrientation", "Sexual orientation", "Identity", "select", "Sexual orientation", [], "profile", [
+    "Heterosexual / Straight", "Gay", "Lesbian", "Bisexual", "Asexual", "Other", "Prefer not to say",
+  ]),
+  field("veteranStatus", "Veteran status", "Identity", "select", "Veteran status", ["Veteran"], "profile", [
+    "Not a veteran", "Veteran", "Protected veteran", "Prefer not to say",
   ]),
   field(
     "ethnicity",
@@ -264,7 +273,7 @@ export function canonicalProfileFields(
   });
   for (const builtin of defaultProfileFields) {
     if (result.some((f) => f.key === builtin.key)) continue;
-    const anchor = builtin.key === "county" ? "state" : builtin.key === "citizenship" ? "mvr" : "";
+    const anchor = builtin.key === "county" ? "state" : builtin.key === "citizenship" ? "mvr" : ["transgender", "sexualOrientation", "veteranStatus"].includes(builtin.key) ? "ethnicity" : "";
     const at = anchor ? result.findIndex(f => f.key === anchor) : -1;
     if (at >= 0) result.splice(at, 0, { ...builtin });
     else result.push({ ...builtin });

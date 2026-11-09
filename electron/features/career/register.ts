@@ -90,7 +90,7 @@ const uuid = z.string().uuid(),
 /** Reconcile default synced fields on legacy saves, even without value edits. */
 function defaultInfoRows(profile: CareerProfile, rows: string[][]) {
   const result = rows.map(row => [...row]);
-  for (const key of ["citizenship", "ethnicity", "county"] as const) {
+  for (const key of ["citizenship", "ethnicity", "county", "sex", "transgender", "sexualOrientation", "veteranStatus"] as const) {
     const field = getProfileFields(profile).find(f => f.key === key);
     if (!field?.sync) continue;
     const labels = [field.sheetLabel || field.label, ...field.aliases].map(normalizeInfoLabel);
@@ -486,6 +486,12 @@ export function registerCareer(
         const syncValues=(profile:typeof p,hidden:typeof previousPrivate)=>getProfileFields(profile).filter(f=>f.sync).map(f=>[f.key,f.sheetLabel||f.label,fieldSheetValue(profile,hidden,f)]);
         if(secret||JSON.stringify(p.fieldDefinitions)!==JSON.stringify(old.fieldDefinitions)||JSON.stringify(syncValues(p,nextPrivate))!==JSON.stringify(syncValues(old,previousPrivate)))
           await sheets.syncConfiguredInfo(p.id,p,nextPrivate,old);
+        else {
+          const expected = await sheets.readInfo(p.id, true);
+          const rows = defaultInfoRows(p, expected);
+          if (JSON.stringify(rows) !== JSON.stringify(expected))
+            await sheets.writeInfo(p.id, rows, expected, p.birthdaySyncFormat);
+        }
       } else if (old && old.sheetId === p.sheetId) {
         const fields: Record<string, keyof typeof p> = {
           name: "name",
@@ -508,6 +514,11 @@ export function registerCareer(
           noticeperiod: "noticePeriod",
           bidprompt: "bidPrompt",
           ethnicity: "ethnicity",
+          sex: "sex",
+          transgender: "transgender",
+          sexualorientation: "sexualOrientation",
+          veteranstatus: "veteranStatus",
+          veteran: "veteranStatus",
           citizenship: "citizenship",
           citizenshipstatus: "citizenship",
           summary: "summary",
@@ -517,7 +528,7 @@ export function registerCareer(
         const keys = Object.keys(fields).filter(
           (k) =>
             (getProfileFields(p).find(f=>f.key===fields[k])?.sync??true) &&
-            (["ethnicity", "citizenship", "citizenshipstatus", "county"].includes(k) ||
+            (["ethnicity", "citizenship", "citizenshipstatus", "county", "sex", "transgender", "sexualorientation", "veteranstatus", "veteran"].includes(k) ||
             JSON.stringify(p[fields[k]]) !== JSON.stringify(old[fields[k]])),
         );
         const previousSecret = repo.privateProfile(p.id);

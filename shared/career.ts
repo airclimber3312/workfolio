@@ -106,13 +106,18 @@ export const profileSchema = z.preprocess((value)=>{
   if(!value||typeof value!=="object"||Array.isArray(value))return value;
   const raw=value as Record<string,any>;
   const migrated={...raw};
-  for (const key of ["citizenship", "county"]) {
+  for (const key of ["citizenship", "county", "transgender", "sexualOrientation", "veteranStatus"]) {
     if (Array.isArray(migrated.fieldDefinitions) && migrated.fieldDefinitions.some((f:any)=>f?.key===key&&f.source==="custom")) {
       migrated[key] ??= raw.extraFields?.[key];
       migrated.fieldDefinitions=migrated.fieldDefinitions.map((f:any)=>f?.key===key?{...f,source:"profile",private:false}:f);
       migrated.extraFields={...migrated.extraFields};
       delete migrated.extraFields[key];
     }
+  }
+  // Enable the requested Sex sync once; later Field setup changes remain editable.
+  if (!raw.identitySyncVersion && Array.isArray(migrated.fieldDefinitions)) {
+    migrated.fieldDefinitions = migrated.fieldDefinitions.map((f:any) =>
+      f?.key === "sex" && f.source === "profile" ? { ...f, sync: true } : f);
   }
   // Apply the requested layout once; subsequent Field setup reordering remains editable.
   if (!raw.profileLayoutVersion && Array.isArray(migrated.fieldDefinitions)) {
@@ -132,6 +137,7 @@ export const profileSchema = z.preprocess((value)=>{
   return migrated;
 },z.object({
   profileLayoutVersion: z.literal(1).default(1),
+  identitySyncVersion: z.literal(1).default(1),
   fieldDefinitions: profileFieldsSchema.optional(),
   extraFields: extraFieldValuesSchema.default({}),
   aiRequests: aiRequestsSchema.optional(),
@@ -192,6 +198,9 @@ export const profileSchema = z.preprocess((value)=>{
   linkedin: linkText.default(""),
   github: linkText.default(""),
   sex: short.default("Male"),
+  transgender: short.default("No").transform(value => value || "No"),
+  sexualOrientation: short.default("Heterosexual / Straight").transform(value => value || "Heterosexual / Straight"),
+  veteranStatus: short.default("Not a veteran").transform(value => value || "Not a veteran"),
   ethnicity: short.default("East Asian").transform(value =>
     !value || /^asian$/i.test(value) ? "East Asian" : value),
   citizenship: short.default("Citizen").transform(value => value || "Citizen"),

@@ -12,6 +12,15 @@ import {serviceCredentials} from '../../electron/features/career/serviceAccount'
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {defaultProfileFields} from '../../shared/careerProfileFields';
+it.each([false,true])('imports identity answers with configured fields: %s',configured=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-identity-')),db=new WorkspaceDatabase(root),repo=new CareerRepository(db,{seal:s=>s,open:s=>s});
+ try {
+   const p=repo.saveProfile(profileSchema.parse({id:randomUUID(),name:'Example',createdAt:1,updatedAt:1,fieldDefinitions:configured?defaultProfileFields:undefined}));
+   importSheetTables(repo,p,[],[],[['Sex:','Female'],['Transgender:','Yes'],['Sexual orientation:','Bisexual'],['Veteran:','Veteran']]);
+   expect(repo.profile(p.id)).toMatchObject({sex:'Female',transgender:'Yes',sexualOrientation:'Bisexual',veteranStatus:'Veteran'});
+ } finally {db.close();fs.rmSync(root,{recursive:true,force:true});}
+});
 it('imports mapped private Info fields into encrypted storage and splits city/state',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-info-')),db=new WorkspaceDatabase(root),repo=new CareerRepository(db,{seal:s=>'encrypted:'+s,open:s=>s.slice(10)});
  try{
