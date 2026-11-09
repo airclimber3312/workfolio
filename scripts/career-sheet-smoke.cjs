@@ -1770,10 +1770,10 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.getByLabel("Ethnicity", { exact: true })).toHaveValue(
       "East Asian",
     );
-    await expect(page.getByLabel("Citizenship", { exact: true })).toHaveValue("Citizen");
+    await expect(page.getByLabel("Work Authorization", { exact: true })).toHaveValue("US Citizen");
     for (const choice of ["East Asian", "South Asian", "Southeast Asian", "Central Asian", "West Asian"])
       await expect(page.getByLabel("Ethnicity", { exact: true }).getByRole("option", {name:choice,exact:true})).toHaveCount(1);
-    const citizenBox=await page.getByLabel("Citizenship", {exact:true}).boundingBox();
+    const citizenBox=await page.getByLabel("Work Authorization", {exact:true}).boundingBox();
     const mvrBox=await page.getByLabel("MVR information", {exact:true}).boundingBox();
     expect(citizenBox.y).toBeLessThan(mvrBox.y);
     await page.screenshot({path:path.join(root,"identity-citizenship-ethnicity.png"),fullPage:true});
@@ -2800,14 +2800,14 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.locator(".native-job-table")).toHaveCount(0);
     await globalSearch.uncheck();
     await expect(page.getByLabel("Job date", { exact: true })).toBeEnabled();
-    await app.evaluate(() => globalThis.sheetFixture.transport.mutate("Beta", tables => {tables["Beta - Info"].find(row => row[0] === "Ethnicity:")[1] = "";tables["Beta - Info"].find(row => row[0] === "Citizenship")[1] = "";}));
+    await app.evaluate(() => globalThis.sheetFixture.transport.mutate("Beta", tables => {tables["Beta - Info"].find(row => row[0] === "Ethnicity:")[1] = "";tables["Beta - Info"].find(row => row[0] === "Work Authorization")[1] = "";}));
     await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Profile",exact:true}).click();
     await page.getByRole("button", {name:"Identity",exact:true}).click();
     await page.getByLabel("Enable profile editing", {exact:true}).check();
     await expect(page.getByRole("button", {name:"Save profile",exact:true})).toBeEnabled();
     await page.getByRole("button", {name:"Save profile",exact:true}).click();
     await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row => row[0] === "Ethnicity:")[1])).toBe("East Asian");
-    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row => row[0] === "Citizenship")[1])).toBe("Citizen");
+    await expect.poll(() => app.evaluate(() => globalThis.sheetFixture.tables.Beta["Beta - Info"].find(row => row[0] === "Work Authorization")[1])).toBe("US Citizen");
     await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Links",exact:true}).click();
     const invalidRemoval = page.getByRole("checkbox", {name: "Remove Not Valid jobs", exact: true});
     await expect(invalidRemoval).toBeChecked();

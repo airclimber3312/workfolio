@@ -534,16 +534,18 @@ it("persists hidden built-in/custom fields without deleting values or disabling 
 });
 
 
-it("defaults new and legacy profiles to Citizen and East Asian with detailed ethnicity choices and Info sync enabled", () => {
-  for(const raw of [{}, {ethnicity:undefined,citizenship:undefined}, {ethnicity:"Asian"}, {ethnicity:""}, {ethnicity:" asian ",citizenship:""}]) {
+it("defaults new and legacy profiles to US Citizen and East Asian with detailed ethnicity choices and Info sync enabled", () => {
+  for(const raw of [{}, {ethnicity:undefined,citizenship:undefined}, {ethnicity:"Asian",citizenship:"Citizen"}, {ethnicity:"",citizenship:"Ctizen"}, {ethnicity:" asian ",citizenship:""}]) {
     const p=profileSchema.parse({...profile(),...raw});
     expect(p.ethnicity).toBe("East Asian");
-    expect(p.citizenship).toBe("Citizen");
+    expect(p.citizenship).toBe("US Citizen");
     const fields=getProfileFields(p);
-    expect(fields.find(f=>f.key==="citizenship")).toMatchObject({tab:"Identity",type:"text",sync:true,sheetLabel:"Citizenship"});
+    expect(fields.find(f=>f.key==="citizenship")).toMatchObject({tab:"Identity",type:"text",sync:true,sheetLabel:"Work Authorization"});
     expect(fields.find(f=>f.key==="ethnicity")?.options).toEqual(expect.arrayContaining(["East Asian","South Asian","Southeast Asian","Central Asian","West Asian"]));
     const rows=configuredInfoRows(p,privateSchema.parse({}),p,[]);
-    expect(rows).toContainEqual(["Citizenship","Citizen"]);
+    expect(rows).toContainEqual(["Work Authorization","US Citizen"]);
+    expect(readConfiguredInfo(p,privateSchema.parse({}),[["Citizenship:","Ctizen"]]).profile.citizenship).toBe("US Citizen");
+    expect(readConfiguredInfo(p,privateSchema.parse({}),[["Work Authorization:","Permanent resident"]]).profile.citizenship).toBe("Permanent resident");
     expect(rows).toContainEqual(["Ethnicity","East Asian"]);
   }
 });
@@ -552,12 +554,12 @@ it("preserves specific citizenship and ethnicity choices, and respects per-field
   expect(p.citizenship).toBe("Permanent resident");
   expect(p.ethnicity).toBe("South Asian");
   const rows=configuredInfoRows(p,privateSchema.parse({}),p,[]);
-  expect(rows.some(row=>["Citizenship","Ethnicity"].includes(row[0]))).toBe(false);
+  expect(rows.some(row=>["Work Authorization","Ethnicity"].includes(row[0]))).toBe(false);
   expect(profileTemplateValues(p)).toMatchObject({citizenship:"Permanent resident"});
   expect(aiRequestSettings(p).documents.inputs).not.toContain("profile.citizenship");
 });
 it("migrates an existing custom citizenship field without duplicate keys or losing its saved value and sync choice", () => {
-  const p=profileSchema.parse({...profile(),citizenship:undefined,extraFields:{citizenship:"Permanent resident"},fieldDefinitions:[...defaultProfileFields.filter(f=>f.key!=="citizenship"),{key:"citizenship",label:"My citizenship",tab:"Identity",type:"text",source:"custom",sync:false,sheetLabel:"Citizenship"}]});
+  const p=profileSchema.parse({...profile(),citizenship:undefined,extraFields:{citizenship:"Permanent resident"},fieldDefinitions:[...defaultProfileFields.filter(f=>f.key!=="citizenship"),{key:"citizenship",label:"My citizenship",tab:"Identity",type:"text",source:"custom",sync:false,sheetLabel:"Work Authorization"}]});
   expect(p.citizenship).toBe("Permanent resident");
   expect(p.extraFields.citizenship).toBeUndefined();
   expect(getProfileFields(p).filter(f=>f.key==="citizenship")).toHaveLength(1);
@@ -565,7 +567,7 @@ it("migrates an existing custom citizenship field without duplicate keys or losi
 });
 
 
-it("places Citizenship immediately before MVR for new and existing profiles while keeping later manual reordering", () => {
+it("places Work Authorization immediately before MVR for new and existing profiles while keeping later manual reordering", () => {
   const legacyFields=defaultProfileFields.filter(f=>f.key!=="citizenship");
   legacyFields.splice(legacyFields.findIndex(f=>f.key==="ethnicity"),0,defaultProfileFields.find(f=>f.key==="citizenship")!);
   const legacy=profileSchema.parse({...profile(),profileLayoutVersion:undefined,fieldDefinitions:legacyFields});

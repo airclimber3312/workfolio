@@ -95,7 +95,10 @@ function defaultInfoRows(profile: CareerProfile, rows: string[][]) {
     if (!field?.sync) continue;
     const labels = [field.sheetLabel || field.label, ...field.aliases].map(normalizeInfoLabel);
     const matches = result.filter(row => labels.includes(normalizeInfoLabel(row[0])));
-    if (matches.length) for (const row of matches) row[1] = profile[key];
+    if (matches.length) for (const row of matches) {
+      row[1] = profile[key];
+      if (key === "citizenship") row[0] = field.sheetLabel || field.label;
+    }
     else result.push([field.sheetLabel || field.label, profile[key]]);
   }
   return result;
@@ -521,6 +524,7 @@ export function registerCareer(
           veteran: "veteranStatus",
           citizenship: "citizenship",
           citizenshipstatus: "citizenship",
+          workauthorization: "citizenship",
           summary: "summary",
           experience: "experience",
           skills: "skills",
@@ -528,7 +532,7 @@ export function registerCareer(
         const keys = Object.keys(fields).filter(
           (k) =>
             (getProfileFields(p).find(f=>f.key===fields[k])?.sync??true) &&
-            (["ethnicity", "citizenship", "citizenshipstatus", "county", "sex", "transgender", "sexualorientation", "veteranstatus", "veteran"].includes(k) ||
+            (["ethnicity", "citizenship", "citizenshipstatus", "workauthorization", "county", "sex", "transgender", "sexualorientation", "veteranstatus", "veteran"].includes(k) ||
             JSON.stringify(p[fields[k]]) !== JSON.stringify(old[fields[k]])),
         );
         const previousSecret = repo.privateProfile(p.id);

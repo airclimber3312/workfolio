@@ -3303,7 +3303,7 @@ it("syncs default citizenship and detailed ethnicity into Info for configured pr
   const p=f.repo.saveProfile({...f.p,fieldDefinitions:defaultProfileFields});
   const secret=f.repo.privateProfile(p.id);
   await f.service.syncConfiguredInfo(p.id,p,secret,p);
-  expect(f.tables[f.names[3]]).toContainEqual(["Citizenship","Citizen"]);
+  expect(f.tables[f.names[3]]).toContainEqual(["Work Authorization","US Citizen"]);
   expect(f.tables[f.names[3]]).toContainEqual(["Ethnicity","East Asian"]);
   const writes=f.request.mock.calls.filter(c=>c[1].includes("/values:batchUpdate")).length;
   await f.service.syncConfiguredInfo(p.id,p,secret,p);

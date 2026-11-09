@@ -272,7 +272,7 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
     });
   const info = vi
     .spyOn(NativeCareerSheets.prototype, "readInfo")
-    .mockResolvedValue([["Ethnicity:", "East Asian"], ["Citizenship", "Citizen"], ["County", ""], ["Sex", "Male"], ["Transgender", "No"], ["Sexual orientation", "Heterosexual / Straight"], ["Veteran status", "Not a veteran"]]);
+    .mockResolvedValue([["Ethnicity:", "East Asian"], ["Work Authorization", "US Citizen"], ["County", ""], ["Sex", "Male"], ["Transgender", "No"], ["Sexual orientation", "Heterosexual / Straight"], ["Veteran status", "Not a veteran"]]);
   const refreshInfo = vi
     .spyOn(NativeCareerSheets.prototype, "refreshTab")
     .mockResolvedValue(0);
@@ -356,6 +356,7 @@ it.each([false, true])("reconciles unchanged default Info fields without rewriti
   let rows = [
     ["Name:", "Name in Sheet"],
     ["Ethnicity:", ""],
+    ["Citizenship:", "Ctizen"],
   ];
   const read = vi
     .spyOn(NativeCareerSheets.prototype, "readInfo")
@@ -386,7 +387,7 @@ it.each([false, true])("reconciles unchanged default Info fields without rewriti
     expect(rows).toEqual([
       ["Name:", "Name in Sheet"],
       ["Ethnicity:", "East Asian"],
-      ["Citizenship", "Citizen"],
+      ["Work Authorization", "US Citizen"],
       ["County", ""],
       ["Sex", "Male"],
       ["Transgender", "No"],
@@ -402,7 +403,7 @@ it.each([false, true])("reconciles unchanged default Info fields without rewriti
     expect(write).toHaveBeenCalledTimes(2);
     rows[2][1] = "";
     await handlers.get("career:profile:save")!(repo.profile(p.id));
-    expect(rows[2][1]).toBe("Citizen");
+    expect(rows[2][1]).toBe("US Citizen");
     expect(write).toHaveBeenCalledTimes(3);
   } finally {
     read.mockRestore();

@@ -10,6 +10,7 @@ import {
   importedBirthday,
   birthdayDateInput,
   birthdayMonthDay,
+  normalizeWorkAuthorization,
 } from "./careerIdentity";
 
 export const profileFieldTabs = [
@@ -196,7 +197,7 @@ export const defaultProfileFields: ProfileField[] = [
     [],
     "private",
   ),
-  field("citizenship", "Citizenship", "Identity", "text", "Citizenship", ["Citizenship status"]),
+  field("citizenship", "Work Authorization", "Identity", "text", "Work Authorization", ["Citizenship", "Citizenship status"]),
   field("mvr", "MVR information", "Identity", "textarea", "", [], "private"),
   {
     ...field(
@@ -383,6 +384,8 @@ export function fieldSheetValue(
   f: ProfileField,
 ) {
   const value = profileFieldValue(p, secret, f);
+  if (f.source === "profile" && f.key === "citizenship")
+    return normalizeWorkAuthorization(String(value));
   if (f.type === "timezone") return profileTimezoneForSheet(String(value));
   if (f.source === "private" && f.key === "ssn")
     return ssnLastFour(String(value));
@@ -446,6 +449,8 @@ export function readConfiguredInfo(
       .at(-1);
     if (!row) continue;
     let value: unknown = String(row[1] ?? "");
+    if (f.source === "profile" && f.key === "citizenship")
+      value = normalizeWorkAuthorization(String(value));
     if (
       f.type === "timezone" &&
       f.source === "profile" &&

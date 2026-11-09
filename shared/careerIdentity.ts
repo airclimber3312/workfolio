@@ -1,3 +1,6 @@
+export const normalizeWorkAuthorization = (value: string) =>
+  !value.trim() || /^(citizen|ctizen)$/i.test(value.trim()) ? "US Citizen" : value.trim();
+
 export const ssnLastFour = (value: string) =>
   value.replace(/\D/g, "").slice(-4);
 export function birthdayMonthDay(value: string) {

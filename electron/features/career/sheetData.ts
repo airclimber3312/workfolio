@@ -55,6 +55,7 @@ export function importSheetTables(
       veteran: "veteranStatus",
       citizenship: "citizenship",
       citizenshipstatus: "citizenship",
+      workauthorization: "citizenship",
       citystate: "city",
     },
     patch: Record<string, unknown> = {};

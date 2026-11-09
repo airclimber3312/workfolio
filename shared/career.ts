@@ -3,6 +3,7 @@ import { defaultSalaryPrompt } from "./careerSalaryPrompt";
 import { profileFieldsSchema, extraFieldValuesSchema } from "./careerProfileFields";
 import { aiRequestsSchema } from "./careerAIRequest";
 import { normalizeProfileTimezone } from "./careerTimezones";
+import { normalizeWorkAuthorization } from "./careerIdentity";
 import { z } from "zod";
 
 const text = z.string().max(10000),
@@ -203,7 +204,7 @@ export const profileSchema = z.preprocess((value)=>{
   veteranStatus: short.default("Not a veteran").transform(value => value || "Not a veteran"),
   ethnicity: short.default("East Asian").transform(value =>
     !value || /^asian$/i.test(value) ? "East Asian" : value),
-  citizenship: short.default("Citizen").transform(value => value || "Citizen"),
+  citizenship: short.default("US Citizen").transform(normalizeWorkAuthorization),
   country: short.default("US"),
   street: short.default(""),
   city: short.default(""),

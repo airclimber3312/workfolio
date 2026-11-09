@@ -1,6 +1,7 @@
 import type { CareerProfile } from "./career";
 import { getProfileFields } from "./careerProfileFields";
 import { normalizeProfileTimezone } from "./careerTimezones";
+import { normalizeWorkAuthorization } from "./careerIdentity";
 export const contactTemplateKeys = [
   "name",
   "firstName",
@@ -83,7 +84,7 @@ export function profileTemplateValues(
   values.company = runtime?.company || "";
   values.jobTitle = runtime?.jobTitle || "";
   values.addressHistory = profile?.addressHistory || "";
-  values.citizenship = profile?.citizenship || "Citizen";
+  values.citizenship = normalizeWorkAuthorization(profile?.citizenship || "");
   for (const field of profile?.templateFields || [])
     values[field.key] = field.value;
   for (const field of getProfileFields(profile || {})) {
