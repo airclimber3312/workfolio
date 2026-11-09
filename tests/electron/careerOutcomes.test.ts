@@ -279,7 +279,9 @@ it("uses Pending only for queued jobs and Processing for active jobs, then coale
         .applications(f.profile.id)
         .filter((a) => a.processingStatus === "Pending"),
     ).toHaveLength(21);
-    expect(statuses).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(statuses).toHaveBeenCalledTimes(1));
+    expect(statuses.mock.calls[0][1].filter(a => a.processingStatus === "Processing")).toHaveLength(30);
+    expect(statuses.mock.calls[0][1].filter(a => a.processingStatus === "Pending")).toHaveLength(21);
     release();
     await vi.waitFor(() =>
       expect(f.handlers.get("career:batch:snapshot")!().running).toBe(false),
@@ -289,7 +291,8 @@ it("uses Pending only for queued jobs and Processing for active jobs, then coale
         .applications(f.profile.id)
         .every((a) => a.processingStatus === "Done"),
     ).toBe(true);
-    expect(statuses).toHaveBeenCalledTimes(1);
+    expect(statuses.mock.calls.some(([, apps]) => apps.some(a => a.processingStatus === "Processing"))).toBe(true);
+    expect(statuses.mock.calls.filter(([, apps]) => apps.every(a => a.processingStatus === "Done"))).toHaveLength(1);
   } finally {
     f.close();
   }
@@ -910,7 +913,7 @@ it("syncs results once per profile and generation kind while other groups keep r
       ).toBe("Processing"),
     );
     expect(results).not.toHaveBeenCalled();
-    expect(statuses).not.toHaveBeenCalled();
+    expect(statuses.mock.calls.filter(([, apps]) => apps.every(a => a.processingStatus === "Done"))).toHaveLength(0);
     release[f.profile.id + "salary"]();
     await vi.waitFor(() => expect(results).toHaveBeenCalledTimes(1));
     expect(results.mock.calls[0]).toEqual([
@@ -919,18 +922,18 @@ it("syncs results once per profile and generation kind while other groups keep r
       expect.arrayContaining(f.apps.map((a) => a.id)),
     ]);
     expect(results.mock.calls[0][2]).toHaveLength(2);
-    expect(statuses).not.toHaveBeenCalled();
+    expect(statuses.mock.calls.filter(([, apps]) => apps.every(a => a.processingStatus === "Done"))).toHaveLength(0);
     expect(batch.running()).toBe(true);
     release[second.id + "salary"]();
-    await vi.waitFor(() => expect(statuses).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(statuses.mock.calls.filter(([, apps]) => apps.every(a => a.processingStatus === "Done"))).toHaveLength(1));
     expect(results.mock.calls[1]).toEqual([second.id, "salary", [other.id]]);
-    expect(statuses.mock.calls[0][0]).toBe(second.id);
+    expect(statuses.mock.calls.find(([, apps]) => apps.every(a => a.processingStatus === "Done"))?.[0]).toBe(second.id);
     expect(batch.running()).toBe(true);
     release[f.profile.id + "tailor"]();
     await vi.waitFor(() => expect(batch.running()).toBe(false));
     expect(results).toHaveBeenCalledTimes(3);
     expect(results.mock.calls[2][1]).toBe("tailor");
-    expect(statuses).toHaveBeenCalledTimes(2);
+    expect(statuses.mock.calls.filter(([, apps]) => apps.every(a => a.processingStatus === "Done"))).toHaveLength(2);
   } finally {
     Object.values(release).forEach((fn) => fn());
     f.close();
@@ -980,7 +983,8 @@ it("flushes completed results after cancellation without waiting for unstarted j
     f.handlers.get("career:batch:cancel")!();
     await vi.waitFor(() => expect(batch.running()).toBe(false));
     expect(results).toHaveBeenCalledTimes(1);
-    expect(statuses).toHaveBeenCalledTimes(1);
+    expect(statuses.mock.calls.some(([, apps]) => apps.some(a => a.processingStatus === "Processing"))).toBe(true);
+    expect(statuses.mock.calls.at(-1)?.[1].some(a => a.processingStatus === "Done")).toBe(true);
   } finally {
     f.close();
   }

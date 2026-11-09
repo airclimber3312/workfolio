@@ -2387,7 +2387,7 @@ export class NativeCareerSheets {
     if (chunk.length) result.push(...(await read(chunk)));
     return result;
   }
-  async fillDocumentContents(id: string, applicationIds: string[]) {
+  async fillDocumentContents(id: string, applicationIds: string[], includeLinks = false) {
     const prepared = [...new Set(applicationIds)].map(applicationId => {
       try {
         const row = this.repo.db.connection.prepare("SELECT data FROM career_documents WHERE profile_id=? AND application_id=? ORDER BY json_extract(data,'$.createdAt') DESC LIMIT 1").get(id, applicationId);
@@ -2408,13 +2408,14 @@ export class NativeCareerSheets {
     await this.updateApplications(id, prepared.map(item => this.repo.application(id, item.applicationId)), [], undefined, true);
     const data = prepared.map(item => {
       const app = this.repo.application(id, item.applicationId);
-      return { range: quotedTab(app.sheetTab) + "!M" + app.sheetRow + ":N" + app.sheetRow, values: [item.values] };
+      return { range: quotedTab(app.sheetTab) + (includeLinks ? "!K" : "!M") + app.sheetRow + ":N" + app.sheetRow,
+        values: [includeLinks ? [app.resumeUrl, app.coverUrl, ...item.values] : item.values] };
     });
     // write() caps each request at 200 jobs or 1.5 MB; readback is batched too.
     await this.write(id, data);
     const actual = await this.applicationRanges(id, data.map(item => item.range));
     for (const [index, item] of prepared.entries())
-      if (item.values.some((value, i) => actual[index]?.[0]?.[i] !== value))
+      if (data[index].values[0].some((value, i) => actual[index]?.[0]?.[i] !== value))
         throw Object.assign(new Error("Google Sheets did not confirm document contents. Retry filling contents."), { applicationId: item.applicationId });
   }
   async updateApplications(

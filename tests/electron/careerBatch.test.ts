@@ -42,7 +42,8 @@ it.each([
     let generated = complete;
     const generate = vi.fn(async () => { generated = true; return {}; });
     const contents = vi.fn(async (id: string, keys: string[]) => { expect(id).toBe(p.id); expect(keys).toEqual([app.id]); expect(generated).toBe(true); });
-    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, { unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary: async () => {}, sync: async () => {}, fillDocumentContents: contents });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, { unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary: async () => {}, sync: async () => {}, fillDocumentContents: contents,
+      generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); } });
     handlers.get("career:batch:start")!(action, [p.id], [app.id], { fillDocumentContents: fill, onlyMissingOrFailed: true });
     await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
     expect(contents).toHaveBeenCalledTimes(action === "contents" || fill ? 1 : 0);
@@ -84,6 +85,7 @@ it.each(["contents", "workflow"] as const)("batches %s content per profile and h
       unlocked: () => {}, locked: async (_, fn) => fn(), protectGeneration: protect, releaseProtection: release,
       generate: async (_id, key) => { generated.add(key); return {}; }, salary: async () => {}, sync: async () => {},
       fillDocumentContents: contents, reconcile: async () => { expect(held).toBe(true); },
+      generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); },
     });
     handlers.get("career:batch:start")!(action, [p.id], apps.map(app => app.id), { fillDocumentContents: true });
     await vi.waitFor(() => expect(contents).toHaveBeenCalledTimes(1));
@@ -119,6 +121,33 @@ it("isolates a failed content row, syncs the remaining jobs and releases protect
     expect(tasks.find((t: any) => t.applicationId === good.id).state).toBe("Done");
     expect(held).toBe(false);
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+it("waits for Processing on the sheet before generating and combines content with the link batch", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-progress-sheet-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  let sheetStatus = "";
+  try {
+    const p = repo.saveProfile(profile()), app = repo.saveApplication(job(p.id));
+    const generate = vi.fn(async () => { expect(sheetStatus).toBe("Processing"); return {}; });
+    const contents = vi.fn(async () => {});
+    const results = vi.fn(async (_id: string, kind: string, keys: string[], contentKeys?: string[]) => {
+      expect(kind).toBe("tailor"); expect(keys).toEqual([app.id]); expect(contentKeys).toEqual([app.id]);
+    });
+    const statuses = vi.fn(async (_id: string, apps: typeof app[]) => {
+      if (apps.some(a => a.processingStatus === "Processing")) await gate;
+      sheetStatus = apps[0].processingStatus;
+    });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, { unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary: async () => {}, sync: async () => {}, fillDocumentContents: contents, generationResults: results, generationStatuses: statuses });
+    handlers.get("career:batch:start")!("tailor", [p.id], [app.id], { fillDocumentContents: true });
+    await vi.waitFor(() => expect(statuses).toHaveBeenCalled());
+    expect(generate).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    expect(generate).toHaveBeenCalledTimes(1); expect(results).toHaveBeenCalledTimes(1);
+    expect(contents).not.toHaveBeenCalled(); expect(sheetStatus).toBe("Done");
+  } finally { finish(); db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 it("evaluates all six supplied conditional rules per profile and leaves red tech labels irrelevant", () => {
   const p = {

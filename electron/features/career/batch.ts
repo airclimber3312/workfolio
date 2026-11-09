@@ -62,6 +62,7 @@ export function registerCareerBatch(
       id: string,
       kind: "salary" | "tailor",
       keys: string[],
+      contentKeys?: string[],
     ) => Promise<void>;
     validateDocuments?: (id: string) => void;
     fillDocumentContents?: (id: string, apps: string[]) => Promise<void>;
@@ -187,21 +188,27 @@ export function registerCareerBatch(
     Pick<CareerApplication, "processingStatus" | "error" | "lastRunAt">
   >();
   let statusFlush = Promise.resolve();
-  const flushStatuses = (profileId?: string) => {
-    // Progress is local only. Publish final statuses once this profile is idle.
-    const changes = [...pendingStatus].filter(
-      ([id]) =>
+  const flushStatuses = (profileId?: string, progress = false) => {
+    // Publish progress before generation; final outcomes wait until results are synced.
+    const changes = [...pendingStatus].map(([id, keys]): [string, Set<string>] => [id, new Set([...keys].filter(key =>
+      !progress || ["Pending", "Processing"].includes(desiredStatuses.get(id + ":" + key)?.processingStatus || ""),
+    ))]).filter(
+      ([id, keys]) => keys.size > 0 &&
         (!profileId || id === profileId) &&
-        !tasks.some(
+        (progress || (!tasks.some(
           (t) =>
             t.profileId === id &&
-            ["salary", "tailor"].includes(t.action) &&
+            ["salary", "tailor", "contents"].includes(t.action) &&
             ["Queued", "Running"].includes(t.state),
         ) &&
-        ![...syncingGroups].some((key) => key.startsWith(id + ":")),
+        ![...syncingGroups].some((key) => key.startsWith(id + ":")))),
     );
-    for (const [id] of changes) pendingStatus.delete(id);
-    statusFlush = statusFlush.then(async () => {
+    for (const [id, keys] of changes) {
+      const pending = pendingStatus.get(id)!;
+      for (const key of keys) pending.delete(key);
+      if (!pending.size) pendingStatus.delete(id);
+    }
+    statusFlush = statusFlush.catch(() => {}).then(async () => {
       for (const [id, keys] of changes) {
         const apps = [...keys].flatMap((key) => {
           try {
@@ -264,7 +271,9 @@ export function registerCareerBatch(
             }
             // A row conflict is local to that job. Its peers have not been written yet.
             // Retry the remaining status rows without regenerating any AI content.
-            if (affected === remaining) break;
+            if (affected === remaining) {
+              break;
+            }
             remaining = remaining.filter(
               (app) => app.id !== identityError.applicationId,
             );
@@ -280,7 +289,7 @@ export function registerCareerBatch(
       if (
         task.applicationId &&
         currentJobs.has(task.profileId + ":" + task.applicationId) &&
-        ["salary", "tailor"].includes(task.action)
+        ["salary", "tailor", "contents"].includes(task.action)
       ) {
         const key = task.profileId + ":" + task.applicationId;
         grouped.set(key, [...(grouped.get(key) || []), task]);
@@ -339,6 +348,19 @@ export function registerCareerBatch(
         /* A workflow may have removed this row. */
       }
     }
+  };
+  const progressFlushes = new Map<string, Promise<void>>();
+  const flushProgress = async (id: string, applicationId: string): Promise<void> => {
+    let queued = progressFlushes.get(id);
+    if (!queued) {
+      // Let workers claimed in this turn share one Pending/Processing write.
+      queued = Promise.resolve().then(() => flushStatuses(id, true)).finally(() => progressFlushes.delete(id));
+      progressFlushes.set(id, queued);
+    }
+    await queued;
+    // A worker that joined an in-flight write must publish its newer state too.
+    if (pendingStatus.get(id)?.has(applicationId) && desiredStatuses.get(id + ":" + applicationId)?.processingStatus === "Processing")
+      await flushProgress(id, applicationId);
   };
   const persist = () => {
     publishStatuses();
@@ -450,22 +472,27 @@ export function registerCareerBatch(
         while (remaining.length) {
           try {
             await retryGenerationOperation(
-              () =>
-                kind === "contents"
-                  ? ops.fillDocumentContents
-                    ? ops.fillDocumentContents(id, [...new Set(remaining.map(t => t.applicationId))])
-                    : Promise.reject(new Error("Document content syncing is unavailable."))
-                  : ops.generationResults?.(id, kind, [...new Set(remaining.map(t => t.applicationId))]) || Promise.resolve(),
+              () => {
+                const keys = [...new Set(remaining.map(t => t.applicationId))];
+                if (kind === "contents") return ops.fillDocumentContents
+                  ? ops.fillDocumentContents(id, keys)
+                  : Promise.reject(new Error("Document content syncing is unavailable."));
+                const contentKeys = kind === "tailor" ? remaining.filter(t => t.fillDocumentContents && savedStates.get(t.id) === "Done").map(t => t.applicationId) : [];
+                return (contentKeys.length
+                  ? ops.generationResults?.(id, kind, keys, contentKeys)
+                  : ops.generationResults?.(id, kind, keys)) || Promise.resolve();
+              },
             );
             for (const t of remaining) {
               t.state = savedStates.get(t.id)!;
               t.stage = savedStages.get(t.id);
+              if (kind === "tailor" && t.fillDocumentContents && t.state === "Done") syncedTasks.add("contents:" + t.id);
             }
             break;
           } catch (error) {
             const identity = error as { code?: string; applicationId?: string };
             const affected =
-              (identity.code === "SHEET_JOB_IDENTITY" || kind === "contents") &&
+              (identity.code === "SHEET_JOB_IDENTITY" || kind === "contents" || kind === "tailor") &&
               remaining.some((t) => t.applicationId === identity.applicationId)
                 ? remaining.filter(
                     (t) => t.applicationId === identity.applicationId,
@@ -704,6 +731,8 @@ export function registerCareerBatch(
                     persist();
                     try {
                       context.signal.throwIfAborted();
+                      if (ops.generationStatuses && t.applicationId && ["salary", "tailor", "contents"].includes(t.action))
+                        await flushProgress(t.profileId, t.applicationId);
                       const contentLock = t.action === "contents" || !!t.fillDocumentContents;
                       if (contentLock) contentProtectedProfiles.add(t.profileId);
                       if (["salary", "tailor", "workflow", "contents"].includes(t.action) && ops.protectGeneration && (repo.config().lockSheetsDuringGeneration || contentLock)) {
@@ -1349,7 +1378,7 @@ export function registerCareerBatch(
         );
     }
     for (const task of pending)
-      if (task.applicationId && ["salary", "tailor"].includes(task.action))
+      if (task.applicationId && ["salary", "tailor", "contents"].includes(task.action))
         currentJobs.add(task.profileId + ":" + task.applicationId);
     tasks = [
       ...tasks.filter((t) => ["Queued", "Running"].includes(t.state)),

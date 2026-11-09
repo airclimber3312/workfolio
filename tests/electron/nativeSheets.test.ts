@@ -170,22 +170,29 @@ it("reports missing and oversized document contents before changing the sheet", 
   expect(f.tables[f.names[2]][0]).toEqual(visibleLogHeaders);
 });
 
-it("writes 205 jobs in two bounded content requests and verifies all cells in batches", async () => {
+it.each([false, true])("writes 205 jobs in two bounded content requests, optionally with links: %s", async includeLinks => {
   const f = fixture();
   f.tables[f.names[2]].splice(1, Infinity, ...Array.from({ length: 205 }, (_, i) => [i + 1, "10/24/2026", "Job " + i, "Company " + i, "https://example.com/batch-" + i]));
   await f.service.syncDate(f.p.id, "2026-10-24");
   const apps = f.service.applications(f.p.id);
   expect(apps).toHaveLength(205);
-  for (const app of apps) f.repo.saveDocument({ id: randomUUID(), profileId: f.p.id, applicationId: app.id, createdAt: 1, model: "test", result: generatedSchema.parse({}), resumeHtml: "<p>Resume " + app.title + "</p>", coverHtml: "<p>Cover " + app.title + "</p>" });
+  for (const app of apps) {
+    f.repo.saveApplication({ ...app, resumeUrl: "https://example.com/resume/" + app.id, coverUrl: "https://example.com/cover/" + app.id });
+    f.repo.saveDocument({ id: randomUUID(), profileId: f.p.id, applicationId: app.id, createdAt: 1, model: "test", result: generatedSchema.parse({}), resumeHtml: "<p>Resume " + app.title + "</p>", coverHtml: "<p>Cover " + app.title + "</p>" });
+  }
   f.request.mockClear();
-  await f.service.fillDocumentContents(f.p.id, apps.map(app => app.id));
+  await f.service.fillDocumentContents(f.p.id, apps.map(app => app.id), includeLinks);
   const writes = f.request.mock.calls.filter(call => call[1].includes("/values:batchUpdate"));
   expect(writes.map(call => call[3].data.length)).toEqual([200, 5]);
   expect(writes.every(call => call[3].valueInputOption === "RAW")).toBe(true);
-  for (const app of apps) expect(f.tables[f.names[2]][app.sheetRow - 1].slice(12,14)).toEqual(["Resume " + app.title, "Cover " + app.title]);
+  for (const app of apps) {
+    const row = f.tables[f.names[2]][app.sheetRow - 1];
+    expect(row.slice(12,14)).toEqual(["Resume " + app.title, "Cover " + app.title]);
+    if (includeLinks) expect(row.slice(10,12)).toEqual(["https://example.com/resume/" + app.id, "https://example.com/cover/" + app.id]);
+  }
   const reads = f.request.mock.calls.filter(call => call[1].includes("/values:batchGet") && !headerRead(call[1]));
   const ranges = reads.flatMap(call => new URL(call[1]).searchParams.getAll("ranges"));
-  expect(ranges.filter(range => /!M\d+:N\d+$/.test(range))).toHaveLength(205);
+  expect(ranges.filter(range => (includeLinks ? /!K\d+:N\d+$/ : /!M\d+:N\d+$/).test(range))).toHaveLength(205);
   expect(ranges.filter(range => /!B\d+:E\d+$/.test(range))).toHaveLength(205);
 });
 

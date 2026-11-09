@@ -1395,7 +1395,7 @@ export function registerCareer(
     },
     generate: (id, key, signal, progress, reuse) =>
       generate(id, key, signal, progress, false, reuse),
-    generationResults: (id, kind, keys) =>
+    generationResults: (id, kind, keys, contentKeys = []) =>
       locked(id, async () => {
         const group = id + ":" + kind;
         const pending = deferredResults.get(group);
@@ -1407,9 +1407,11 @@ export function registerCareer(
             return [];
           }
         });
+        if (kind === "tailor" && contentKeys.length)
+          await sheets.fillDocumentContents(id, contentKeys, true);
         await sheets.updateApplications(
           id,
-          changes,
+          changes.filter(app => !contentKeys.includes(app.id)),
           kind === "salary" ? [7] : [10, 11],
           undefined,
           true,
