@@ -1375,6 +1375,7 @@ export function registerCareer(
     });
   });
   const batch = registerCareerBatch(handle, repo, window, {
+    fillDocumentContents: (id, key) => locked(id, () => sheets.fillDocumentContents(id, key)),
     protectGeneration: id => protections.acquire(id),
     releaseProtection: releaseProfileProtection,
     debug,

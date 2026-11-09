@@ -67,6 +67,7 @@ export function SheetJobs({
     aggressive,
     removeNotValid,
     onlyMissingOrFailed,
+    fillDocumentContents,
     onlyFailed,
     searchAcrossDates,
   } = jobOptions.preferences;
@@ -269,7 +270,7 @@ export function SheetJobs({
     });
   };
   const start = (
-    action: "prepare" | "salary" | "tailor" | "workflow",
+    action: "prepare" | "salary" | "tailor" | "contents" | "workflow",
     failed = false,
   ) =>
     void perform("Google Sheets batch queued.", async () => {
@@ -301,6 +302,7 @@ export function SheetJobs({
         {
           aggressive,
           removeNotValid,
+          fillDocumentContents,
           onlyMissingOrFailed: failed ? false : onlyMissingOrFailed,
           ...(action === "workflow" && !failed
             ? {
@@ -381,6 +383,7 @@ export function SheetJobs({
             aggressive,
             onlyMissingOrFailed,
             removeNotValid,
+            fillDocumentContents,
           },
         );
     }
@@ -536,6 +539,11 @@ export function SheetJobs({
               />
               Generate only empty / failed results
             </label>
+            <label className="native-check">
+              <input type="checkbox" disabled={!jobOptions.ready} checked={fillDocumentContents}
+                onChange={e => jobOptions.update("fillDocumentContents", e.target.checked)} />
+              Fill resume & cover letter contents during workflow
+            </label>
           </div>
           {formattingPending && (
             <p className="muted" role="status">
@@ -569,6 +577,10 @@ export function SheetJobs({
               onClick={() => start("tailor")}
             >
               Generate resumes & covers
+            </button>
+            <button disabled={busy || hasActive || !selection.length} onClick={() => start("contents")}
+              title="Fill Resume Content and CoverLetter Content with readable text from saved documents">
+              Fill resume & cover letter contents
             </button>
             <button
               className="primary career-workflow-primary"

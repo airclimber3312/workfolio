@@ -678,7 +678,7 @@ export interface CareerAPI {
     errors?: { profileId: string; message: string }[];
   }>;
   careerBatchStart(
-    action: "prepare" | "salary" | "tailor" | "sync" | "workflow" | "retry",
+    action: "prepare" | "salary" | "tailor" | "contents" | "sync" | "workflow" | "retry",
     profiles: string[],
     applications?: string[],
     scope?: {
@@ -687,6 +687,7 @@ export interface CareerAPI {
       aggressive?: boolean;
       onlyMissingOrFailed?: boolean;
       removeNotValid?: boolean;
+      fillDocumentContents?: boolean;
     },
   ): Promise<void>;
   careerSortByStack(
@@ -735,6 +736,7 @@ export interface CareerAPI {
   careerOpenUrl(url: string): Promise<void>;
 }
 export interface CareerBatchTask {
+  fillDocumentContents?: boolean;
   aggressive?: boolean;
   onlyMissingOrFailed?: boolean;
   removeNotValid?: boolean;
@@ -748,7 +750,7 @@ export interface CareerBatchTask {
   id: string;
   profileId: string;
   applicationId: string;
-  action: "prepare" | "salary" | "tailor" | "sync" | "workflow";
+  action: "prepare" | "salary" | "tailor" | "contents" | "sync" | "workflow";
   state: "Queued" | "Running" | "Done" | "Error" | "Cancelled" | "Not Valid";
   error: string;
 }

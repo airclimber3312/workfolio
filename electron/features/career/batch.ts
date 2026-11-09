@@ -64,6 +64,7 @@ export function registerCareerBatch(
       keys: string[],
     ) => Promise<void>;
     validateDocuments?: (id: string) => void;
+    fillDocumentContents?: (id: string, app: string) => Promise<void>;
     reconcile?: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
     syncDate?: (id: string, date: string) => Promise<unknown>;
@@ -128,7 +129,7 @@ export function registerCareerBatch(
   };
   const uuid = z.string().uuid(),
     ids = z.array(uuid).min(1).max(500),
-    action = z.enum(["prepare", "salary", "tailor", "sync", "workflow"]);
+    action = z.enum(["prepare", "salary", "tailor", "contents", "sync", "workflow"]);
   let running = false,
     cancelled = false;
   let controller = new AbortController();
@@ -836,6 +837,12 @@ export function registerCareerBatch(
                                 )
                                 .map((action) => ({ app, action })),
                             );
+                          if (t.fillDocumentContents) {
+                            for (const app of fresh.filter(app => app.processingStatus !== "Not Valid")) {
+                              if (!planned.some(item => item.app.id === app.id && item.action === "tailor"))
+                                tasks.push({ id: randomUUID(), profileId: t.profileId, applicationId: app.id, action: "contents", aggressive: t.aggressive, state: "Queued", error: "" });
+                            }
+                          }
                           const salaryCount = planned.filter(
                             (item) => item.action === "salary",
                           ).length;
@@ -873,6 +880,7 @@ export function registerCareerBatch(
                               applicationId: app.id,
                               action,
                               aggressive: t.aggressive,
+                              fillDocumentContents: t.fillDocumentContents,
                               state: "Queued",
                               error: "",
                             });
@@ -897,6 +905,10 @@ export function registerCareerBatch(
                             throw new Error(
                               "Documents saved; " + result.syncError,
                             );
+                          if (t.fillDocumentContents) await ops.fillDocumentContents?.(t.profileId, t.applicationId);
+                        } else if (t.action === "contents") {
+                          if (!ops.fillDocumentContents) throw new Error("Document content syncing is unavailable.");
+                          await ops.fillDocumentContents(t.profileId, t.applicationId);
                         } else if (t.action === "prepare")
                           await ops.locked(t.profileId, async () => {
                             const result = await validateApplication(
@@ -1172,6 +1184,7 @@ export function registerCareerBatch(
         aggressive: z.boolean().optional(),
         onlyMissingOrFailed: z.boolean().optional(),
         removeNotValid: z.boolean().optional(),
+        fillDocumentContents: z.boolean().optional(),
       })
       .optional()
       .parse(scopeValue);
@@ -1235,6 +1248,7 @@ export function registerCareerBatch(
           continue;
         pending.push({
           aggressive: scope?.aggressive,
+          fillDocumentContents: scope?.fillDocumentContents,
           id: randomUUID(),
           profileId,
           applicationId,
@@ -1301,6 +1315,7 @@ export function registerCareerBatch(
             aggressive: scope?.aggressive,
             onlyMissingOrFailed: scope?.onlyMissingOrFailed,
             removeNotValid: scope?.removeNotValid,
+            fillDocumentContents: scope?.fillDocumentContents,
             state: "Queued",
             error: "",
             workflowScope: {

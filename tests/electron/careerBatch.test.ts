@@ -31,6 +31,25 @@ const profile = () =>
     createdAt: 1,
     updatedAt: 1,
   });
+it.each([
+  ["contents", false, true], ["workflow", true, false], ["workflow", true, true], ["workflow", false, false],
+] as const)("fills document contents for %s with option %s and complete documents %s", async (action, fill, complete) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-content-batch-"));
+  const db = new WorkspaceDatabase(root), repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    const app = repo.saveApplication({ ...job(p.id), salaryText: "120k", resumeUrl: complete ? "https://example.com/resume" : "", coverUrl: complete ? "https://example.com/cover" : "" });
+    let generated = complete;
+    const generate = vi.fn(async () => { generated = true; return {}; });
+    const contents = vi.fn(async (id: string, key: string) => { expect(id).toBe(p.id); expect(key).toBe(app.id); expect(generated).toBe(true); });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, { unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary: async () => {}, sync: async () => {}, fillDocumentContents: contents });
+    handlers.get("career:batch:start")!(action, [p.id], [app.id], { fillDocumentContents: fill, onlyMissingOrFailed: true });
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    expect(contents).toHaveBeenCalledTimes(action === "contents" || fill ? 1 : 0);
+    expect(generate).toHaveBeenCalledTimes(action === "workflow" && !complete ? 1 : 0);
+    expect(handlers.get("career:batch:snapshot")!().tasks.every((t: any) => t.state === "Done")).toBe(true);
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
 const job = (p: string, i = 0) =>
   applicationSchema.parse({
     id: randomUUID(),

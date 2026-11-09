@@ -124,6 +124,7 @@ it("removes legacy Google-user configuration and credentials on startup while pr
     const read = handlers.get("career:jobs:preferences")!;
     const save = handlers.get("career:jobs:preferences:save")!;
     expect(read()).toEqual({
+      fillDocumentContents: false,
       aggressive: false,
       removeNotValid: true,
       onlyMissingOrFailed: false,
@@ -131,6 +132,7 @@ it("removes legacy Google-user configuration and credentials on startup while pr
       searchAcrossDates: false,
     });
     save(undefined, {
+      fillDocumentContents: true,
       aggressive: true,
       removeNotValid: false,
       onlyMissingOrFailed: true,
@@ -142,6 +144,7 @@ it("removes legacy Google-user configuration and credentials on startup while pr
     expect(read(legacyProfile.id).aggressive).toBe(false);
     save(undefined, { onlyFailed: false });
     expect(read()).toMatchObject({
+      fillDocumentContents: true,
       aggressive: true,
       removeNotValid: false,
       onlyMissingOrFailed: true,

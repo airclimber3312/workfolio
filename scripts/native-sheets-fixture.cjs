@@ -205,6 +205,13 @@ class NativeSheetsFixture {
                 (t) => file.ids[t] === r.sheetId,
               ),
               count = r.endIndex - r.startIndex;
+            if (r.dimension === "COLUMNS") {
+              for (const row of file.tables[title]) {
+                while (row.length < r.startIndex) row.push("");
+                row.splice(r.startIndex, 0, ...Array(count).fill(""));
+              }
+              continue;
+            }
             file.tables[title].splice(
               r.startIndex,
               0,

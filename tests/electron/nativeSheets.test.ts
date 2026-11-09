@@ -12,10 +12,11 @@ import { randomUUID } from "node:crypto";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { NativeCareerSheets } from "../../electron/features/career/nativeSheets";
-import { profileSchema, applicationSchema } from "../../shared/career";
+import { profileSchema, applicationSchema, generatedSchema } from "../../shared/career";
 import { visibleLogHeaders } from "../../shared/careerWorkbook";
 import { defaultProfileFields } from "../../shared/careerProfileFields";
 const disposers: (() => void)[] = [];
+const headerRead = (url: string) => url.includes("/values:batchGet") && new URL(url).searchParams.getAll("ranges").every(range => /!A1:Q1$/.test(range));
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
 });
@@ -137,6 +138,53 @@ function fixture() {
     service: new NativeCareerSheets(repo, { request } as any),
   };
 }
+it.each([false, true])("fills saved document text and keeps shifted status columns safe (existing content columns: %s)", async extended => {
+  const f = fixture();
+  if (extended) for (const title of [f.names[2], "O'Neil - Links - old"]) {
+    for (const row of f.tables[title]) { while (row.length < 12) row.push(""); row.splice(12, 0, "", ""); }
+    f.tables[title][0][12] = "Resume Content"; f.tables[title][0][13] = "CoverLetter Content";
+  }
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find(a => a.title === "Engineer")!;
+  f.repo.saveDocument({ id: randomUUID(), profileId: f.p.id, applicationId: app.id, createdAt: 1, model: "test", result: generatedSchema.parse({}), resumeHtml: "<head><style>hidden</style></head><h1>Resume</h1><p>=SUM(1,2)</p>", coverHtml: "<p>Dear team &amp; hiring manager</p>" });
+  await f.service.fillDocumentContents(f.p.id, app.id);
+  const row = f.tables[f.names[2]][app.sheetRow - 1];
+  expect(row.slice(12,14)).toEqual(["Resume\n\n=SUM(1,2)", "Dear team & hiring manager"]);
+  await f.service.updateApplications(f.p.id, [{ ...f.repo.application(f.p.id, app.id), processingStatus: "Done", error: "" }], [12,13,14], undefined, true);
+  expect(row[16]).toBe("Done");
+  expect(row[12]).toContain("=SUM(1,2)");
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  expect(f.repo.application(f.p.id, app.id).processingStatus).toBe("Done");
+  await f.service.clearGenerationResults(f.p.id, [app.id], "salary");
+  expect(row[12]).toContain("=SUM(1,2)");
+  await f.service.clearGenerationResults(f.p.id, [app.id], "documents");
+  expect(row.slice(10,17)).toEqual(["", "", "", "", "", "", "Ready"]);
+});
+
+it("reports missing and oversized document contents before changing the sheet", async () => {
+  const f = fixture(); await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id)[0];
+  await expect(f.service.fillDocumentContents(f.p.id, app.id)).rejects.toThrow("Generate documents first");
+  f.repo.saveDocument({ id: randomUUID(), profileId: f.p.id, applicationId: app.id, createdAt: 1, model: "test", result: generatedSchema.parse({}), resumeHtml: "x".repeat(50001), coverHtml: "Cover" });
+  await expect(f.service.fillDocumentContents(f.p.id, app.id)).rejects.toThrow("50,000-character");
+  expect(f.tables[f.names[2]][0]).toEqual(visibleLogHeaders);
+});
+
+it("preserves contents while aligning the archive, archiving old rows and appending new jobs", async () => {
+  const f = fixture();
+  for (const row of f.tables[f.names[2]]) { while (row.length < 12) row.push(""); row.splice(12, 0, "", ""); }
+  f.tables[f.names[2]][0][12] = "Resume Content"; f.tables[f.names[2]][0][13] = "CoverLetter Content";
+  const old = f.tables[f.names[2]][4]; old[1] = "1/1/2020"; old[12] = "Saved resume"; old[13] = "Saved letter"; old[16] = "Done";
+  await f.service.pull(f.p.id);
+  const archived = f.tables["O'Neil - Links - old"].find(row => row[4] === old[4])!;
+  expect(archived.slice(12,17).map(value => value ?? "")).toEqual(["Saved resume", "Saved letter", "", "", "Done"]);
+  const app = applicationSchema.parse({ id: randomUUID(), profileId: f.p.id, date: "2026-10-24", title: "New job", company: "New", url: "https://example.com/new", createdAt: 1, updatedAt: 1 });
+  await f.service.append(f.p.id, [app]);
+  const inserted = f.tables[f.names[2]].find(row => row[4] === app.url)!;
+  expect(inserted.slice(12,14)).toEqual(["", ""]);
+  expect(inserted[16]).toBe(app.processingStatus);
+});
+
 it("rewrites configured Info rows while preserving unrelated rows and other columns",async()=>{
   const f=fixture();
   f.tables[f.names[3]][0][2]="Keep column C";
@@ -1904,13 +1952,13 @@ it("clears a full date with one narrow identity batch and one grouped values wri
     "all",
   );
   const calls = f.request.mock.calls;
-  expect(calls.filter((c) => c[1].includes("/values:batchGet"))).toHaveLength(
+  expect(calls.filter((c) => c[1].includes("/values:batchGet") && !headerRead(c[1]))).toHaveLength(
     1,
   );
   expect(
     calls.filter((c) => c[1].includes("/values:batchUpdate")),
   ).toHaveLength(1);
-  expect(calls.length).toBeLessThanOrEqual(6);
+  expect(calls.length).toBeLessThanOrEqual(7);
   expect(calls.some((c) => c[1].includes("/values/"))).toBe(false);
   const writes = calls.find((c) => c[1].includes("/values:batchUpdate"))![3]
     .data;
@@ -1945,7 +1993,7 @@ for (const kind of ["salary", "documents"] as const)
       kind,
     );
     expect(
-      f.request.mock.calls.filter((c) => c[1].includes("/values:batchGet")),
+      f.request.mock.calls.filter((c) => c[1].includes("/values:batchGet") && !headerRead(c[1])),
     ).toHaveLength(1);
     expect(
       f.request.mock.calls.filter((c) => c[1].includes("/values:batchUpdate")),
@@ -2032,7 +2080,7 @@ it("writes Apply Status using only row identity and the changed cell even when t
     [8],
   );
   const calls = f.request.mock.calls;
-  expect(calls.length).toBeLessThanOrEqual(5);
+  expect(calls.length).toBeLessThanOrEqual(6);
   const ranges = calls.filter((c) => c[1].includes("/values/"));
   expect(ranges).toHaveLength(1);
   expect(decodeURIComponent(ranges[0][1])).toContain(
@@ -2055,7 +2103,7 @@ it("splits oversized identity batches but still clears in one grouped write", as
     .applications(f.p.id)
     .filter((a) => a.date === "2026-10-24");
   f.request.mockImplementation(async (...args) => {
-    if (args[1].includes("/values:batchGet")) {
+    if (args[1].includes("/values:batchGet") && !headerRead(args[1])) {
       const ranges = new URL(args[1]).searchParams.getAll("ranges");
       if (
         ranges.some((range) => {
@@ -2074,7 +2122,7 @@ it("splits oversized identity batches but still clears in one grouped write", as
     "all",
   );
   expect(
-    f.request.mock.calls.filter((c) => c[1].includes("/values:batchGet"))
+    f.request.mock.calls.filter((c) => c[1].includes("/values:batchGet") && !headerRead(c[1]))
       .length,
   ).toBeGreaterThan(1);
   expect(
@@ -2181,7 +2229,7 @@ it("imports a full sheet without rereading each cached chunk for each row", asyn
   }
 });
 
-it("cold-syncs 75 hyperlink-label jobs with six requests by reusing bulk hyperlink metadata", async () => {
+it("cold-syncs 75 hyperlink-label jobs with seven requests including column detection by reusing bulk hyperlink metadata", async () => {
   const f = clearFixture(75);
   f.request.mockImplementation(async (...args) => {
     const result = await f.transport.request(...args),
@@ -2219,7 +2267,7 @@ it("cold-syncs 75 hyperlink-label jobs with six requests by reusing bulk hyperli
   });
   const count = await f.service.syncDate(f.p.id, "2026-10-24");
   expect(count).toBe(75);
-  expect(f.request.mock.calls).toHaveLength(6);
+  expect(f.request.mock.calls).toHaveLength(7);
   expect(
     f.request.mock.calls.some((call) =>
       decodeURIComponent(call[1]).match(/!E\d+:L\d+/),
@@ -2616,7 +2664,7 @@ it("batch-syncs only generation columns and verifies them without per-job or ful
   await f.service.updateApplications(f.p.id, salaries, [7], undefined, true);
   const calls = f.request.mock.calls;
   const reads = calls.filter((c) =>
-    new URL(c[1]).pathname.includes("values:batchGet"),
+    new URL(c[1]).pathname.includes("values:batchGet") && !headerRead(c[1]),
   );
   expect(reads).toHaveLength(2);
   const identityRanges = new URL(reads[0][1]).searchParams.getAll("ranges");
@@ -3023,7 +3071,7 @@ it("refreshes red markers for the copied date using grid formatting only, includ
   expect(f.repo.application(f.p.id, other.id).excluded).toBe(other.excluded);
   expect(
     f.request.mock.calls.every(
-      (call) => !call[1].includes("/values") && (!call[2] || call[2] === "GET"),
+      (call) => (headerRead(call[1]) || !call[1].includes("/values")) && (!call[2] || call[2] === "GET"),
     ),
   ).toBe(true);
 });

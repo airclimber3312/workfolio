@@ -21,6 +21,7 @@ import {
 } from "../../../shared/careerWorkbook";
 import { CareerSheetCache } from "./sheetCache";
 import { searchSheetPositions } from "./sheetSearch";
+import { interviewResumeText } from "./reminderData";
 const base = "https://sheets.googleapis.com/v4/spreadsheets/";
 const columnIndex = (name: string) =>
   [...name].reduce(
@@ -71,6 +72,7 @@ type Context = {
   names: Record<string, string>;
   revision: string;
   editor?: boolean;
+  contentTabs?: Set<string>;
 };
 type Binding = { id: string; row: number; tab: string; values: string[] };
 export class CareerSheetIdentityError extends Error {
@@ -241,6 +243,19 @@ export class NativeCareerSheets {
       );
     const context: Context = { metadata, names, revision: "" };
     this.contexts.set(id, context);
+    context.contentTabs = new Set<string>();
+    const titles = [names.Links, names["Links - old"]].filter(Boolean);
+    const params = new URLSearchParams({ fields: "valueRanges(values)" });
+    for (const title of titles) params.append("ranges", quotedTab(title) + "!A1:Q1");
+    const headers = await this.google.request(id, this.url(id) + "/values:batchGet?" + params);
+    for (const [i, title] of titles.entries()) {
+      const header = strings(headers.valueRanges?.[i]?.values || [])[0] || [];
+      if (header.some(cell => ["resumecontent", "coverlettercontent"].includes(headerKey(cell))) &&
+          !(headerKey(header[12] || "") === "resumecontent" && headerKey(header[13] || "") === "coverlettercontent"))
+        throw new Error("Place Resume Content and CoverLetter Content in columns M and N, after Cover Letter, then refresh.");
+      if (headerKey(header[12] || "") === "resumecontent" && headerKey(header[13] || "") === "coverlettercontent")
+        context.contentTabs.add(title);
+    }
     this.trace(
       id,
       `metadata ready: ${Object.entries(names)
@@ -272,6 +287,37 @@ export class NativeCareerSheets {
       (s: any) => s.properties.title === title,
     )?.properties;
   }
+  private hasContent(id: string, title: string) {
+    return !!this.context(id).contentTabs?.has(title);
+  }
+  // Keep the app's existing 15-column model while Sheets stores contents in M:N
+  // and moves Last Run, Error and Status to O:Q.
+  private physicalColumn(id: string, title: string, column: number) {
+    return column >= 12 && this.hasContent(id, title) ? column + 2 : column;
+  }
+  private logicalRow(id: string, title: string, row: string[]) {
+    return this.hasContent(id, title) ? [...row.slice(0, 12), ...row.slice(14)] : row;
+  }
+  private physicalRow(id: string, title: string, row: unknown[]) {
+    return this.hasContent(id, title) ? [...row.slice(0, 12), "", "", ...row.slice(12)] : row;
+  }
+  private async ensureContentColumns(id: string) {
+    const context = this.context(id);
+    for (const title of [context.names.Links, context.names["Links - old"]].filter(Boolean)) {
+      if (this.hasContent(id, title)) continue;
+      const property = this.property(id, title);
+      const current = await this.google.request(id, this.url(id) + "/values/" + encodeURIComponent(quotedTab(title) + "!A1:O1"));
+      const empty = !(current.values || []).some((row: unknown[]) => row.some(Boolean));
+      const headers = empty ? [...visibleLogHeaders.slice(0, 12), "Resume Content", "CoverLetter Content", ...visibleLogHeaders.slice(12)] : ["Resume Content", "CoverLetter Content"];
+      await this.google.request(id, this.url(id) + ":batchUpdate", "POST", { requests: [
+        { insertDimension: { range: { sheetId: property.sheetId, dimension: "COLUMNS", startIndex: 12, endIndex: 14 }, inheritFromBefore: true } },
+        { updateCells: { start: { sheetId: property.sheetId, rowIndex: 0, columnIndex: empty ? 0 : 12 }, rows: [{ values: headers.map(stringValue => ({ userEnteredValue: { stringValue } })) }], fields: "userEnteredValue" } },
+      ] }, false);
+      context.contentTabs!.add(title);
+      property.gridProperties.columnCount += 2;
+      this.cache.invalidate(id, this.sheet(id), [title]);
+    }
+  }
   private progress(id: string, title: string, rows: number, total: number) {
     if (this.context(id).editor) return;
     this.loading.set(id, { tab: title, rows, total });
@@ -301,17 +347,19 @@ export class NativeCareerSheets {
       return all;
     }
     try {
+      const extended = this.hasContent(id, title) && columnIndex(last) <= 14;
       const result = await this.google.request(
         id,
         this.url(id) +
           "/values/" +
           encodeURIComponent(
-            quotedTab(title) + "!" + first + start + ":" + last + end,
+            quotedTab(title) + "!" + (extended ? columnName(this.physicalColumn(id, title, columnIndex(first))) : first) + start + ":" + (extended ? columnName(this.physicalColumn(id, title, columnIndex(last))) : last) + end,
           ) +
           "?valueRenderOption=" +
           render,
       );
-      return strings(result.values || []);
+      const rows = strings(result.values || []);
+      return extended ? rows.map(row => Array.from({ length: columnIndex(last) - columnIndex(first) + 1 }, (_, i) => row[this.physicalColumn(id, title, columnIndex(first) + i) - this.physicalColumn(id, title, columnIndex(first))] || "")) : rows;
     } catch (error) {
       this.trace(
         id,
@@ -729,14 +777,14 @@ export class NativeCareerSheets {
                 startRowIndex: headerIndex,
                 endRowIndex: headerIndex + 1,
                 startColumnIndex: 0,
-                endColumnIndex: 15,
+                endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
               },
               destination: {
                 sheetId,
                 startRowIndex: 0,
                 endRowIndex: 1,
                 startColumnIndex: 0,
-                endColumnIndex: 15,
+                endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
               },
               pasteType: "PASTE_NORMAL",
             },
@@ -841,14 +889,14 @@ export class NativeCareerSheets {
             startRowIndex: range.start,
             endRowIndex: range.end,
             startColumnIndex: 0,
-            endColumnIndex: 15,
+            endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
           },
           destination: {
             sheetId: target.sheetId,
             startRowIndex: destination,
             endRowIndex: destination + height,
             startColumnIndex: 0,
-            endColumnIndex: 15,
+            endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
           },
           pasteType: "PASTE_NORMAL",
         },
@@ -888,6 +936,7 @@ export class NativeCareerSheets {
     const began = performance.now();
     this.trace(id, `FULL SYNC START; force=${force}; linksOnly=${linksOnly}`);
     let context = await this.tabs(id);
+    if (context.contentTabs?.size) await this.ensureContentColumns(id);
     context.revision = await this.version(id);
     const metadataDone = performance.now();
     if (force)
@@ -923,14 +972,14 @@ export class NativeCareerSheets {
                     startRowIndex: header,
                     endRowIndex: header + 1,
                     startColumnIndex: 0,
-                    endColumnIndex: 15,
+                    endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
                   },
                   destination: {
                     sheetId: target.sheetId,
                     startRowIndex: 0,
                     endRowIndex: 1,
                     startColumnIndex: 0,
-                    endColumnIndex: 15,
+                    endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
                   },
                   pasteType: "PASTE_NORMAL",
                 },
@@ -1188,7 +1237,7 @@ export class NativeCareerSheets {
         for (const span of batch)
           params.append(
             "ranges",
-            quotedTab(source.title) + "!A" + span.start + ":O" + span.end,
+            quotedTab(source.title) + "!A" + span.start + (this.hasContent(id, source.title) ? ":Q" : ":O") + span.end,
           );
         try {
           const response = await this.google.request(
@@ -1197,7 +1246,7 @@ export class NativeCareerSheets {
           );
           batch.forEach((span, i) =>
             strings(response.valueRanges?.[i]?.values || []).forEach(
-              (row, index) => rows.set(span.start + index, row),
+              (row, index) => rows.set(span.start + index, this.logicalRow(id, source.title, row)),
             ),
           );
         } catch (error) {
@@ -1813,7 +1862,8 @@ export class NativeCareerSheets {
     await flush();
     for (const change of data) {
       const match = /^'((?:[^']|'')+)'!([A-Z]+)(\d+)/.exec(change.range);
-      if (match)
+      if (match && this.hasContent(id, match[1].replace(/''/g, "'"))) this.cache.invalidate(id, this.sheet(id), [match[1].replace(/''/g, "'")]);
+      else if (match)
         this.cache.patch(
           id,
           this.sheet(id),
@@ -2153,11 +2203,11 @@ export class NativeCareerSheets {
             range: quotedTab(title) + "!H" + first + ":H" + last,
             values: Array.from({ length: count }, () => [""]),
           });
-        const column = kind === "salary" ? "M" : "K",
+        const column = kind === "salary" ? columnName(this.physicalColumn(id, title, 12)) : "K",
           values =
-            kind === "salary" ? ["", "", "Ready"] : ["", "", "", "", "Ready"];
+            kind === "salary" ? ["", "", "Ready"] : this.physicalRow(id, title, Array(12).fill("").concat(["", "", "Ready"])).slice(10);
         data.push({
-          range: quotedTab(title) + "!" + column + first + ":O" + last,
+          range: quotedTab(title) + "!" + column + first + ":" + columnName(this.physicalColumn(id, title, 14)) + last,
           values: Array.from({ length: count }, () => [...values]),
         });
       }
@@ -2337,6 +2387,23 @@ export class NativeCareerSheets {
     if (chunk.length) result.push(...(await read(chunk)));
     return result;
   }
+  async fillDocumentContents(id: string, applicationId: string) {
+    const row = this.repo.db.connection.prepare("SELECT data FROM career_documents WHERE profile_id=? AND application_id=? ORDER BY json_extract(data,'$.createdAt') DESC LIMIT 1").get(id, applicationId);
+    if (!row) throw new Error("No saved resume and cover letter for this job. Generate documents first.");
+    const document = JSON.parse(String(row.data));
+    const values = [interviewResumeText(document.resumeHtml || ""), interviewResumeText(document.coverHtml || "")];
+    if (values.some(value => !value)) throw new Error("Saved resume or cover letter is empty. Generate documents first.");
+    if (values.some(value => value.length > 50000)) throw new Error("Document content exceeds Google Sheets' 50,000-character cell limit.");
+    await this.tabs(id);
+    await this.ensureContentColumns(id);
+    await this.updateApplications(id, [this.repo.application(id, applicationId)], [], undefined, true);
+    const app = this.repo.application(id, applicationId);
+    const range = quotedTab(app.sheetTab) + "!M" + app.sheetRow + ":N" + app.sheetRow;
+    await this.write(id, [{ range, values: [values] }]);
+    const actual = await this.applicationRanges(id, [range]);
+    if (values.some((value, i) => actual[0]?.[0]?.[i] !== value))
+      throw new Error("Google Sheets did not confirm document contents. Retry filling contents.");
+  }
   async updateApplications(
     id: string,
     apps: CareerApplication[],
@@ -2461,7 +2528,7 @@ export class NativeCareerSheets {
           range:
             quotedTab(located.sheetTab) +
             "!" +
-            String.fromCharCode(65 + column) +
+            columnName(this.physicalColumn(id, located.sheetTab, column)) +
             located.sheetRow,
           values: [[values[column] ?? ""]],
         });
@@ -2599,6 +2666,7 @@ export class NativeCareerSheets {
     this.duplicateImports.set(id, []);
     if (!apps.length) return 0;
     let context = await this.tabs(id);
+    if (context.contentTabs?.size) await this.ensureContentColumns(id);
     context.revision = await this.version(id);
     if (!context.names["Links - old"]) {
       await this.ensureArchive(id, 0);
@@ -2777,14 +2845,14 @@ export class NativeCareerSheets {
                   startRowIndex: shifted,
                   endRowIndex: shifted + 1,
                   startColumnIndex: 0,
-                  endColumnIndex: 15,
+                  endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
                 },
                 destination: {
                   sheetId,
                   startRowIndex: destination,
                   endRowIndex: destination + length,
                   startColumnIndex: 0,
-                  endColumnIndex: 15,
+                  endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
                 },
                 pasteType,
               },
@@ -2822,7 +2890,7 @@ export class NativeCareerSheets {
                   startRowIndex: position,
                   endRowIndex: position + 1,
                   startColumnIndex: 0,
-                  endColumnIndex: 15,
+                  endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
                 },
                 cell: {
                   userEnteredFormat: {
@@ -2865,7 +2933,7 @@ export class NativeCareerSheets {
                 startRowIndex: jobStart,
                 endRowIndex: position + chunk.length,
                 startColumnIndex: 0,
-                endColumnIndex: 15,
+                endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
               },
               cell: {
                 userEnteredFormat: { textFormat: { strikethrough: false } },
@@ -2885,7 +2953,7 @@ export class NativeCareerSheets {
                 startRowIndex: spareStart,
                 endRowIndex: spareStart + spareRows,
                 startColumnIndex: 0,
-                endColumnIndex: 15,
+                endColumnIndex: this.context(id).contentTabs?.size ? 17 : 15,
               },
               cell: {
                 userEnteredFormat: { textFormat: { strikethrough: false } },
@@ -2975,7 +3043,7 @@ export class NativeCareerSheets {
                 updateCells: {
                   start: { sheetId, rowIndex: position, columnIndex: 0 },
                   rows: chunk.map((row) => ({
-                    values: row.map((v) => ({
+                    values: this.physicalRow(id, title, row).map((v) => ({
                       userEnteredValue:
                         typeof v === "number"
                           ? { numberValue: v }
