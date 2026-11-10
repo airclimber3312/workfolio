@@ -149,6 +149,63 @@ it("waits for Processing on the sheet before generating and combines content wit
     expect(contents).not.toHaveBeenCalled(); expect(sheetStatus).toBe("Done");
   } finally { finish(); db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+it.each([false, true])("leaves completed jobs' generation status and last run untouched when adding links (whole-date scope: %s)", async wholeDate => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-additional-links-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    const old = repo.saveApplication({ ...job(p.id), processingStatus: "Done", lastRunAt: 1234, salaryText: "120k", resumeUrl: "https://example.com/resume", coverUrl: "https://example.com/cover" });
+    const history = ["salary", "tailor", "contents"].map(action => ({ id: randomUUID(), profileId: p.id, applicationId: old.id, action, state: "Done", error: "" }));
+    db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('batch_queue',?)").run(JSON.stringify(history));
+    const generate = vi.fn(async (_id: string, _key: string) => ({})), salary = vi.fn(async (_id: string, _key: string) => {});
+    const statuses = vi.fn(async (_id: string, apps: typeof old[]) => { expect(apps.every(app => app.id !== old.id)).toBe(true); });
+    const contents = vi.fn(async () => {});
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary, sync: async () => {},
+      generationStatuses: statuses, fillDocumentContents: contents,
+      generationResults: async () => {},
+    });
+    const imported = await handlers.get("career:batch:import")!([p.id], "Job Title\tCompany Name\tApplication Link\nAdditional job\tAdditional company\thttps://example.com/additional", "", old.date);
+    expect(imported.applications).toHaveLength(1);
+    const added = imported.applications[0];
+    handlers.get("career:batch:start")!("workflow", [p.id], imported.applications, { date: old.date, allForDate: wholeDate, onlyMissingOrFailed: wholeDate, fillDocumentContents: true });
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    expect(generate).toHaveBeenCalledTimes(1); expect(generate.mock.calls[0][1]).toBe(added);
+    expect(salary).toHaveBeenCalledTimes(1); expect(salary.mock.calls[0][1]).toBe(added);
+    expect(repo.application(p.id, old.id)).toMatchObject({ processingStatus: "Done", lastRunAt: 1234 });
+    expect(statuses).toHaveBeenCalled();
+    expect(handlers.get("career:batch:snapshot")!().tasks.filter((task: any) => history.some(item => item.id === task.id))).toHaveLength(3);
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+it("keeps the first completed workflow untouched when an automatic paste starts a second workflow in the same session", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-consecutive-paste-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile()), old = repo.saveApplication(job(p.id));
+    const generate = vi.fn(async (id: string, key: string) => {
+      repo.saveApplication({ ...repo.application(id, key), resumeUrl: "https://example.com/resume/" + key, coverUrl: "https://example.com/cover/" + key });
+      return {};
+    });
+    const salary = vi.fn(async (id: string, key: string) => { repo.saveApplication({ ...repo.application(id, key), salaryText: "120k" }); });
+    const statuses = vi.fn(async (_id: string, _apps: typeof old[]) => {});
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary, sync: async () => {}, generationStatuses: statuses,
+      generationResults: async () => {}, fillDocumentContents: async () => {},
+    });
+    handlers.get("career:batch:start")!("workflow", [p.id], [old.id], { date: old.date, onlyMissingOrFailed: true, fillDocumentContents: true });
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    const completed = repo.application(p.id, old.id);
+    expect(completed.processingStatus).toBe("Done");
+    generate.mockClear(); salary.mockClear(); statuses.mockClear();
+    const imported = await handlers.get("career:batch:import")!([p.id], "Job Title\tCompany Name\tApplication Link\nAdditional job\tAdditional company\thttps://example.com/additional", "", old.date);
+    handlers.get("career:batch:start")!("workflow", [p.id], imported.applications, { date: old.date, onlyMissingOrFailed: true, fillDocumentContents: true });
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    expect(generate.mock.calls.map(call => call[1])).toEqual(imported.applications);
+    expect(salary.mock.calls.map(call => call[1])).toEqual(imported.applications);
+    expect(statuses.mock.calls.flatMap(call => call[1]).every(app => app.id !== old.id)).toBe(true);
+    expect(repo.application(p.id, old.id)).toMatchObject({ processingStatus: "Done", lastRunAt: completed.lastRunAt, resumeUrl: completed.resumeUrl, coverUrl: completed.coverUrl });
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
 it("evaluates all six supplied conditional rules per profile and leaves red tech labels irrelevant", () => {
   const p = {
       ...profile(),

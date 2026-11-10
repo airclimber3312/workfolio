@@ -289,7 +289,7 @@ export function registerCareerBatch(
       if (
         task.applicationId &&
         currentJobs.has(task.profileId + ":" + task.applicationId) &&
-        ["salary", "tailor", "contents"].includes(task.action)
+        ["salary", "tailor"].includes(task.action)
       ) {
         const key = task.profileId + ":" + task.applicationId;
         grouped.set(key, [...(grouped.get(key) || []), task]);
@@ -899,7 +899,7 @@ export function registerCareerBatch(
                               ? `Queued ${salaryCount} salaries and ${documentCount} resume/cover-letter tasks`
                               : `No empty or failed results in ${fresh.length} scoped jobs`,
                           );
-                          const keys = new Set(fresh.map((a) => a.id));
+                          const keys = new Set(planned.map(({ app }) => app.id));
                           tasks = tasks.filter(
                             (other) =>
                               !(
@@ -909,7 +909,7 @@ export function registerCareerBatch(
                                 !["Queued", "Running"].includes(other.state)
                               ),
                           );
-                          for (const app of fresh)
+                          for (const { app } of planned)
                             currentJobs.add(t.profileId + ":" + app.id);
                           for (const { app, action } of planned)
                             tasks.push({
@@ -1378,7 +1378,7 @@ export function registerCareerBatch(
         );
     }
     for (const task of pending)
-      if (task.applicationId && ["salary", "tailor", "contents"].includes(task.action))
+      if (task.applicationId && ["salary", "tailor"].includes(task.action))
         currentJobs.add(task.profileId + ":" + task.applicationId);
     tasks = [
       ...tasks.filter((t) => ["Queued", "Running"].includes(t.state)),
