@@ -3164,6 +3164,7 @@ export class NativeCareerSheets {
     await this.tabs(id);
     const changes: CareerApplication[] = [];
     const indexes = new Map<string, string[][]>();
+    let staleRows = 0;
     for (const title of new Set(targets.map((app) => app.sheetTab))) {
       const jobs = targets
         .filter((app) => app.sheetTab === title)
@@ -3206,14 +3207,23 @@ export class NativeCareerSheets {
         if (!matches(app)) {
           // Clipboard copying and workflow cleanup can move rows before this delayed read.
           // Locate by identity using B:E, then verify fresh formatting at the new position.
-          located = await this.locateEditedJob(id, app, indexes);
-          identities.delete(located.sheetRow);
-          links.delete(located.sheetRow);
-          const marked = await this.redBlock(id, located.sheetTab, located.sheetRow, located.sheetRow, links, undefined, identities);
-          if (marked.includes(located.sheetRow)) red.add(located.sheetRow);
-          else red.delete(located.sheetRow);
-          if (!matches(located, true))
-            throw new CareerSheetIdentityError(app.id, "Job rows moved again while refreshing formatting. Refresh this date to update red-row markers.");
+          try {
+            located = await this.locateEditedJob(id, app, indexes);
+            identities.delete(located.sheetRow);
+            links.delete(located.sheetRow);
+            const marked = await this.redBlock(id, located.sheetTab, located.sheetRow, located.sheetRow, links, undefined, identities);
+            if (marked.includes(located.sheetRow)) red.add(located.sheetRow);
+            else red.delete(located.sheetRow);
+            if (!matches(located, true))
+              throw new CareerSheetIdentityError(app.id, "Job rows moved again while refreshing formatting.");
+          } catch (error) {
+            if ((error as { code?: string }).code !== "SHEET_JOB_IDENTITY") throw error;
+            // This delayed, read-only update may outlive workflow cleanup or edits.
+            // Keep stale markers unchanged; normal date sync reconciles changed jobs.
+            staleRows++;
+            this.trace(id, `clipboard formatting refresh: skipped stale job ${app.id} at ${app.sheetTab}!${app.sheetRow}; ${(error as Error).message}`);
+            continue;
+          }
         }
         if (app.excluded !== red.has(located.sheetRow))
           changes.push({ ...located, excluded: red.has(located.sheetRow) });
@@ -3233,7 +3243,7 @@ export class NativeCareerSheets {
     }
     this.trace(
       id,
-      `clipboard formatting refresh: ${targets.length} date rows checked, ${changes.length} red markers changed; no job descriptions downloaded`,
+      `clipboard formatting refresh: ${targets.length} date rows checked, ${changes.length} red markers changed, ${staleRows} stale rows skipped; no job descriptions downloaded`,
     );
     return changes.map((app) => ({
       id: app.id,

@@ -3107,10 +3107,41 @@ it("does not paint a different job when a row moves before its background format
   await f.service.syncDate(f.p.id, "2026-10-24");
   const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
   f.tables[f.names[2]][app.sheetRow - 1][2] = "Different job";
-  await expect(f.service.refreshFormatting(f.p.id, [app.id])).rejects.toThrow(
-    "moved or changed",
-  );
+  await expect(f.service.refreshFormatting(f.p.id, [app.id])).resolves.toEqual([]);
   expect(f.repo.application(f.p.id, app.id).excluded).toBe(app.excluded);
+});
+
+it("skips edited or deleted jobs while refreshing valid peers on the copied date", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const one = f.service.applications(f.p.id).find(app => app.company === "One")!;
+  const two = f.service.applications(f.p.id).find(app => app.company === "Two")!;
+  f.tables[f.names[2]][one.sheetRow - 1][2] = "Edited title";
+  const red = f.transport.files["native-sheet"].red[f.names[2]];
+  red.add(two.sheetRow);
+  await expect(f.service.refreshFormatting(f.p.id, [one.id, two.id])).resolves.toEqual([
+    expect.objectContaining({ id: two.id, excluded: true }),
+  ]);
+  expect(f.repo.application(f.p.id, one.id).excluded).toBe(one.excluded);
+  f.tables[f.names[2]].splice(one.sheetRow - 1, 1);
+  red.clear();
+  await expect(f.service.refreshFormatting(f.p.id, [one.id, two.id])).resolves.toEqual([
+    expect.objectContaining({ id: two.id, excluded: false }),
+  ]);
+  expect(f.repo.application(f.p.id, one.id).excluded).toBe(one.excluded);
+  expect(f.repo.application(f.p.id, two.id)).toMatchObject({ sheetRow: two.sheetRow - 1, excluded: false });
+});
+
+it("still reports API failures instead of treating them as stale formatting rows", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find(app => app.company === "Two")!;
+  f.tables[f.names[2]][app.sheetRow - 1][2] = "Edited title";
+  f.request.mockImplementation(async (...args) => {
+    if (args[1].includes("/values/") && /!B\d+:E\d+/.test(decodeURIComponent(args[1]))) throw new Error("HTTP 403");
+    return f.transport.request(...args);
+  });
+  await expect(f.service.refreshFormatting(f.p.id, [app.id])).rejects.toThrow("HTTP 403");
 });
 
 it("refreshes formatting for blank identity cells using the same placeholders as sheet import", async () => {
