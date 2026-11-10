@@ -377,11 +377,12 @@ export function SheetJobs({
         await window.desktop.careerBatchStart(
           "workflow",
           targets,
-          result.applications,
+          undefined,
           {
             date: date || undefined,
+            allForDate: true,
             aggressive,
-            onlyMissingOrFailed,
+            onlyMissingOrFailed: true,
             removeNotValid,
             fillDocumentContents,
           },
@@ -392,7 +393,7 @@ export function SheetJobs({
       ? "Some Google Sheets could not receive the copied links. See the per-profile errors."
       : importResultMessage(result, profiles) +
           (runAfterCopy && !missingTemplates && !missingWorkflowSetup && result.applications.length
-            ? " Complete workflow queued for copied jobs."
+            ? " Complete workflow queued for all unfinished jobs on this date."
             : "");
   };
   const copyClipboard = () =>
@@ -465,8 +466,9 @@ export function SheetJobs({
                 );
               }}
             />
-            Run complete workflow for copied jobs after clipboard copying
+            Run complete workflow for this date after clipboard copying
           </label>
+          <small>Includes earlier unfinished batches for the same date and keeps completed generation results.</small>
           {missingTemplates && (
             <p role="status">
               Complete the missing document-generation settings listed on the profile to enable resumes, cover letters and the complete workflow.

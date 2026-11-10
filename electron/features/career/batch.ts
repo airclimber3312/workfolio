@@ -1359,7 +1359,7 @@ export function registerCareerBatch(
             state: "Queued",
             error: "",
             workflowScope: {
-              date: scope?.date,
+              date: scope?.date || (scope?.allForDate ? profileToday(repo.profile(id)) : undefined),
               applicationIds: scope?.allForDate ? undefined : chosen,
             },
           });

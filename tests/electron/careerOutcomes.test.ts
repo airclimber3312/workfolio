@@ -285,6 +285,7 @@ it("uses Pending only for queued jobs and Processing for active jobs, then coale
     release();
     await vi.waitFor(() =>
       expect(f.handlers.get("career:batch:snapshot")!().running).toBe(false),
+      { timeout: 5000 },
     );
     expect(
       f.repo

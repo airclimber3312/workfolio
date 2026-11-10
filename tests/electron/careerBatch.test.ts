@@ -19,6 +19,7 @@ import {
 } from "../../shared/career";
 import { jobRuleReasons } from "../../shared/careerRules";
 import { salaryRangeLabel } from "../../shared/careerSalary";
+import { profileToday } from "../../shared/careerWorkbook";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { registerCareerBatch } from "../../electron/features/career/batch";
@@ -177,7 +178,41 @@ it.each([false, true])("leaves completed jobs' generation status and last run un
     expect(handlers.get("career:batch:snapshot")!().tasks.filter((task: any) => history.some(item => item.id === task.id))).toHaveLength(3);
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
-it("keeps the first completed workflow untouched when an automatic paste starts a second workflow in the same session", async () => {
+it.each([true, false])("processes unfinished first and second batches on the copied date while preserving completed jobs (explicit date: %s)", async explicitDate => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-whole-date-paste-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile({ ...profile(), timezone: "Pacific/Kiritimati" });
+    const date = explicitDate ? "2026-10-17" : profileToday(p);
+    const completed = repo.saveApplication({ ...job(p.id), date, processingStatus: "Done", lastRunAt: 1234, salaryText: "120k", resumeUrl: "https://example.com/resume", coverUrl: "https://example.com/cover" });
+    const otherDate = repo.saveApplication({ ...job(p.id, 9), date: "2020-01-01" });
+    const generate = vi.fn(async (id: string, key: string) => {
+      repo.saveApplication({ ...repo.application(id, key), resumeUrl: "https://example.com/resume/" + key, coverUrl: "https://example.com/cover/" + key }); return {};
+    });
+    const salary = vi.fn(async (id: string, key: string) => { repo.saveApplication({ ...repo.application(id, key), salaryText: "120k" }); });
+    const statuses = vi.fn(async (_id: string, apps: typeof completed[]) => { expect(apps.every(app => ![completed.id, otherDate.id].includes(app.id))).toBe(true); });
+    const syncDate = vi.fn(async (_id: string, actual: string) => { expect(actual).toBe(date); });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary, sync: async () => {}, syncDate,
+      generationStatuses: statuses, generationResults: async () => {}, fillDocumentContents: async () => {},
+    });
+    const rows = (suffix: string) => "Job Title\tCompany Name\tApplication Link\nJob " + suffix + "\tCompany " + suffix + "\thttps://example.com/" + suffix;
+    const first = await handlers.get("career:batch:import")!([p.id], rows("first"), "", date);
+    expect(generate).not.toHaveBeenCalled();
+    const second = await handlers.get("career:batch:import")!([p.id], rows("second"), "", date);
+    handlers.get("career:batch:start")!("workflow", [p.id], undefined, { date: explicitDate ? date : undefined, allForDate: true, onlyMissingOrFailed: true, fillDocumentContents: true });
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    const expected = new Set([...first.applications, ...second.applications]);
+    expect(new Set(generate.mock.calls.map(call => call[1]))).toEqual(expected);
+    expect(new Set(salary.mock.calls.map(call => call[1]))).toEqual(expected);
+    expect(syncDate).toHaveBeenCalledTimes(1);
+    expect(repo.application(p.id, completed.id)).toMatchObject({ processingStatus: "Done", lastRunAt: 1234 });
+    expect(repo.application(p.id, otherDate.id).processingStatus).toBe(otherDate.processingStatus);
+    expect(repo.application(p.id, otherDate.id).lastRunAt).toBe(otherDate.lastRunAt);
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it("keeps the first completed workflow untouched when a second paste starts a whole-date workflow in the same session", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-consecutive-paste-")), db = new WorkspaceDatabase(root);
   const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
   try {
@@ -198,7 +233,7 @@ it("keeps the first completed workflow untouched when an automatic paste starts 
     expect(completed.processingStatus).toBe("Done");
     generate.mockClear(); salary.mockClear(); statuses.mockClear();
     const imported = await handlers.get("career:batch:import")!([p.id], "Job Title\tCompany Name\tApplication Link\nAdditional job\tAdditional company\thttps://example.com/additional", "", old.date);
-    handlers.get("career:batch:start")!("workflow", [p.id], imported.applications, { date: old.date, onlyMissingOrFailed: true, fillDocumentContents: true });
+    handlers.get("career:batch:start")!("workflow", [p.id], undefined, { date: old.date, allForDate: true, onlyMissingOrFailed: true, fillDocumentContents: true });
     await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
     expect(generate.mock.calls.map(call => call[1])).toEqual(imported.applications);
     expect(salary.mock.calls.map(call => call[1])).toEqual(imported.applications);

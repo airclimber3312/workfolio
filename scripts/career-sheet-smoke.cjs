@@ -20,6 +20,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     const {app}=require('electron');app.setAppPath(${JSON.stringify(process.cwd())});
     const {ipcMain}=require('electron'),handle=ipcMain.handle.bind(ipcMain);
     ipcMain.handle=(channel,fn)=>handle(channel,async(event,...args)=>{
+      if(channel==='career:batch:start')globalThis.lastStartedBatch=args;
       if(channel==='career:batch:start'&&globalThis.captureBatchTargets){globalThis.lastBatchTargets=args;return;}
       if(['career:blacklist:write','career:blacklist:common'].includes(channel)&&globalThis.blacklistSaveGate) await globalThis.blacklistSaveGate;
       return fn(event,...args);
@@ -2158,12 +2159,12 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       "Use verified facts and concise bullets.",
     );
     expect(alphaPrompts.bidPrompt).toBe("Use verified facts only.");
-    // Auto workflow after clipboard copy is scoped to newly copied jobs.
+    // Auto workflow after clipboard copy processes unfinished jobs across the copied date.
     const untouchedBefore = await app.evaluate(
       () =>
         globalThis.sheetFixture.tables.Alpha["Alpha - Links"].find(
           (row) => row[4] === "https://example.com/Alpha",
-        )[10] || "",
+        ).slice(10, 12),
     );
     await app.evaluate(({ app }) => {
       const require = process.mainModule.require.bind(process.mainModule),
@@ -2245,7 +2246,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     });
     await page
       .getByRole("checkbox", {
-        name: "Run complete workflow for copied jobs after clipboard copying",
+        name: "Run complete workflow for this date after clipboard copying",
         exact: true,
       })
       .check();
@@ -2282,11 +2283,18 @@ const { defaults } = require("../dist-electron/shared/schema.js");
         expect(row[14]).toBe("Done");
       }
     }
-    expect(
-      automatic.Alpha["Alpha - Links"].find(
-        (row) => row[4] === "https://example.com/Alpha",
-      )[10] || "",
-    ).toBe(untouchedBefore);
+    const queuedScope = await app.evaluate(() => ({ allForDate: globalThis.lastStartedBatch[3].allForDate, onlyMissingOrFailed: globalThis.lastStartedBatch[3].onlyMissingOrFailed, selectedJobs: globalThis.lastStartedBatch[2] }));
+    expect(queuedScope.allForDate).toBe(true);
+    expect(queuedScope.onlyMissingOrFailed).toBe(true);
+    expect(queuedScope.selectedJobs == null).toBe(true);
+    const existingAfter = automatic.Alpha["Alpha - Links"].find(row => row[4] === "https://example.com/Alpha");
+    if (existingAfter) {
+      if (untouchedBefore.every(Boolean)) expect(existingAfter.slice(10, 12)).toEqual(untouchedBefore);
+      else {
+        expect(existingAfter[10]).toMatch(/^https:\/\/drive\.google\.com\//);
+        expect(existingAfter[11]).toMatch(/^https:\/\/drive\.google\.com\//);
+      }
+    }
     await page
       .getByRole("button", { name: "Sort by tech stack", exact: true })
       .click();
@@ -2318,7 +2326,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.getByLabel("Job date", { exact: true }).fill("2026-10-24");
     await page
       .getByRole("checkbox", {
-        name: "Run complete workflow for copied jobs after clipboard copying",
+        name: "Run complete workflow for this date after clipboard copying",
         exact: true,
       })
       .check();
@@ -2379,7 +2387,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("checkbox", {
-        name: "Run complete workflow for copied jobs after clipboard copying",
+        name: "Run complete workflow for this date after clipboard copying",
         exact: true,
       }),
     ).not.toBeChecked();
@@ -2388,7 +2396,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("checkbox", {
-        name: "Run complete workflow for copied jobs after clipboard copying",
+        name: "Run complete workflow for this date after clipboard copying",
         exact: true,
       }),
     ).toBeChecked();
@@ -2397,7 +2405,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       .click();
     await expect(
       page.getByRole("checkbox", {
-        name: "Run complete workflow for copied jobs after clipboard copying",
+        name: "Run complete workflow for this date after clipboard copying",
         exact: true,
       }),
     ).toBeChecked();
@@ -2885,7 +2893,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await activityToggle.press("Enter");
     await expect(activityToggle).toHaveAttribute("aria-expanded","false");
     await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Links",exact:true}).click();
-    const autoAfterCopy=page.getByRole("checkbox",{name:"Run complete workflow for copied jobs after clipboard copying",exact:true});
+    const autoAfterCopy=page.getByRole("checkbox",{name:"Run complete workflow for this date after clipboard copying",exact:true});
     if(await autoAfterCopy.isChecked()) await autoAfterCopy.uncheck();
     for(const name of ["Search across all dates","Failed jobs only"]) {
       const checkbox=page.getByRole("checkbox",{name,exact:true});
