@@ -3163,6 +3163,7 @@ export class NativeCareerSheets {
     if (!targets.length) return [];
     await this.tabs(id);
     const changes: CareerApplication[] = [];
+    const indexes = new Map<string, string[][]>();
     for (const title of new Set(targets.map((app) => app.sheetTab))) {
       const jobs = targets
         .filter((app) => app.sheetTab === title)
@@ -3193,19 +3194,29 @@ export class NativeCareerSheets {
         ))
           red.add(row);
       for (const app of jobs) {
-        const values = identities.get(app.sheetRow) || [];
-        const url = links.get(app.sheetRow)?.get(4) || values[3] || "";
-        if (
-          linkDate(values[0] || "") !== app.date ||
-          (values[1] || "").trim() !== app.title.trim() ||
-          (values[2] || "").trim() !== app.company.trim() ||
-          normalizedJobUrl(url) !== normalizedJobUrl(app.url)
-        )
-          throw new Error(
-            "Job rows moved while refreshing formatting. Refresh this date to update red-row markers.",
-          );
-        if (app.excluded !== red.has(app.sheetRow))
-          changes.push({ ...app, excluded: red.has(app.sheetRow) });
+        const matches = (candidate: CareerApplication, inheritedDate = false) => {
+          const values = identities.get(candidate.sheetRow) || [];
+          const url = links.get(candidate.sheetRow)?.get(4) || values[3] || "";
+          return (linkDate(values[0] || "") || (inheritedDate && !values[0]?.trim() ? candidate.date : "")) === candidate.date &&
+            (values[1]?.trim() || "Untitled job") === candidate.title.trim() &&
+            (values[2]?.trim() || "To review") === candidate.company.trim() &&
+            normalizedJobUrl(url) === normalizedJobUrl(candidate.url);
+        };
+        let located = app;
+        if (!matches(app)) {
+          // Clipboard copying and workflow cleanup can move rows before this delayed read.
+          // Locate by identity using B:E, then verify fresh formatting at the new position.
+          located = await this.locateEditedJob(id, app, indexes);
+          identities.delete(located.sheetRow);
+          links.delete(located.sheetRow);
+          const marked = await this.redBlock(id, located.sheetTab, located.sheetRow, located.sheetRow, links, undefined, identities);
+          if (marked.includes(located.sheetRow)) red.add(located.sheetRow);
+          else red.delete(located.sheetRow);
+          if (!matches(located, true))
+            throw new CareerSheetIdentityError(app.id, "Job rows moved again while refreshing formatting. Refresh this date to update red-row markers.");
+        }
+        if (app.excluded !== red.has(located.sheetRow))
+          changes.push({ ...located, excluded: red.has(located.sheetRow) });
       }
     }
     await this.writeCacheChanges(

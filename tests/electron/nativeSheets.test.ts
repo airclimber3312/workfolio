@@ -3108,9 +3108,50 @@ it("does not paint a different job when a row moves before its background format
   const app = f.service.applications(f.p.id).find((a) => a.company === "Two")!;
   f.tables[f.names[2]][app.sheetRow - 1][2] = "Different job";
   await expect(f.service.refreshFormatting(f.p.id, [app.id])).rejects.toThrow(
-    "Job rows moved",
+    "moved or changed",
   );
   expect(f.repo.application(f.p.id, app.id).excluded).toBe(app.excluded);
+});
+
+it("refreshes formatting for blank identity cells using the same placeholders as sheet import", async () => {
+  const f = fixture();
+  f.tables[f.names[2]][2][2] = "";
+  f.tables[f.names[2]][2][3] = "";
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find(app => app.url === "https://example.com/one")!;
+  expect(app).toMatchObject({ title: "Untitled job", company: "To review" });
+  f.transport.files["native-sheet"].red[f.names[2]].delete(app.sheetRow);
+  await expect(f.service.refreshFormatting(f.p.id, [app.id])).resolves.toContainEqual(expect.objectContaining({ id: app.id, excluded: false }));
+  expect(f.repo.application(f.p.id, app.id).excluded).toBe(false);
+});
+
+it("relocates moved jobs before applying red markers without a full date download", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const apps = f.service.applications(f.p.id);
+  const one = apps.find(app => app.company === "One")!, two = apps.find(app => app.company === "Two")!;
+  f.transport.mutate("native-sheet", (tables: Record<string, unknown[][]>) => {
+    [tables[f.names[2]][2], tables[f.names[2]][3]] = [tables[f.names[2]][3], tables[f.names[2]][2]];
+  });
+  const red = f.transport.files["native-sheet"].red[f.names[2]];
+  red.clear(); red.add(3);
+  f.request.mockClear();
+  const changes = await f.service.refreshFormatting(f.p.id, [two.id]);
+  expect(changes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: one.id, excluded: false }), expect.objectContaining({ id: two.id, excluded: true }),
+  ]));
+  expect(f.repo.application(f.p.id, one.id)).toMatchObject({ sheetRow: 4, excluded: false });
+  expect(f.repo.application(f.p.id, two.id)).toMatchObject({ sheetRow: 3, excluded: true });
+  expect(f.request.mock.calls.filter(call => call[1].includes("/values/")).every(call => /!B\d+:E\d+/.test(decodeURIComponent(call[1])))).toBe(true);
+});
+
+it("validates a blank job date against its date separator before refreshing formatting", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find(app => app.company === "One")!;
+  f.tables[f.names[2]][app.sheetRow - 1][1] = "";
+  f.transport.files["native-sheet"].red[f.names[2]].delete(app.sheetRow);
+  await expect(f.service.refreshFormatting(f.p.id, [app.id])).resolves.toContainEqual(expect.objectContaining({ id: app.id, excluded: false }));
 });
 
 it("extends the blacklist grid when saving a large profile TXT import without overwriting shared columns", async () => {
