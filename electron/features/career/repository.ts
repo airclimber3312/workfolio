@@ -120,9 +120,12 @@ export class CareerRepository {
     };
   }
   profiles(): CareerProfile[] {
+    const saved = this.db.connection.prepare("SELECT data FROM career_settings WHERE key='workspace:preferences'").get();
+    const order: string[] = saved ? JSON.parse(String(saved.data)).profileOrder || [] : [];
+    const rank = new Map(order.map((id, index) => [id, index]));
     return this.db.connection
       .prepare(
-        "SELECT data FROM career_profiles ORDER BY json_extract(data,'$.updatedAt') DESC",
+        "SELECT data FROM career_profiles ORDER BY json_extract(data,'$.createdAt') ASC, id ASC",
       )
       .all()
       .map((r) =>
@@ -135,7 +138,7 @@ export class CareerRepository {
             }))(JSON.parse(String(r.data))),
           ),
         ),
-      );
+      ).sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
   }
   profile(id: string) {
     const row = this.db.connection

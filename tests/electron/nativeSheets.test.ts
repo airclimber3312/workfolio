@@ -211,6 +211,15 @@ it("preserves contents while aligning the archive, archiving old rows and append
   expect(inserted[16]).toBe(app.processingStatus);
 });
 
+it.each([1, 3])("uses the saved %s-month archive policy on full sync", async archiveMonths => {
+  const f = fixture();
+  f.db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('workspace:preferences',?)").run(JSON.stringify({ archiveMonths }));
+  const adapter = new NativeCareerSheets(f.repo, { request: f.request } as any, { now: () => new Date("2026-11-30T12:00:00Z") });
+  const summary = await adapter.pull(f.p.id);
+  expect(summary.archiveCutoff).toBe(archiveMonths === 1 ? "2026-10-30" : "2026-08-30");
+  expect(summary.archivedCount).toBe(archiveMonths === 1 ? 3 : 0);
+});
+
 it("rewrites configured Info rows while preserving unrelated rows and other columns",async()=>{
   const f=fixture();
   f.tables[f.names[3]][0][2]="Keep column C";

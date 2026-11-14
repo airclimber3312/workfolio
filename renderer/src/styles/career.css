@@ -1114,3 +1114,6 @@
 .career-activity-summary .career-activity-toggle { font-size: 14px; font-weight: 600; color: var(--text); }
 .career-activity:not([open]) .career-activity-toggle svg { transform: rotate(-90deg); }
 .career-activity[open] > div:last-child { padding-top: 12px; }
+.profile-order-list { display: grid; gap: 8px; padding: 0; list-style: none; }
+.profile-order-list li { display: flex; gap: 8px; align-items: center; }
+.profile-order-list li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

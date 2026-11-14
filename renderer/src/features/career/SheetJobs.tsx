@@ -87,6 +87,7 @@ export function SheetJobs({
     [formattingError, setFormattingError] = useState(""),
     [searchResult, setSearchResult] = useState<{
       key: string;
+      query: string;
       applications: CareerApplication[];
       next: Record<string, number | null>;
     }>(),
@@ -130,9 +131,9 @@ export function SheetJobs({
   const visibleIds = visibleProfiles.map((p) => p.id);
   const ids = allIds;
   const rules = useJobRules(profiles, applications);
-  const searchKey = visibleIds.join("|") + "\n" + query.trim().toLowerCase();
+  const searchScope = [...visibleIds].sort().join("|") + "\n";
   const currentSearch =
-    searchResult?.key === searchKey ? searchResult : undefined;
+    searchResult?.key.startsWith(searchScope) ? searchResult : undefined;
   const liveJobs = new Map(applications.map((a) => [a.id, a]));
   const searched = searchAcrossDates
     ? (currentSearch?.applications || []).map((a) => {
@@ -195,7 +196,8 @@ export function SheetJobs({
     !!currentSearch &&
     Object.values(currentSearch.next).some((value) => value !== null);
   const searchJobs = async (more = false) => {
-    if (busy || query.trim().length < 2 || !visibleIds.length) return;
+    const submittedQuery = more ? currentSearch?.query || "" : query.trim();
+    if (busy || submittedQuery.length < 2 || !visibleIds.length) return;
     const sequence = ++searchSequence.current;
     const previous = more ? currentSearch : undefined;
     setSearchBusy(true);
@@ -209,7 +211,7 @@ export function SheetJobs({
             id: profile.id,
             result: await window.desktop.careerSearchJobs(
               profile.id,
-              query.trim(),
+              submittedQuery,
               previous?.next[profile.id] || 0,
             ),
           };
@@ -226,7 +228,8 @@ export function SheetJobs({
         next[id] = result.hasMore ? result.nextOffset : null;
       }
       setSearchResult({
-        key: searchKey,
+        key: searchScope + submittedQuery.toLowerCase(),
+        query: submittedQuery,
         applications: [...jobs.values()],
         next,
       });
@@ -739,8 +742,7 @@ export function SheetJobs({
                 }}
                 onChange={(e) => {
                   setQuery(e.target.value);
-                  setPage(0);
-                  setSelected([]);
+                  if (!searchAcrossDates) { setPage(0); setSelected([]); }
                 }}
                 placeholder="All words, any order: senior full stack"
               />

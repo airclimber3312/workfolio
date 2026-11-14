@@ -76,6 +76,11 @@ export function CareerWorkspace({
       );
   };
   const activityId = useId();
+  const [profileOrder, setProfileOrder] = useState<string[]>();
+  const moveProfile = (index: number, delta: number) => setProfileOrder(previous => {
+    if (!previous || index + delta < 0 || index + delta >= previous.length) return previous;
+    const next = [...previous]; [next[index], next[index + delta]] = [next[index + delta], next[index]]; return next;
+  });
   const viewKey = mode + ":" + current + ":" + section;
   const [mountedView, setMountedView] = useState("");
   const contentReady = mountedView === viewKey;
@@ -397,6 +402,15 @@ export function CareerWorkspace({
           Link profile
         </button>
       </header>
+      {profileOrder && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="Profile tab order">
+        <h2>Profile tab order</h2><p>Tabs stay in this order when you select, edit or sync a profile.</p>
+        <ol className="profile-order-list">{profileOrder.map((id, index) => {
+          const p = snapshot.profiles.find(profile => profile.id === id); const label = p ? p.label || p.preferredName || p.name : "Removed profile";
+          return <li key={id}><span>{label}</span><button disabled={index === 0} aria-label={`Move ${label} earlier`} onClick={() => moveProfile(index, -1)}>Move up</button><button disabled={index === profileOrder.length - 1} aria-label={`Move ${label} later`} onClick={() => moveProfile(index, 1)}>Move down</button></li>;
+        })}</ol><div className="button-row"><button onClick={() => setProfileOrder(undefined)}>Cancel</button><button className="primary" disabled={busy} onClick={() => void perform("Profile tab order saved.", async () => {
+          await window.desktop.careerSaveWorkspacePreferences({ profileOrder }); await refresh(); setProfileOrder(undefined);
+        })}>Save order</button></div>
+      </section></div>}
       <nav
         className="native-profile-tabs career-main-tabs"
         aria-label="Workspace views"
@@ -425,6 +439,7 @@ export function CareerWorkspace({
             {p.label || p.preferredName || p.name}
           </button>
         ))}
+        <button onClick={() => setProfileOrder(snapshot.profiles.map(p => p.id))} disabled={!snapshot.profiles.length}>Reorder profiles</button>
       </nav>
       <div
         className="career-sheet-surface"

@@ -1,4 +1,5 @@
 import "../../styles/settings.css";
+import { WorkspaceNavigationSettings, type NavigationPage } from "./WorkspaceNavigationSettings";
 import { NoteProviderSettings } from "./NoteProviderSettings";
 import { PoeSettings } from "./PoeSettings";
 import { RecordingFormatPicker } from "../recordings/RecordingFormatPicker";
@@ -24,7 +25,7 @@ import {
   OutputConfig,
   TranscriptionConfig,
 } from "../transcription/Configuration";
-export function Settings({ state }: { state: DesktopState }) {
+export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state: DesktopState; pages: NavigationPage[]; shortcuts: string[]; onShortcutsChange: (values: string[]) => void }) {
   const [token, setToken] = useState("");
   const [tab, setTab] = useState("General");
   const [fileAction, setFileAction] = useState<"import" | "export" | "">("");
@@ -107,6 +108,7 @@ export function Settings({ state }: { state: DesktopState }) {
         <GoogleSettings state={state} />
       </div>
       <div hidden={tab !== "General"}>
+        <WorkspaceNavigationSettings pages={pages} shortcuts={shortcuts} onChange={onShortcutsChange}/>
         <Card title="General">
           <div className="form-grid">
             <Field label="When closing the window">

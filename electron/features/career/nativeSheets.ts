@@ -58,9 +58,9 @@ export function linkDate(raw: string) {
       ? raw.trim()
       : "";
 }
-export function threeMonthCutoff(today: string) {
+export function threeMonthCutoff(today: string, months = 3) {
   const [year, month, day] = today.split("-").map(Number),
-    target = new Date(Date.UTC(year, month - 4, 1)),
+    target = new Date(Date.UTC(year, month - 1 - months, 1)),
     last = new Date(
       Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
     ).getUTCDate();
@@ -734,6 +734,11 @@ export class NativeCareerSheets {
     }
     return red;
   }
+  private archiveCutoff(id: string) {
+    const row = this.repo.db.connection.prepare("SELECT data FROM career_settings WHERE key='workspace:preferences'").get();
+    const months = row ? JSON.parse(String(row.data)).archiveMonths : undefined;
+    return threeMonthCutoff(this.today(id), Number.isInteger(months) && months >= 1 && months <= 120 ? months : 3);
+  }
   private today(id: string) {
     return this.options.now
       ? this.options.now().toISOString().slice(0, 10)
@@ -994,7 +999,7 @@ export class NativeCareerSheets {
         old = await this.values(id, context.names["Links - old"]);
       }
       this.header(old);
-      const cutoff = threeMonthCutoff(this.today(id));
+      const cutoff = this.archiveCutoff(id);
       while (await this.archive(id, current, old, cutoff)) {
         context = await this.tabs(id);
         context.revision = await this.version(id);
@@ -1384,7 +1389,7 @@ export class NativeCareerSheets {
       saved?.sourceSheetId === this.sheet(id) &&
       (saved.dateRevisions?.[date] === checkedRevision ||
         (saved.revision === checkedRevision &&
-          saved.archiveCutoff === threeMonthCutoff(this.today(id))))
+          saved.archiveCutoff === this.archiveCutoff(id)))
     ) {
       this.trace(
         id,
@@ -1821,7 +1826,7 @@ export class NativeCareerSheets {
       !context.revision ||
       (summary.revision !== context.revision &&
         (!date || summary.dateRevisions?.[date] !== context.revision)) ||
-      (!date && summary.archiveCutoff !== threeMonthCutoff(this.today(id)))
+      (!date && summary.archiveCutoff !== this.archiveCutoff(id))
     ) {
       this.trace(
         id,
@@ -2687,7 +2692,7 @@ export class NativeCareerSheets {
       context = this.context(id);
     }
     const indices = new Map<string, string[][]>();
-    const cutoff = threeMonthCutoff(this.today(id));
+    const cutoff = this.archiveCutoff(id);
     const targetTabs = new Set(
       apps.map((app) =>
         app.date < cutoff ? context.names["Links - old"] : context.names.Links,

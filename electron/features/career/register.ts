@@ -221,6 +221,9 @@ export function registerCareer(
       .parse(value);
     if (patch.selectedProfiles)
       patch.selectedProfiles = [...new Set(patch.selectedProfiles)];
+    if (patch.profileOrder) patch.profileOrder = [...new Set(patch.profileOrder)];
+    if (patch.archiveMonths !== undefined && (busy.size || batch.running()))
+      throw new Error("Wait for profile operations to finish before changing the archive period.");
     return db.transaction(() => {
       const next = careerWorkspacePreferencesSchema.parse({
         ...workspacePreferences(),
