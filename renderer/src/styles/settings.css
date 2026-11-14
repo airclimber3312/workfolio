@@ -23,3 +23,8 @@
   margin: 0;
 }
 .workspace-navigation-settings h3 { margin: 20px 0 8px; }
+
+.archive-period-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin: 16px 0 12px; }
+.archive-period-field { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 280px; }
+.archive-period-controls input { height: 40px; box-sizing: border-box; }
+.archive-period-controls button { min-height: 40px; margin: 0; }

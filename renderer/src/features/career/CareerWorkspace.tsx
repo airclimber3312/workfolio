@@ -1,7 +1,7 @@
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
 import { RenderErrorBoundary } from "../../components/RenderErrorBoundary";
 import { workflowMissing, activeBatchProfiles, profileReadOnly } from "../../../../shared/careerReadiness";
-import { ChevronDown, TriangleAlert } from "lucide-react";
+import { ChevronDown, GripVertical, TriangleAlert } from "lucide-react";
 import {
   startTransition,
   useCallback,
@@ -76,11 +76,26 @@ export function CareerWorkspace({
       );
   };
   const activityId = useId();
-  const [profileOrder, setProfileOrder] = useState<string[]>();
-  const moveProfile = (index: number, delta: number) => setProfileOrder(previous => {
-    if (!previous || index + delta < 0 || index + delta >= previous.length) return previous;
-    const next = [...previous]; [next[index], next[index + delta]] = [next[index + delta], next[index]]; return next;
-  });
+  const [draggingProfile, setDraggingProfile] = useState("");
+  const [profileDropTarget, setProfileDropTarget] = useState("");
+  const [savingProfileOrder, setSavingProfileOrder] = useState(false);
+  const draggedProfile = useRef("");
+  const lastProfileDrop = useRef(0);
+  const reorderProfileTabs = async (source: string, target: string) => {
+    if (!snapshot || savingProfileOrder || source === target) return;
+    const original = snapshot.profiles.map(profile => profile.id), from = original.indexOf(source), to = original.indexOf(target);
+    if (from < 0 || to < 0) return;
+    const next = [...original]; next.splice(from, 1); next.splice(to, 0, source);
+    const showOrder = (ids: string[]) => setSnapshot(previous => {
+      if (!previous) return previous;
+      const ranks = new Map(ids.map((id, index) => [id, index]));
+      return { ...previous, profiles: [...previous.profiles].sort((a, b) => (ranks.get(a.id) ?? ids.length) - (ranks.get(b.id) ?? ids.length)) };
+    });
+    setSavingProfileOrder(true); showOrder(next);
+    try { await window.desktop.careerSaveWorkspacePreferences({ profileOrder: next }); }
+    catch (error) { showOrder(original); state.setError("Could not save profile tab order: " + (error as Error).message); }
+    finally { setSavingProfileOrder(false); }
+  };
   const viewKey = mode + ":" + current + ":" + section;
   const [mountedView, setMountedView] = useState("");
   const contentReady = mountedView === viewKey;
@@ -402,15 +417,6 @@ export function CareerWorkspace({
           Link profile
         </button>
       </header>
-      {profileOrder && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="Profile tab order">
-        <h2>Profile tab order</h2><p>Tabs stay in this order when you select, edit or sync a profile.</p>
-        <ol className="profile-order-list">{profileOrder.map((id, index) => {
-          const p = snapshot.profiles.find(profile => profile.id === id); const label = p ? p.label || p.preferredName || p.name : "Removed profile";
-          return <li key={id}><span>{label}</span><button disabled={index === 0} aria-label={`Move ${label} earlier`} onClick={() => moveProfile(index, -1)}>Move up</button><button disabled={index === profileOrder.length - 1} aria-label={`Move ${label} later`} onClick={() => moveProfile(index, 1)}>Move down</button></li>;
-        })}</ol><div className="button-row"><button onClick={() => setProfileOrder(undefined)}>Cancel</button><button className="primary" disabled={busy} onClick={() => void perform("Profile tab order saved.", async () => {
-          await window.desktop.careerSaveWorkspacePreferences({ profileOrder }); await refresh(); setProfileOrder(undefined);
-        })}>Save order</button></div>
-      </section></div>}
       <nav
         className="native-profile-tabs career-main-tabs"
         aria-label="Workspace views"
@@ -433,13 +439,37 @@ export function CareerWorkspace({
             aria-label={
               "Open profile " + (p.label || p.preferredName || p.name)
             }
-            className={mode === "profile" && current === p.id ? "active" : ""}
-            onClick={() => go("profile", p.id)}
+            className={["career-profile-tab", mode === "profile" && current === p.id ? "active" : "", draggingProfile === p.id ? "is-dragging" : "", profileDropTarget === p.id ? (snapshot.profiles.findIndex(profile => profile.id === draggingProfile) < snapshot.profiles.findIndex(profile => profile.id === p.id) ? "drop-after" : "drop-before") : ""].filter(Boolean).join(" ")}
+            draggable={!savingProfileOrder}
+            title="Drag to reorder. Alt+Left or Alt+Right also moves this tab."
+            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+            onDragStart={event => {
+              draggedProfile.current = p.id; setDraggingProfile(p.id);
+              event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-workfolio-profile", p.id);
+            }}
+            onDragOver={event => {
+              if (!draggedProfile.current || draggedProfile.current === p.id || savingProfileOrder) return;
+              event.preventDefault(); event.dataTransfer.dropEffect = "move"; setProfileDropTarget(p.id);
+            }}
+            onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setProfileDropTarget(current => current === p.id ? "" : current); }}
+            onDrop={event => {
+              event.preventDefault(); event.stopPropagation();
+              const source = draggedProfile.current; lastProfileDrop.current = Date.now();
+              draggedProfile.current = ""; setDraggingProfile(""); setProfileDropTarget("");
+              if (source) void reorderProfileTabs(source, p.id);
+            }}
+            onDragEnd={() => { draggedProfile.current = ""; setDraggingProfile(""); setProfileDropTarget(""); }}
+            onKeyDown={event => {
+              if (!event.altKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+              event.preventDefault();
+              const target = snapshot.profiles[snapshot.profiles.findIndex(profile => profile.id === p.id) + (event.key === "ArrowLeft" ? -1 : 1)];
+              if (target) { const tab = event.currentTarget; void reorderProfileTabs(p.id, target.id).then(() => tab.focus({ preventScroll: true })); }
+            }}
+            onClick={() => { if (!draggedProfile.current && Date.now() - lastProfileDrop.current > 150) go("profile", p.id); }}
           >
-            {p.label || p.preferredName || p.name}
+            <GripVertical size={13} className="profile-tab-grip" aria-hidden="true"/>{p.label || p.preferredName || p.name}
           </button>
         ))}
-        <button onClick={() => setProfileOrder(snapshot.profiles.map(p => p.id))} disabled={!snapshot.profiles.length}>Reorder profiles</button>
       </nav>
       <div
         className="career-sheet-surface"

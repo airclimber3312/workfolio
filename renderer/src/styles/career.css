@@ -1114,6 +1114,12 @@
 .career-activity-summary .career-activity-toggle { font-size: 14px; font-weight: 600; color: var(--text); }
 .career-activity:not([open]) .career-activity-toggle svg { transform: rotate(-90deg); }
 .career-activity[open] > div:last-child { padding-top: 12px; }
-.profile-order-list { display: grid; gap: 8px; padding: 0; list-style: none; }
-.profile-order-list li { display: flex; gap: 8px; align-items: center; }
-.profile-order-list li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.career-main-tabs .career-profile-tab { position: relative; cursor: grab; display: inline-flex; align-items: center; gap: 5px; }
+.career-main-tabs .career-profile-tab:active { cursor: grabbing; }
+.career-profile-tab.is-dragging { opacity: .45; }
+.profile-tab-grip { opacity: .45; flex-shrink: 0; }
+.career-profile-tab:hover .profile-tab-grip, .career-profile-tab:focus-visible .profile-tab-grip { opacity: 1; }
+.career-profile-tab.drop-before::before, .career-profile-tab.drop-after::after { content: ""; position: absolute; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--accent, #8b83ff); }
+.career-profile-tab.drop-before::before { left: -4px; }
+.career-profile-tab.drop-after::after { right: -4px; }

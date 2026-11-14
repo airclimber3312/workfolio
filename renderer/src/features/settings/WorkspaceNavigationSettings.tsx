@@ -36,7 +36,7 @@ export function WorkspaceNavigationSettings({ pages, shortcuts, onChange }: {
       next[index] = event.target.value; onChange(next);
     }}><option value="">Unassigned</option>{pages.map(page => <option key={page.id} value={page.id}>{page.label}</option>)}</select></label>)}</div>
     <h3>Links archive period</h3><p>Move jobs older than this many calendar months to Links - old during a full sheet sync. The default is 3 months.</p>
-    <div className="button-row"><label>Months to keep in Links<input type="number" aria-label="Links archive months" min="1" max="120" step="1" list="links-archive-periods" disabled={!ready || saving} value={months} onChange={event => setMonths(event.target.value)}/><datalist id="links-archive-periods">{[1, 3, 6, 12, 24].map(value => <option key={value} value={value}/>)}</datalist></label>
+    <div className="archive-period-controls"><label className="archive-period-field">Months to keep in Links<input type="number" aria-label="Links archive months" min="1" max="120" step="1" list="links-archive-periods" disabled={!ready || saving} value={months} onChange={event => setMonths(event.target.value)}/><datalist id="links-archive-periods">{[1, 3, 6, 12, 24].map(value => <option key={value} value={value}/>)}</datalist></label>
       <button disabled={!ready || saving || !valid || Number(months) === savedMonths} onClick={async () => {
         setSaving(true); setError("");
         try { await window.desktop.careerSaveWorkspacePreferences({ archiveMonths: Number(months) }); setSavedMonths(Number(months)); }
