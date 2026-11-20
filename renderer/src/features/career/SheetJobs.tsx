@@ -1208,9 +1208,10 @@ export function SheetJobs({
                                 choices={choices}
                                 placeholder={
                                   field === "stack"
-                                    ? "Choose resume type"
-                                    : "Choose apply status"
+                                    ? "Choose stack"
+                                    : "Choose status"
                                 }
+                                title={a[field]}
                                 disabled={readOnly || busy}
                                 aria-label={
                                   (field === "stack"

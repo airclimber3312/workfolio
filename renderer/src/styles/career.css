@@ -264,15 +264,16 @@
 .native-job-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 1050px;
+  table-layout: fixed;
 }
 .native-job-table th,
 .native-job-table td {
-  padding: 12px 10px;
+  padding: 10px 6px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .native-job-table th {
   font-size: 10px;
@@ -280,19 +281,33 @@
   color: var(--muted);
   text-transform: uppercase;
 }
-.native-job-table td:nth-child(3) {
-  min-width: 230px;
-  max-width: 420px;
-}
+.native-job-table th:nth-child(1) { width: 3%; }
+.native-job-table th:nth-child(2) { width: 7%; }
+.native-job-table th:nth-child(3) { width: 19%; }
+.native-job-table th:nth-child(4) { width: 10%; }
+.native-job-table th:nth-child(5) { width: 12%; }
+.native-job-table th:nth-child(6) { width: 10%; }
+.native-job-table th:nth-child(7),
+.native-job-table th:nth-child(8) { width: 9%; }
+.native-job-table th:nth-child(9) { width: 6%; }
+.native-job-table th:nth-child(10) { width: 7%; }
+.native-job-table th:nth-child(11) { width: 8%; }
 .native-job-table td small {
   display: block;
   margin-top: 6px;
   max-width: 400px;
   overflow-wrap: anywhere;
 }
-.native-job-table td:first-child input {
+.native-job-table :is(th, td):first-child input {
   width: 15px;
   height: 15px;
+  margin: 0;
+}
+.native-job-table button,
+.native-job-table .native-red-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .native-job-table a {
   color: var(--accent);
@@ -591,18 +606,15 @@
 }
 
 .native-job-table .career-choice-select {
-  max-width: 220px;
-  min-width: 150px;
   cursor: pointer;
-  padding-right: 26px;
+  padding: 5px 4px 5px 6px;
+  font-size: 11px;
+  text-overflow: ellipsis;
 }
 
 .career-job-salary,
 .career-job-comment {
-  min-width: 170px;
-  max-width: 320px;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .career-sheet-loading {
@@ -1151,4 +1163,10 @@
 .generated-document-toolbar button[aria-pressed="true"] { background: var(--accent-dark); color: var(--accent); border-color: var(--accent); }
 .generated-document-dialog .generated-document-preview { height: 73dvh; min-height: 320px; }
 .job-document-button { padding: 6px 10px; }
+.native-job-table .job-document-button {
+  min-width: 0;
+  padding: 5px 6px;
+  text-align: center;
+  justify-content: center;
+}
 .call-dialog[role=dialog].call-dialog-wide:has(.generated-document-dialog) { width: min(1560px, calc(100vw - 32px)); }
