@@ -66,6 +66,8 @@ export function registerCareerBatch(
     ) => Promise<void>;
     validateDocuments?: (id: string) => void;
     fillDocumentContents?: (id: string, apps: string[]) => Promise<void>;
+    hasAtsCandidate?: (id:string,app:string) => boolean;
+    evaluateAts?: (id:string,app:string,signal:AbortSignal) => Promise<unknown>;
     reconcile?: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
     syncDate?: (id: string, date: string) => Promise<unknown>;
@@ -719,7 +721,7 @@ export function registerCareerBatch(
                 try {
                   assertProfileWritable(repo.profile(t.profileId));
                   if (["salary", "tailor", "workflow", "contents"].includes(t.action)) protectingProfiles.add(t.profileId);
-                  const retryable = ["salary", "tailor", "workflow"].includes(
+                  const retryable = ["salary", "tailor", "workflow", "ats"].includes(
                     t.action,
                   );
                   for (
@@ -743,7 +745,7 @@ export function registerCareerBatch(
                         ops.responseLogger?.(
                           t.profileId,
                           t.applicationId,
-                          t.action === "salary" ? "salary" : "documents",
+                          t.action === "salary" || t.action === "ats" ? t.action : "documents",
                           attempt,
                           body,
                           status,
@@ -881,6 +883,12 @@ export function registerCareerBatch(
                                 tasks.push({ id: randomUUID(), profileId: t.profileId, applicationId: app.id, action: "contents", aggressive: t.aggressive, state: "Queued", error: "" });
                             }
                           }
+                          if(t.evaluateAts) {
+                            for(const app of fresh) {
+                              if(app.processingStatus==="Not Valid"||planned.some(item=>item.app.id===app.id&&item.action==="tailor")||!ops.hasAtsCandidate?.(t.profileId,app.id))continue;
+                              tasks.push({id:randomUUID(),profileId:t.profileId,applicationId:app.id,action:"ats",aggressive:t.aggressive,state:"Queued",error:""});
+                            }
+                          }
                           const salaryCount = planned.filter(
                             (item) => item.action === "salary",
                           ).length;
@@ -919,6 +927,7 @@ export function registerCareerBatch(
                               action,
                               aggressive: t.aggressive,
                               fillDocumentContents: t.fillDocumentContents,
+                              evaluateAts: action==="tailor"&&t.evaluateAts,
                               state: "Queued",
                               error: "",
                             });
@@ -946,6 +955,12 @@ export function registerCareerBatch(
                         } else if (t.action === "contents") {
                           if (!ops.fillDocumentContents) throw new Error("Document content syncing is unavailable.");
                           progress("Document contents queued for profile batch sync");
+                        } else if(t.action==="ats"){
+                          const app=repo.application(t.profileId,t.applicationId,true);
+                          if(app.processingStatus==="Not Valid")throw new CareerNotValidError(app.error||undefined);
+                          if(!ops.evaluateAts)throw new Error("ATS evaluation is unavailable.");
+                          progress("Evaluating resume against job description");
+                          await ops.evaluateAts(t.profileId,t.applicationId,signal);
                         } else if (t.action === "prepare")
                           await ops.locked(t.profileId, async () => {
                             const result = await validateApplication(
@@ -999,6 +1014,10 @@ export function registerCareerBatch(
                     t.action === "workflow" && preparedWorkflows.has(t.id)
                       ? "Running"
                       : "Done";
+                  if(t.action==="tailor"&&t.evaluateAts) {
+                    tasks.push({id:randomUUID(),profileId:t.profileId,applicationId:t.applicationId,action:"ats",aggressive:t.aggressive,state:"Queued",error:""});
+                    wakeWorkers();
+                  }
                   t.retryableFailure = false;
                   t.error = "";
                   t.stage =
@@ -1081,7 +1100,7 @@ export function registerCareerBatch(
             task.retryableFailure &&
             task.state === "Error" &&
             (!profileScope || task.profileId === profileScope) &&
-            (["salary", "tailor", "contents"].includes(task.action) ||
+            (["salary", "tailor", "contents", "ats"].includes(task.action) ||
               (task.action === "workflow" && !preparedWorkflows.has(task.id))),
         );
         if (!profileScope && !cancelled && repeat.length) await cleanupWorkflows(false);
@@ -1225,6 +1244,7 @@ export function registerCareerBatch(
         onlyMissingOrFailed: z.boolean().optional(),
         removeNotValid: z.boolean().optional(),
         fillDocumentContents: z.boolean().optional(),
+        evaluateAts: z.boolean().optional(),
       })
       .optional()
       .parse(scopeValue);
@@ -1254,6 +1274,7 @@ export function registerCareerBatch(
       profileId: string,
       applicationId: string,
       mode: CareerBatchTask["action"],
+      evaluateAts?:boolean,
     ) => {
       for (const operation of mode === "workflow"
         ? (["salary", "tailor"] as const)
@@ -1289,6 +1310,7 @@ export function registerCareerBatch(
         pending.push({
           aggressive: scope?.aggressive,
           fillDocumentContents: scope?.fillDocumentContents,
+          evaluateAts:operation==="tailor"&&evaluateAts,
           id: randomUUID(),
           profileId,
           applicationId,
@@ -1311,7 +1333,7 @@ export function registerCareerBatch(
           targets.includes(t.profileId) &&
           (!selected || selected.includes(t.applicationId)),
       ))
-        add(t.profileId, t.applicationId, t.action);
+        add(t.profileId, t.applicationId, t.action,t.evaluateAts);
       for (const id of targets)
         for (const app of applicationsFor(id, true)) {
           if (
@@ -1356,6 +1378,7 @@ export function registerCareerBatch(
             onlyMissingOrFailed: scope?.onlyMissingOrFailed,
             removeNotValid: scope?.removeNotValid,
             fillDocumentContents: scope?.fillDocumentContents,
+            evaluateAts: scope?.evaluateAts,
             state: "Queued",
             error: "",
             workflowScope: {

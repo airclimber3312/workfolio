@@ -86,8 +86,22 @@ export const defaultResumeTypes = [
 ];
 export type BidProofEntry={id:string;company:string;title:string;sheetTab:string;sheetRow:number;url:string;hasDescription:boolean;proof:string[]};
 export type BidProofInventory={folder:string;entries:BidProofEntry[];excluded:number;duplicates:number;unmatched:string[];unreadable:string[]};
-export type GeneratedDocumentSummary={id:string;applicationId:string;title:string;company:string;date:string;createdAt:number};
-export type GeneratedDocumentPreview={resumeHtml:string;coverHtml:string;description:string;resumePdfUrl?:string;coverPdfUrl?:string};
+export type GeneratedDocumentSummary={id:string;applicationId:string;title:string;company:string;date:string;createdAt:number;atsScore?:number|null};
+export type GeneratedDocumentPreview={resumeHtml:string;coverHtml:string;resumePdfUrl?:string;coverPdfUrl?:string};
+const atsPoints=z.array(z.string().trim().min(1).max(600)).max(8);
+export const atsAssessmentSchema=z.object({
+  score:z.number().int().min(0).max(100),
+  summary:z.string().trim().min(1).max(1800),
+  strengths:atsPoints,
+  gaps:atsPoints,
+  recommendations:atsPoints,
+});
+const savedAtsAssessmentSchema=atsAssessmentSchema.extend({
+  model:z.string().min(1),
+  evaluatedAt:z.number(),
+  inputHash:z.string(),
+});
+export type AtsAssessment=z.infer<typeof savedAtsAssessmentSchema>;
 export type CareerChoices = { resumeTypes: string[]; applyStatuses: string[] };
 export const profileDocumentSchema = z.object({
   id: z.string().uuid(),
@@ -455,6 +469,7 @@ export const generatedSchema = z.object({
 export type GeneratedCareer = z.infer<typeof generatedSchema>;
 export const documentSchema = z.object({
   sourceHash: z.string().optional(),
+  atsAssessment:savedAtsAssessmentSchema.optional(),
   id: z.string().uuid(),
   profileId: z.string().uuid(),
   applicationId: z.string().uuid(),
@@ -615,6 +630,7 @@ export interface CareerAPI {
   careerBidProofReport(profile:string,date:string,model:string,reference:string):Promise<string|null>;
   careerGeneratedDocuments(profile:string, applications?:string[]): Promise<GeneratedDocumentSummary[]>;
   careerGeneratedPreview(profile:string,document:string): Promise<GeneratedDocumentPreview>;
+  careerAtsAssessment(profile:string,document:string,evaluate?:boolean):Promise<AtsAssessment|null>;
   careerProfileDocuments(profile: string): Promise<ProfileDocument[]>;
   careerImportProfileDocuments(profile: string): Promise<ProfileDocument[]>;
   careerDownloadProfileDocument(profile: string, document: string): Promise<string | null>;
@@ -703,6 +719,7 @@ export interface CareerAPI {
       onlyMissingOrFailed?: boolean;
       removeNotValid?: boolean;
       fillDocumentContents?: boolean;
+      evaluateAts?: boolean;
     },
   ): Promise<void>;
   careerSortByStack(
@@ -752,6 +769,7 @@ export interface CareerAPI {
 }
 export interface CareerBatchTask {
   fillDocumentContents?: boolean;
+  evaluateAts?: boolean;
   aggressive?: boolean;
   onlyMissingOrFailed?: boolean;
   removeNotValid?: boolean;
@@ -765,7 +783,7 @@ export interface CareerBatchTask {
   id: string;
   profileId: string;
   applicationId: string;
-  action: "prepare" | "salary" | "tailor" | "contents" | "sync" | "workflow";
+  action: "prepare" | "salary" | "tailor" | "contents" | "sync" | "workflow" | "ats";
   state: "Queued" | "Running" | "Done" | "Error" | "Cancelled" | "Not Valid";
   error: string;
 }

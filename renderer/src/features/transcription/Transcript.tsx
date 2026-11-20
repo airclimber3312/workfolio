@@ -10,14 +10,16 @@ import {TranscriptJobs} from './TranscriptJobs';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Copy, Download, Save, Search, Users, FileText, Trash2, FileAudio } from 'lucide-react';
 import type { Transcript as TranscriptData } from '../../../../shared/schema';
+import {audioRecordingFormats, type AudioRecordingFormat} from '../../../../shared/recordingFormats';
 import type { DesktopState } from '../../hooks/useDesktop';
-import { Card, duration, Toggle } from '../../components/Controls';
+import { bytes, Card, duration, Toggle } from '../../components/Controls';
 import { transcriptParagraphs } from './transcriptFlow';
 import {TranscriptAssistant} from './TranscriptAssistant';
 
 const sidebarKey='workfolio.transcriptSidebarWidth';
 const minSidebar=230,maxSidebar=520;
 const clampSidebar=(width:number)=>Math.max(minSidebar,Math.min(maxSidebar,width));
+const mediaSize=(size:number)=>size>=1024**2?bytes(size):size>=1024?`${(size/1024).toFixed(1)} KB`:`${size} B`;
 const colors = ['#9ad0b3','#a7b9f3','#e5b188','#d5a7de','#e8ce83','#88cfdb'];
 export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision=0,assistantOpen=false,visible=true}: {visible?:boolean;state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void;reviewRevision?:number;assistantOpen?:boolean}) {
   const [deleting,setDeleting]=useState(false),[exporting,setExporting]=useState(false);
@@ -39,7 +41,7 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   const [missingMedia,setMissingMedia]=useState('');
   const [missingOriginal,setMissingOriginal]=useState(false);
   const [audioPath,setAudioPath]=useState('');
-  const [audioFormat,setAudioFormat]=useState<'mp3'|'m4a'|'wav'|'flac'>('mp3');
+  const [audioFormat,setAudioFormat]=useState<AudioRecordingFormat>('mp3');
   const [extracting,setExtracting]=useState(false);
   const [mediaError,setMediaError] = useState(false);
   const [loading,setLoading] = useState(false);
@@ -76,6 +78,7 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   useEffect(()=>()=>{void window.desktop.transcriptPlayback(null).catch(()=>{});},[]);
   const linkedAudio=job?.audioFiles??[];
   const activeAudio=linkedAudio.find(file=>file.path===audioPath)??(missingOriginal?linkedAudio.at(-1):undefined);
+  const comparedAudio=activeAudio??linkedAudio.at(-1);
   const playbackMedia=activeAudio??job?.media;
   const video=playbackMedia?.mediaType!=='audio';
   useEffect(()=>{
@@ -149,19 +152,22 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
       {data && job && <>
         <div className="transcript-tools"><div className="search-box"><Search size={16}/><SearchInput aria-label="Search transcript" placeholder="Search transcript…" value={query} onChange={e => setQuery(e.target.value)}/></div><select aria-label="Transcript view" value={view} onChange={e => {const value=effective();if(value){setData(value);edits.current.clear();}state.setSettings(previous => ({...previous,transcriptView:e.target.value as typeof view}));}}><option value="flow">Flowing paragraphs</option><option value="cards">Cards</option><option value="conversation">Conversation</option></select><select aria-label="Filter speaker" value={speakerFilter} onChange={e => setSpeakerFilter(e.target.value)}><option value="">All speakers</option>{speakers.map(raw => <option key={raw} value={raw}>{data.speakers[raw]}</option>)}</select><button onClick={() => setManager(true)}><Users size={16}/>Speakers</button><button onClick={() => void copyAll()}><Copy size={16}/>Copy all</button><button onMouseDown={e => e.preventDefault()} onClick={() => void state.run(async () => { const active=document.activeElement; const selection=active instanceof HTMLTextAreaElement ? active.value.slice(active.selectionStart,active.selectionEnd) : window.getSelection()?.toString(); if(selection) {await window.desktop.copyText(selection);state.setNotice('Selected text copied.');} else state.setNotice('Select some transcript text first.'); })}>Copy selection</button><button className="primary" disabled={!dirty||processing} onClick={() => void state.run(save)}><Save size={16}/>Save edits</button></div>
         <div className="transcript-meta"><span>{data.segments.length} segments · {speakers.length} speakers · {data.language || 'Unknown language'} · {duration(data.duration)}</span><div className="jump-control">{(['hours','minutes','seconds'] as const).map((unit,index) => <label key={unit}><span>{['HH','MM','SS'][index]}</span><input type="number" aria-label={`Jump ${unit}`} min={0} max={unit==='hours' ? 99999 : 59} step={1} value={jump[unit]} onChange={e=>{const value=Math.max(0,Math.min(unit==='hours' ? 99999 : 59,Math.floor(Number(e.target.value)||0)));setJump(previous=>({...previous,[unit]:value}));}} onKeyDown={e=>{if(e.key==='Enter')jumpTo();}}/></label>)}<button onClick={jumpTo}>Jump</button></div><Toggle label="Follow playback" value={follow} onChange={setFollow}/><Toggle label="Show speakers" value={showSpeakers} onChange={setShowSpeakers}/><Toggle label="Timestamps" value={timestamps} onChange={setTimestamps}/></div>
-        <div className="transcript-media-actions">
-          {job.media.mediaType==='video'&&<div className="transcript-extract">
-            <label>Audio format<select value={audioFormat} disabled={extracting} onChange={event=>setAudioFormat(event.target.value as typeof audioFormat)}>
-              {['mp3','m4a','wav','flac'].map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}
-            </select></label>
-            <button disabled={extracting||relinking||processing||missingOriginal||job.mediaDeleted} onClick={()=>void extractAudio()}><FileAudio size={15}/>{extracting?'Extracting audio...':'Extract audio'}</button>
-          </div>}
-          {!!linkedAudio.length&&<label>Playback source<select value={activeAudio?.path??''} onChange={event=>setAudioPath(event.target.value)}>
+        <div className="media-source">
+          <div>
+            <small>{activeAudio?'EXTRACTED AUDIO':'ORIGINAL MEDIA'}</small>
+            <span className="transcript-media-path" title={playbackMedia?.path}>{playbackMedia?.path}</span>
+            <span>Original {mediaSize(job.media.size)}{comparedAudio&&` · Extracted audio ${mediaSize(comparedAudio.size)}`}</span>
+          </div>
+          {!!linkedAudio.length&&<select className="transcript-playback-source" aria-label="Playback source" title="Playback source" value={activeAudio?.path??''} onChange={event=>setAudioPath(event.target.value)}>
             <option value="" disabled={missingOriginal||job.mediaDeleted}>Original {job.media.mediaType}</option>
             {linkedAudio.map(audio=><option key={audio.path} value={audio.path}>{audio.name}</option>)}
-          </select></label>}
-        </div>
-        <div className="media-source"><div><small>{activeAudio?'EXTRACTED AUDIO':'ORIGINAL MEDIA'}</small><span title={playbackMedia?.path}>{playbackMedia?.path}</span></div>
+          </select>}
+          {job.media.mediaType==='video'&&<span className="transcript-extract">
+            <select aria-label="Audio format" title="Audio format" value={audioFormat} disabled={extracting} onChange={event=>setAudioFormat(event.target.value as AudioRecordingFormat)}>
+              {audioRecordingFormats.map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}
+            </select>
+            <button disabled={extracting||relinking||processing||missingOriginal||job.mediaDeleted} onClick={()=>void extractAudio()}><FileAudio size={13}/>{extracting?'Extracting audio...':'Extract audio'}</button>
+          </span>}
           <button disabled={processing||relinking||extracting} onClick={()=>{setRelinking(true);void state.run(async()=>{const media=await window.desktop.relinkTranscript(job.id);if(media){setAudioPath('');setMediaError(false);setMissingMedia('');state.setNotice('Source location updated. Transcript timings and text were retained.');}}).finally(()=>setRelinking(false));}}>{relinking?'Locating...':'Locate media'}</button>
           <button onClick={()=>void state.run(()=>window.desktop.copyText(playbackMedia?.path??job.media.path))}>Copy source path</button>
           {!missingMedia&&!mediaError&&video&&<><button onClick={()=>setExpandedVideo(value=>!value)}>{expandedVideo?'Small video':'Expand video'}</button><button onClick={()=>void state.run(async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await player.current?.requestFullscreen();})}>{fullScreen?'Exit fullscreen':'Fullscreen video'}</button></>}

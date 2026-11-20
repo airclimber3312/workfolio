@@ -10,10 +10,12 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
+import { registerCareer } from "../../electron/features/career/register";
 import { registerCareerBatch } from "../../electron/features/career/batch";
 import {
   profileSchema,
   applicationSchema,
+  documentSchema,
   normalizeGenerationStatus,
 } from "../../shared/career";
 import {
@@ -68,6 +70,61 @@ function fixture(count = 1) {
     },
   };
 }
+it("scores a saved resume with the configured AI and keeps the last valid assessment in the application table", async () => {
+  const f=fixture();
+  try {
+    const app=f.apps[0];
+    const document=f.repo.saveDocument(documentSchema.parse({
+      id:randomUUID(),profileId:f.profile.id,applicationId:app.id,createdAt:1,model:"ollama:fixture",
+      result:{},resumeHtml:"<style>body { color: red }</style><p>Built fault-tolerant services.</p>",coverHtml:"",
+    }));
+    const result={score:87,summary:"Strong systems experience.",strengths:["Fault tolerance"],gaps:["No leadership examples"],recommendations:["Add a verified example"]};
+    const fetcher=vi.fn(async (_url:string,_options:RequestInit)=>Response.json({message:{content:JSON.stringify(result)}}));
+    vi.stubGlobal("fetch",fetcher);
+    registerCareer((channel,handler)=>f.handlers.set(channel,handler),f.repo.db,()=>null as any);
+    const assess=f.handlers.get("career:ats")!;
+    expect(assess(f.profile.id,document.id)).toBeNull();
+    await expect(assess(f.profile.id,document.id,true)).resolves.toMatchObject(result);
+    const request=JSON.parse(String(fetcher.mock.calls[0][1].body));
+    expect(request.model).toBe("fixture");
+    expect(JSON.parse(request.messages[1].content)).toEqual({resume:"Built fault-tolerant services.",jobDescription:app.description});
+    expect(f.handlers.get("career:generated-documents")!(f.profile.id,[app.id])).toMatchObject([{atsScore:87}]);
+    result.score=101;
+    await expect(assess(f.profile.id,document.id,true)).rejects.toThrow("invalid ATS assessment");
+    expect(assess(f.profile.id,document.id)).toMatchObject({score:87});
+  } finally {
+    f.close();
+  }
+});
+
+it("only queues ATS evaluation when requested and waits for newly generated resumes", async () => {
+  const f=fixture(2);
+  try {
+    const [existing,newJob]=f.apps;
+    f.repo.saveApplication({...existing,resumeUrl:"https://example.com/resume",coverUrl:"https://example.com/cover",salaryMin:1});
+    const completed=new Set([existing.id]);
+    const assess=vi.fn(async (_id:string,key:string)=>{expect(completed.has(key)).toBe(true);});
+    const batch=registerCareerBatch((channel,handler)=>f.handlers.set(channel,handler),f.repo,()=>null as any,{
+      unlocked:()=>{},
+      locked:async (_id,fn)=>fn(),
+      generate:async (_id,key)=>{completed.add(key);return {};},
+      salary:async ()=>{},
+      sync:async ()=>{},
+      hasAtsCandidate:(_id,key)=>completed.has(key),
+      evaluateAts:assess,
+    });
+    const start=f.handlers.get("career:batch:start")!;
+    start("workflow",[f.profile.id],[newJob.id]);
+    await vi.waitFor(()=>expect(batch.running()).toBe(false));
+    expect(assess).not.toHaveBeenCalled();
+    completed.delete(newJob.id);
+    start("workflow",[f.profile.id],[existing.id,newJob.id],{evaluateAts:true,onlyMissingOrFailed:true});
+    await vi.waitFor(()=>expect(batch.running()).toBe(false));
+    expect(assess.mock.calls.map(([,key])=>key).sort()).toEqual([existing.id,newJob.id].sort());
+  } finally {
+    f.close();
+  }
+});
 it("requires an AI outcome and distinguishes permanent mismatch from retryable generation failure", () => {
   expect(() => requireAiStatus({ status: "Done" })).not.toThrow();
   expect(() =>

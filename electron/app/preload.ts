@@ -60,6 +60,7 @@ const api: DesktopAPI = {
   careerBidProofReport: (id,date,model,reference) => ipcRenderer.invoke("career:bid-proof:report",id,date,model,reference),
   careerGeneratedDocuments: (id, applications) => ipcRenderer.invoke("career:generated-documents",id,applications),
   careerGeneratedPreview: (id,document) => ipcRenderer.invoke("career:generated-preview",id,document),
+  careerAtsAssessment: (id,document,evaluate) => ipcRenderer.invoke("career:ats",id,document,evaluate),
   careerReadProfileDocument: (id, document) =>
     ipcRenderer.invoke("career:profile-documents:read", id, document),
   careerDownloadProfileDocument: (id, document) =>
@@ -153,7 +154,7 @@ const api: DesktopAPI = {
   recordings: () => ipcRenderer.invoke("recordings"),
   openRecording: (id) => ipcRenderer.invoke("recording:open", id),
   openRecordingFolder: (id) => ipcRenderer.invoke("recording:folder", id),
-  transcribeRecording: (id) => ipcRenderer.invoke("recording:transcribe", id),
+  transcribeRecording: (id, saveNote) => ipcRenderer.invoke("recording:transcribe", id, saveNote),
   setRecordingTags: (id, tags) =>
     ipcRenderer.invoke("recording:tags", id, tags),
   renameRecording: (id, name) =>

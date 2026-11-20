@@ -17,6 +17,8 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import {tagsSchema} from '../../shared/tags';
+import {audioRecordingFormats} from '../../shared/recordingFormats';
+import {noteTitleInstruction,parseGeneratedNote} from '../../shared/generatedNote';
 import { Backend } from '../infrastructure/backend';
 import {LocalNoteRuntime} from '../features/notes/localRuntime';
 import {registerModelLibrary} from '../features/models/register';
@@ -70,12 +72,46 @@ app.whenReady().then(async () => {
   notesBackend.assistant=data=>cloudNotes.generate(data);
   const update = (value: unknown) => { const notice=(value as {notice?:string})?.notice;if(notice&&!shuttingDown&&window&&!window.isVisible()&&Notification.isSupported())new Notification({title:'Workfolio',body:notice}).show();if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const jobStates=new Map<string,string>();
-  const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});for(const job of jobs){const previous=jobStates.get(job.id);if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase(),noticeKind:job.state==='Failed'?'error':job.state==='Cancelled'?'info':'success'});jobStates.set(job.id,job.state);}}, message => log(message));
+  const runningNotes=new Set<string>();
+  const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});for(const job of jobs){const previous=jobStates.get(job.id);if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase(),noticeKind:job.state==='Failed'?'error':job.state==='Cancelled'?'info':'success'});jobStates.set(job.id,job.state);}startQueuedNotes(jobs);}, message => log(message));
   const readTranscript=(id:string)=>{
     const job=queue.get(id);if(!job.cacheKey)throw new Error('Transcript is not available yet.');
     const value=store.database.transcript(job.cacheKey);if(!value)throw new Error('Cached transcript is unavailable. Retry the job.');
     return {...transcriptSchema.parse(value),file:job.media.path};
   };
+  function startQueuedNotes(jobs:Job[]) {
+    if(shuttingDown||backupBusy)return;
+    for(const job of jobs) {
+      const request=job.noteAfterTranscription;
+      if(!request||job.state!=='Completed'||!job.transcriptCompletedAt||runningNotes.has(job.id))continue;
+      const {id,cacheKey}=job;
+      const currentJob=()=>queue.jobs.find(item=>item.id===id&&item.cacheKey===cacheKey&&item.noteAfterTranscription);
+      runningNotes.add(id);
+      void Promise.resolve().then(async()=>{
+        if(!currentJob()||shuttingDown)return;
+        const title=job.title||job.media.name;
+        try{
+          if(!workspace.hasNote(id)){
+            const transcript=readTranscript(id);
+            const text=transcript.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n');
+            if(!text.trim())throw new Error('The transcript contains no speech.');
+            const result=await notesBackend.request('makeNotes',{...request,text,model:job.settings.notesModel,device:job.settings.notesDevice});
+            const current=currentJob();
+            if(!current||shuttingDown)return;
+            const note=parseGeneratedNote(result.text,title);
+            workspace.addTranscriptNote(id,note.title,note.body,current.tags,id);
+          }
+          update({notice:`AI note saved for ${title}.`});
+        }catch(error){
+          if(!currentJob()||shuttingDown)return;
+          log((error as Error).message,'error',id,'AI notes');
+          update({notice:`Could not save the AI note for ${title}. You can try again from Transcript.`,noticeKind:'error'});
+        }
+        const current=currentJob();
+        if(current){delete current.noteAfterTranscription;queue.save();}
+      }).finally(()=>{runningNotes.delete(id);startQueuedNotes(queue.jobs);});
+    }
+  }
   const selected = new Map<string, MediaFile>(queue.jobs.map(j => [j.media.path, j.media]));
   const directories = new Set<string>(queue.jobs.map(j => path.resolve(j.settings.outputDirectory)));
   if (settings.outputDirectory) directories.add(path.resolve(settings.outputDirectory));
@@ -196,10 +232,13 @@ app.whenReady().then(async () => {
     for(const id of extracting)if(path.relative(file,queue.get(id).media.path)==='')checkExtraction(id);
   };
   async function saveExtractedAudio(source:MediaFile,value:unknown,overwrite=true) {
-    const format=z.enum(['mp3','m4a','wav','flac']).parse(value);
+    const format=z.enum(audioRecordingFormats).parse(value);
+    const extension=path.extname(source.path);
+    const stem=path.basename(source.path,extension);
+    const filename=stem+(extension.toLowerCase()==='.'+format?'-audio':'')+'.'+format;
     const result=await dialog.showSaveDialog(window!,{
       title:'Save extracted audio',
-      defaultPath:path.join(path.dirname(source.path),path.basename(source.path,path.extname(source.path))+'.'+format),
+      defaultPath:path.join(path.dirname(source.path),filename),
       filters:[{name:format.toUpperCase()+' audio',extensions:[format]}]
     });
     if(result.canceled||!result.filePath)return null;
@@ -362,11 +401,12 @@ app.whenReady().then(async () => {
     const job = queue.jobs.find(j => j.id === id);
     if (!job) return new Response('Not found', {status: 404});
     if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405});
-    const file=url.pathname==='/audio'?job.audioFiles?.find(audio=>audio.path===url.searchParams.get('path'))?.path:job.mediaDeleted?undefined:job.media.path;
-    if(!file)return new Response('Source media is unavailable.',{status:404});
+    const media=url.pathname==='/audio'?job.audioFiles?.find(audio=>audio.path===url.searchParams.get('path')):job.mediaDeleted?undefined:job.media;
+    if(!media)return new Response('Source media is unavailable.',{status:404});
+    const file=media.path;
     let size: number;
     try {const stat=fs.statSync(file);if(!stat.isFile())return new Response(null,{status:404});size=stat.size;} catch {return new Response('Source media is unavailable.',{status:404});}
-    const types: Record<string,string>={'.webm':'video/webm','.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.ogv':'video/ogg','.wav':'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac'};
+    const types: Record<string,string>={'.webm':media.mediaType==='audio'?'audio/webm':'video/webm','.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.ogv':'video/ogg','.wav':'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac'};
     const headers: Record<string,string>={'Content-Type':types[path.extname(file).toLowerCase()] || 'application/octet-stream','Accept-Ranges':'bytes','Cache-Control':'no-store'};
     let start=0,end=size-1,status=200;
     const range=request.headers.get('range');
@@ -383,15 +423,22 @@ app.whenReady().then(async () => {
     return new Response(body,{status,headers});
   });
   nativeTheme.themeSource = settings.theme;
-  const workspace=registerWorkspace(handle,store.root,store.database,backend,()=>settings,()=>window,async (file,tags)=>{
-    const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
-    const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
+  const workspace=registerWorkspace(handle,store.root,store.database,backend,()=>settings,()=>window,async (recording,saveNote)=>{
+    const [media]=await addFiles([recording.path]);if(!media?.audioCodec)throw new Error('Recording has no audio to transcribe.');
+    const outputDirectory=settings.outputDirectory||settings.recordingDirectory;
+    const preset=settings.notePrompts.find(prompt=>prompt.id===settings.recordingNotePreset);
+    const note:Job['noteAfterTranscription']=saveNote?{
+      action:preset?'custom':'summary',
+      instruction:[preset?.instruction,settings.recordingNotesPrompt,noteTitleInstruction].filter(Boolean).join('\n\n')
+    }:undefined;
+    directories.add(path.resolve(outputDirectory));
+    queue.enqueue([media],{...settings,outputDirectory},recording.tags,{},note);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const career=await registerCareerWorker(handle,store.database,()=>window!,(message,level)=>log(message,level));
   const interviewReminders=createInterviewReminders({db:store.database,main:()=>window,paused:()=>backupBusy||shuttingDown,snapshot:career.reminderSnapshot,payload:career.reminderPayload,register:handle,log:message=>log(message)});
   app.once('will-quit',()=>{interviewReminders.destroy();void career.close();});
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
-  const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
+  const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||runningNotes.size||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
   registerTranscriptRelink(handle,queue,store.database,backend,()=>settings,()=>window!,selected,checkExtraction);
   handle('media:availability',(kind,value,audioPath)=>{
@@ -434,6 +481,7 @@ app.whenReady().then(async () => {
   tray.on('double-click',showWindow);tray.on('click',showWindow);
   app.once('will-quit',()=>{toolbar.destroy();tray.destroy();});
   createWindow();
+  startQueuedNotes(queue.jobs);
   app.on('activate', () => { if (!window) createWindow(); });
   app.on('before-quit', event => {
     if(backupBusy){event.preventDefault();return;}

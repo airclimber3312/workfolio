@@ -1,7 +1,6 @@
 import {useEffect,useState} from 'react';
 import type {CareerApplication,GeneratedDocumentPreview} from '../../../../shared/career';
 import {profilePreviewHtml} from '../../../../shared/careerProfilePreview';
-import {AtsMatch,resumePlainText} from './AtsMatch';
 import {CallDialog} from './CallDialogs';
 
 export function GeneratedDocumentDialog({job,documentId,initialKind,onClose}:{job:CareerApplication;documentId:string;initialKind:'resume'|'cover';onClose:()=>void}) {
@@ -33,10 +32,9 @@ export function GeneratedDocumentDialog({job,documentId,initialKind,onClose}:{jo
             {/^(https:|file:)/.test(url)&&<button onClick={()=>void window.desktop.careerOpenUrl(url).catch((e:Error)=>setError(e.message))}>Open link externally</button>}
           </div>
         </div>
-        {pdf&&!showHtml?<iframe className="generated-document-preview" title={title+' PDF'} src={pdf}/>:
+        {pdf&&!showHtml?<iframe className="generated-document-preview" title={title+' PDF'} src={pdf+'#view=FitH'}/>:
           html?<iframe className="generated-document-preview" title={title+' HTML'} sandbox="" srcDoc={profilePreviewHtml(html)}/>:
           <p>No saved preview for this document.</p>}
-        {kind==='resume'&&preview.resumeHtml&&<AtsMatch resume={resumePlainText(preview.resumeHtml)} job={preview.description}/>}
       </>}
     </div>
   </CallDialog>;

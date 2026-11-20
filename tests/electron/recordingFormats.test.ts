@@ -6,7 +6,7 @@ import {describe,it,expect} from 'vitest';
 import {captureOptions,type Recording} from '../../shared/workspace';
 import {settingsSchema} from '../../shared/schema';
 import {recordingFiles,renameRecordingFiles} from '../../electron/features/recordings/files';
-import {convertRecording} from '../../electron/features/recordings/format';
+import {convertRecording,recordingConversionArgs} from '../../electron/features/recordings/format';
 
 const options={name:'Meeting',screen:false,microphone:true,systemAudio:false,transcribe:false,notes:false};
 describe('recording formats',()=>{
@@ -32,5 +32,9 @@ describe('recording formats',()=>{
  });
  it('rejects unsupported conversions before starting FFmpeg or touching files',async()=>{
   await expect(convertRecording('missing',false,'mp4','missing',new AbortController().signal)).rejects.toThrow('Unsupported');
+ });
+ it('maps only the audio stream for WebM extraction',()=>{
+  const args=recordingConversionArgs('video.webm','video-audio.webm',false,'webm');
+  expect(args.slice(-9)).toEqual(['video.webm','-map','0:a:0','-vn','-c:a','libopus','-b:a','96k','video-audio.webm']);
  });
 });

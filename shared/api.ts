@@ -1,13 +1,14 @@
 import type { Job, LogEntry, MediaFile, ModelInfo, Settings, SystemInfo, Transcript } from './schema';
 import type { WorkspaceAPI } from './workspace';
 import type {CareerAPI} from './career';
+import type {AudioRecordingFormat} from './recordingFormats';
 export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   renameJob(id:string,name:string):Promise<void>;
   recordingToolbar(rows:{id:string;name:string;paused:boolean;busy:boolean}[]):Promise<void>;
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
   selectFiles(): Promise<MediaFile[]>;
-  extractTranscriptAudio(id: string, format: 'mp3' | 'm4a' | 'wav' | 'flac'): Promise<MediaFile | null>;
-  extractAudio(path: string, format: 'mp3' | 'm4a' | 'wav' | 'flac'): Promise<MediaFile | null>;
+  extractTranscriptAudio(id: string, format: AudioRecordingFormat): Promise<MediaFile | null>;
+  extractAudio(path: string, format: AudioRecordingFormat): Promise<MediaFile | null>;
   addFiles(paths: string[]): Promise<MediaFile[]>;
   droppedPath(file: File): string;
   selectDirectory(): Promise<string | null>;

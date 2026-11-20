@@ -125,6 +125,7 @@ it("removes legacy Google-user configuration and credentials on startup while pr
     const save = handlers.get("career:jobs:preferences:save")!;
     expect(read()).toEqual({
       fillDocumentContents: false,
+      evaluateAts: false,
       aggressive: false,
       removeNotValid: true,
       onlyMissingOrFailed: false,

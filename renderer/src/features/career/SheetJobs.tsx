@@ -1,6 +1,7 @@
 import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
 import {GeneratedDocumentDialog} from "./GeneratedDocumentsView";
+import {AtsAssessmentDialog} from "./AtsAssessmentDialog";
 import { CallDialog } from "./CallDialogs";
 import { type CareerCall } from "../../../../shared/careerCalls";
 import { CallCalendar } from "./CallCalendar";
@@ -15,6 +16,8 @@ import { ArrowDownAZ, ArrowUpZA, RefreshCw } from "lucide-react";
 import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
   applyStatuses,
+  type AtsAssessment,
+  type GeneratedDocumentSummary,
   type CareerApplication,
   type CareerFormattingUpdate,
   type CareerBatchTask,
@@ -70,6 +73,7 @@ export function SheetJobs({
     removeNotValid,
     onlyMissingOrFailed,
     fillDocumentContents,
+    evaluateAts,
     onlyFailed,
     searchAcrossDates,
   } = jobOptions.preferences;
@@ -107,8 +111,21 @@ export function SheetJobs({
     );
   const [linkProfileIds, setLinkProfileIds] = useState<string[] | null>(null);
   const dateControlId = useId();
-  const [generatedDocuments,setGeneratedDocuments]=useState<Record<string,string>>({});
+  const [generatedDocuments,setGeneratedDocuments]=useState<Record<string,GeneratedDocumentSummary>>({});
   const [documentDialog,setDocumentDialog]=useState<{job:CareerApplication;documentId:string;kind:"resume"|"cover"}>();
+  const [atsDialog,setAtsDialog]=useState<{job:CareerApplication;documentId:string;request:Promise<{assessment?:AtsAssessment|null;error?:string}>}>();
+  const [atsPending,setAtsPending]=useState<"read"|"evaluate">();
+  const openAts=(job:CareerApplication,documentId:string,evaluate:boolean)=>{
+    setAtsPending(evaluate?"evaluate":"read");
+    const request=window.desktop.careerAtsAssessment(job.profileId,documentId,evaluate).then(assessment=>{
+      if(assessment)setGeneratedDocuments(previous=>{
+        const saved=previous[job.id];
+        return saved?.id===documentId?{...previous,[job.id]:{...saved,atsScore:assessment.score}}:previous;
+      });
+      return {assessment};
+    },(error:Error)=>({error:error.message.replace(/^Error invoking remote method '[^']+': Error: /,"")})).finally(()=>setAtsPending(undefined));
+    setAtsDialog({job,documentId,request});
+  };
   const savedCopyPreference = batchMode
     ? batchAutoWorkflowAfterCopy
     : !!profiles[0]?.autoWorkflowAfterCopy;
@@ -172,7 +189,7 @@ export function SheetJobs({
         ? actionRows.map((a) => a.id)
         : [];
   const visibleDocuments=JSON.stringify(visible.map(job=>[job.profileId,job.id,job.updatedAt]));
-  const completedDocumentTasks=tasks.filter(task=>task.action==="tailor"&&task.state!=="Running"&&task.state!=="Queued").length;
+  const completedDocumentTasks=tasks.filter(task=>["tailor","ats"].includes(task.action)&&task.state!=="Running"&&task.state!=="Queued").map(task=>task.id+":"+task.state).join(",");
   useEffect(()=>{
     let active=true;
     const groups=new Map<string,string[]>();
@@ -185,18 +202,25 @@ export function SheetJobs({
       window.desktop.careerGeneratedDocuments(profile,ids).catch(()=>[])
     )).then(results=>{
       if(!active)return;
-      const latest:Record<string,string>={};
-      for(const item of results.flat())latest[item.applicationId]??=item.id;
+      const latest:Record<string,GeneratedDocumentSummary>={};
+      for(const item of results.flat())latest[item.applicationId]??=item;
       setGeneratedDocuments(latest);
     });
     return ()=>{active=false;};
   },[visibleDocuments,completedDocumentTasks]);
   const documentButton=(job:CareerApplication,kind:"resume"|"cover")=>{
-    const documentId=generatedDocuments[job.id];
+    const documentId=generatedDocuments[job.id]?.id;
     const label=kind==="resume"?"Resume":"Cover letter",url=kind==="resume"?job.resumeUrl:job.coverUrl;
     if(documentId)return <button className="job-document-button" onClick={()=>setDocumentDialog({job,documentId,kind})}>View {label.toLowerCase()}</button>;
     if(/^(https:|file:)/.test(url))return <button className="job-document-button" onClick={()=>void perform("",()=>window.desktop.careerOpenUrl(url))}>Open {label.toLowerCase()} link</button>;
     return null;
+  };
+  const atsCell=(job:CareerApplication)=>{
+    const document=generatedDocuments[job.id];
+    if(!document)return null;
+    if(document.atsScore!=null)return <button className="job-document-button ats-score-button" title="View AI ATS assessment" onClick={()=>openAts(job,document.id,false)}>{document.atsScore}/100</button>;
+    if(tasks.some(task=>task.applicationId===job.id&&task.action==="ats"&&["Queued","Running"].includes(task.state)))return <small role="status">Evaluating...</small>;
+    return readOnly?null:<button className="job-document-button" onClick={()=>openAts(job,document.id,true)}>Evaluate ATS</button>;
   };
   useEffect(() => {
     const ids = new Set(applications.map((app) => app.id));
@@ -342,6 +366,7 @@ export function SheetJobs({
             ? {
                 date: searchAcrossDates ? undefined : date || undefined,
                 allForDate: !searchAcrossDates && !selected.length && !!date,
+                evaluateAts,
               }
             : {}),
         },
@@ -419,6 +444,7 @@ export function SheetJobs({
             onlyMissingOrFailed: true,
             removeNotValid,
             fillDocumentContents,
+            evaluateAts,
           },
         );
     }
@@ -579,6 +605,11 @@ export function SheetJobs({
               <input type="checkbox" disabled={!jobOptions.ready} checked={fillDocumentContents}
                 onChange={e => jobOptions.update("fillDocumentContents", e.target.checked)} />
               Copy generated document text to Sheets during workflow
+            </label>
+            <label className="native-check">
+              <input type="checkbox" disabled={!jobOptions.ready} checked={evaluateAts}
+                onChange={e=>jobOptions.update("evaluateAts",e.target.checked)}/>
+              Evaluate ATS with AI during workflow
             </label>
           </div>
           {formattingPending && (
@@ -1050,6 +1081,7 @@ export function SheetJobs({
                       "Generation",
                       "Resume",
                       "Cover",
+                      "ATS score",
                     ].map((name, index) => (
                       <th key={index}>
                         {index === 0 ? (
@@ -1244,7 +1276,7 @@ export function SheetJobs({
                                   ? "Salary"
                                   : t.action === "tailor"
                                     ? "Resume & cover"
-                                    : t.action}
+                                    : t.action === "ats" ? "ATS" : t.action}
                                 : {t.stage || t.state}
                                 {t.error ? " - " + t.error : ""}
                               </small>
@@ -1257,6 +1289,7 @@ export function SheetJobs({
                         </td>
                         <td>{documentButton(a,"resume")}</td>
                         <td>{documentButton(a,"cover")}</td>
+                        <td>{atsCell(a)}</td>
                       </tr>
                     ))}
                 </tbody>
@@ -1287,6 +1320,9 @@ export function SheetJobs({
         )}
       </section>
       {documentDialog&&<GeneratedDocumentDialog key={documentDialog.documentId} job={documentDialog.job} documentId={documentDialog.documentId} initialKind={documentDialog.kind} onClose={()=>setDocumentDialog(undefined)}/>}
+      {atsDialog&&<AtsAssessmentDialog key={atsDialog.documentId} job={atsDialog.job} request={atsDialog.request}
+        busy={!!atsPending} evaluating={atsPending==="evaluate"} readOnly={readOnly}
+        onEvaluate={()=>openAts(atsDialog.job,atsDialog.documentId,true)} onClose={()=>setAtsDialog(undefined)}/>}
       {callJob && <CallDialog title={callJob.company} subtitle={callJob.title} onClose={() => void closeCallHistory()} wide><div className="call-dialog-body"><CallCalendar profiles={profiles} job={callJob}/></div></CallDialog>}
       {editing && (
         <div className="modal-backdrop">

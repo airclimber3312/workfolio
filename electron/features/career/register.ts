@@ -14,6 +14,8 @@ import { cleanJobUrl } from "../../../shared/careerUrlCleaner";
 import { uniqueCompanies } from "../../../shared/careerCompanies";
 import { emitCareerLog } from "./workerHost";
 import { profileTemplateValues } from "../../../shared/careerTemplateData";
+import {evaluateResume} from "./ats";
+import {pageText} from "./jobs";
 import { selectedProfileTemplates } from "../../../shared/careerJson";
 import {
   isCareerNotValid,
@@ -48,6 +50,7 @@ import {
   privateSchema,
   type CareerApplication,
   type CareerProfile,
+  type CareerDocument,
   type SheetActionResult,
 } from "../../../shared/career";
 import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
@@ -247,6 +250,27 @@ export function registerCareer(
     const provider=noteProvider(careerModelSelection(model));
     return provider==="local"?"":repo.secret(cloudCredential(provider));
   };
+  const activeAssessments=new Set<string>();
+  async function assessApplication(document:CareerDocument,signal?:AbortSignal,reuse=false) {
+    const {id,profileId,applicationId}=document;
+    const profile=repo.profile(profileId);
+    assertProfileWritable(profile);
+    const application=repo.application(profileId,applicationId);
+    const resume=pageText(document.resumeHtml),description=application.description.trim();
+    if(!resume||!description)throw new Error("A saved resume and job description are required for ATS evaluation.");
+    const model=careerModelSelection(profile.generationModel||repo.config().model||document.model);
+    const inputHash=createHash("sha256").update(JSON.stringify({resume,description,model})).digest("hex");
+    if(reuse&&document.atsAssessment?.inputHash===inputHash)return document.atsAssessment;
+    if(activeAssessments.has(id))throw new Error("This resume is already being evaluated.");
+    activeAssessments.add(id);
+    try{
+      const result=await evaluateResume(careerKey(model),model,resume,description,signal);
+      signal?.throwIfAborted();
+      const current=repo.application(profileId,applicationId);
+      if(current.description.trim()!==description)throw new Error("The job description changed. Run the evaluation again.");
+      return repo.saveAtsAssessment(id,{...result,model,inputHash,evaluatedAt:Date.now()});
+    }finally{activeAssessments.delete(id);}
+  }
   registerBidProof(handle,repo,window,careerKey);
   const config = () => ({
     ...repo.config(),
@@ -652,7 +676,8 @@ export function registerCareer(
     if(ids?.length===0)return [];
     return db.connection.prepare(`
       SELECT d.id, d.application_id AS applicationId, json_extract(a.data,'$.title') AS title, json_extract(a.data,'$.company') AS company,
-        json_extract(a.data,'$.date') AS date, json_extract(d.data,'$.createdAt') AS createdAt
+        json_extract(a.data,'$.date') AS date, json_extract(d.data,'$.createdAt') AS createdAt,
+        json_extract(d.data,'$.atsAssessment.score') AS atsScore
       FROM career_documents d JOIN career_applications a ON a.id=d.application_id
       WHERE d.profile_id=? ${ids?`AND d.application_id IN (${ids.map(()=>"?").join(",")})`:""}
       ORDER BY createdAt DESC, d.rowid DESC
@@ -661,11 +686,17 @@ export function registerCareer(
   handle("career:generated-preview",async(value,document)=>{
     const id=uuid.parse(value),record=repo.document(uuid.parse(document));
     if(record.profileId!==id)throw new Error("Document does not belong to this profile.");
-    const application=repo.application(id,record.applicationId);
     const [resume,cover]=await Promise.all([profileDocuments.generatedPdf(id,record.id,"resume"),profileDocuments.generatedPdf(id,record.id,"cover")]);
     const url=`profiledoc://${id}/${record.id}/`;
-    return {resumeHtml:record.resumeHtml,coverHtml:record.coverHtml,description:application.description,
+    return {resumeHtml:record.resumeHtml,coverHtml:record.coverHtml,
       resumePdfUrl:resume?url+"resume":undefined,coverPdfUrl:cover?url+"cover":undefined};
+  });
+  handle("career:ats",(value,documentId,evaluateValue)=>{
+    const profileId=uuid.parse(value),document=repo.document(uuid.parse(documentId));
+    if(document.profileId!==profileId)throw new Error("Document does not belong to this profile.");
+    if(!z.boolean().default(false).parse(evaluateValue))return document.atsAssessment??null;
+    const signal=new AbortController().signal;
+    return generationControl.run({signal,logResponse:(body,status)=>responseLogger(profileId,document.applicationId,"ats",1,body,status)},()=>assessApplication(document,signal));
   });
   handle("career:profile-documents:list", (id) =>
     locked(uuid.parse(id), () => profileDocuments.list(uuid.parse(id))),
@@ -1452,6 +1483,12 @@ export function registerCareer(
   });
   const batch = registerCareerBatch(handle, repo, window, {
     fillDocumentContents: (id, keys) => locked(id, () => sheets.fillDocumentContents(id, keys)),
+    hasAtsCandidate: (id,key) => !!repo.latestApplicationDocument(id,key),
+    evaluateAts: (id,key,signal) => {
+      const document=repo.latestApplicationDocument(id,key);
+      if(!document)throw new Error("Generate a resume before running an ATS evaluation.");
+      return assessApplication(document,signal,true);
+    },
     protectGeneration: (id, force) => protections.acquire(id, force),
     releaseProtection: releaseProfileProtection,
     debug,

@@ -3,6 +3,7 @@ import {useModelAvailability} from '../models/ModelAvailability';
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, FileAudio, FileVideo, Download, FolderOpen, Plus, Upload, X, Play } from 'lucide-react';
 import { settingsSchema, type MediaFile } from '../../../../shared/schema';
+import {audioRecordingFormats, type AudioRecordingFormat} from '../../../../shared/recordingFormats';
 import type { DesktopState } from '../../hooks/useDesktop';
 import { Card, bytes, duration } from '../../components/Controls';
 import { DiarizationConfig, OutputConfig, TranscriptionConfig } from './Configuration';
@@ -15,7 +16,7 @@ export function Transcribe({state, openJobs}: {state: DesktopState; openJobs: ()
   const [starting, setStarting] = useState(false);
   const {settings, run} = state;
   const [speakerOverrides,setSpeakerOverrides]=useState<Record<string,number|null>>({});
-  const [audioFormat,setAudioFormat]=useState<'mp3'|'m4a'|'wav'|'flac'>('mp3');
+  const [audioFormat,setAudioFormat]=useState<AudioRecordingFormat>('mp3');
   const [converting,setConverting]=useState('');
   const hasVideo=files.some(file=>file.mediaType==='video');
   const extract=async (file:MediaFile)=>{
@@ -48,7 +49,7 @@ export function Transcribe({state, openJobs}: {state: DesktopState; openJobs: ()
       </div>
       {!!files.length&&<div className="file-list">
         {hasVideo&&<div className="media-format"><label>Audio export format<select value={audioFormat} disabled={!!converting} onChange={event=>setAudioFormat(event.target.value as typeof audioFormat)}>
-          {['mp3','m4a','wav','flac'].map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}
+          {audioRecordingFormats.map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}
         </select></label></div>}
         {files.map((file,index)=>{
           const overridden=Object.hasOwn(speakerOverrides,file.path), count=speakerOverrides[file.path];

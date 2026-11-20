@@ -16,6 +16,7 @@ import {
   type PrivateProfile,
   type CareerApplication,
   type CareerDocument,
+  type AtsAssessment,
   type CareerTemplate,
 } from "../../../shared/career";
 
@@ -415,6 +416,18 @@ export class CareerRepository {
       )
       .run(d.id, d.profileId, d.applicationId, JSON.stringify(d));
     return d;
+  }
+  latestApplicationDocument(profileId:string,applicationId:string):CareerDocument|undefined {
+    const row=this.db.connection.prepare(`
+      SELECT data FROM career_documents WHERE profile_id=? AND application_id=?
+      ORDER BY json_extract(data,'$.createdAt') DESC,rowid DESC LIMIT 1
+    `).get(profileId,applicationId);
+    return row?documentSchema.parse(JSON.parse(String(row.data))):undefined;
+  }
+  saveAtsAssessment(documentId:string,assessment:AtsAssessment) {
+    const document=documentSchema.parse({...this.document(documentId),atsAssessment:assessment});
+    this.db.connection.prepare("UPDATE career_documents SET data=? WHERE id=?").run(JSON.stringify(document),documentId);
+    return assessment;
   }
   documentPaths(id: string, resumePath: string, coverPath: string) {
     const d = documentSchema.parse({

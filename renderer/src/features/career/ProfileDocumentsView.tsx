@@ -1,4 +1,3 @@
-import {AtsMatch,resumePlainText} from "./AtsMatch";
 import { useEffect, useState } from "react";
 import type { ProfileDocument } from "../../../../shared/career";
 import type { Perform } from "./SheetSetup";
@@ -278,7 +277,6 @@ export function ProfileDocumentsView({
           )}
         </div>
       </div>
-      <AtsMatch key={selected} resume={content?.kind==="html"?resumePlainText(content.value):""}/>
     </section>
   );
 }

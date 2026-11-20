@@ -2,13 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {supportsRecordingFormat, type RecordingFormat} from '../../../shared/recordingFormats';
+import {supportsRecordingFormat, type AudioRecordingFormat, type RecordingFormat} from '../../../shared/recordingFormats';
+
+const audioCodecs: Record<AudioRecordingFormat,string[]> = {
+  webm: ['-c:a','libopus','-b:a','96k'],
+  mp3: ['-c:a','libmp3lame','-b:a','192k'],
+  m4a: ['-c:a','aac','-b:a','128k','-movflags','+faststart'],
+  wav: ['-c:a','pcm_s16le'],
+  flac: ['-c:a','flac','-sample_fmt','s16'],
+};
 
 export function recordingConversionArgs(source:string,target:string,screen:boolean,format:RecordingFormat):string[] {
-  if(!supportsRecordingFormat(screen,format)||format==='webm')throw new Error('Unsupported recording conversion.');
-  const audio=['-map','0:a:0','-vn'];
+  if(!supportsRecordingFormat(screen,format)||(screen&&format==='webm'))throw new Error('Unsupported recording conversion.');
   const codecs=screen ? format==='mkv' ? ['-map','0:v:0','-map','0:a:0?','-c','copy'] : ['-map','0:v:0','-map','0:a:0?','-c:v','libopenh264','-b:v','4M','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart']
-    : [...audio,...(format==='mp3'?['-c:a','libmp3lame','-b:a','192k']:format==='m4a'?['-c:a','aac','-b:a','128k','-movflags','+faststart']:format==='wav'?['-c:a','pcm_s16le']:['-c:a','flac','-sample_fmt','s16'])];
+    : ['-map','0:a:0','-vn',...audioCodecs[format as AudioRecordingFormat]];
   return ['-hide_banner','-loglevel','error','-nostdin','-y','-fflags','+genpts','-i',source,...codecs,target];
 }
 
@@ -42,7 +49,7 @@ function runConversion(source:string,target:string,screen:boolean,format:Recordi
   });
 }
 
-export async function extractAudio(source:string,target:string,format:'mp3'|'m4a'|'wav'|'flac',ffmpeg:string,overwrite=true) {
+export async function extractAudio(source:string,target:string,format:AudioRecordingFormat,ffmpeg:string,overwrite=true) {
   if(path.extname(target).toLowerCase()!=='.'+format)throw new Error('Choose a filename ending in .'+format+'.');
   if(path.resolve(source).toLowerCase()===path.resolve(target).toLowerCase())throw new Error('Choose a different file for the audio.');
   const temp=path.join(path.dirname(target),'.workfolio-audio-'+randomUUID()+'.'+format);

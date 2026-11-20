@@ -62,10 +62,10 @@ export class Queue {
     this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
   }
   setTags(id:string,tags:string[]) {const job=this.get(id),normalized=tagsSchema.parse(tags),next=this.jobs.map(item=>item.id===id?{...item,tags:normalized}:item);this.store.saveJobs(next);job.tags=normalized;this.notify(this.jobs);}
-  enqueue(media: MediaFile[], settings: Settings, tags:string[]=[], speakerOverrides:Record<string,number|null>={}) {
+  enqueue(media: MediaFile[], settings: Settings, tags:string[]=[], speakerOverrides:Record<string,number|null>={}, noteAfterTranscription?:Job['noteAfterTranscription']) {
     const normalizedTags=tagsSchema.parse(tags);
     const jobSettings={...settings,notePrompts:[],recordingNotePreset:'',recordingNotesPrompt:''};
-    const jobs:Job[] = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(Object.hasOwn(speakerOverrides,file.path)?{...jobSettings,diarize:true,minSpeakers:null,maxSpeakers:null,exactSpeakers:speakerOverrides[file.path]}:jobSettings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const};});
+    const jobs:Job[] = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(Object.hasOwn(speakerOverrides,file.path)?{...jobSettings,diarize:true,minSpeakers:null,maxSpeakers:null,exactSpeakers:speakerOverrides[file.path]}:jobSettings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const, noteAfterTranscription};});
     const next=[...this.jobs,...jobs];this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);void this.pump();return jobs;
   }
   exportTranscripts(ids:string[], settings:Settings) {
