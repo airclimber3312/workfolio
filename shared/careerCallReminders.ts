@@ -39,7 +39,7 @@ export const callReminderSettingsSchema = z.object({
   defaultPromptId: z.string().uuid().optional(),
 }).refine(value => !value.defaultPromptId || value.prompts.some(prompt => prompt.id === value.defaultPromptId), "Choose a default prompt from the library.");
 export type CallReminderSettings = z.infer<typeof callReminderSettingsSchema>;
-export type CallReminderPayload = { call: CareerCall; userName: string; color: string; prompt: string; promptId: string; prompts: { id: string; name: string; text: string }[]; missingJobDescription: boolean };
+export type CallReminderPayload = { call: CareerCall; userName: string; profilePhone?: string; color: string; prompt: string; promptId: string; prompts: { id: string; name: string; text: string }[]; missingJobDescription: boolean };
 export type CallReminderSnapshot = { settings: CallReminderSettings; calls: CareerCall[] };
 export const interviewPromptVariables = ["userName", "profileName", "firstName", "lastName", "email", "phone", "location", "skills", "experience", "resume", "resumeUrl", "resumeStack", "salaryExpectation", "company", "jobTitle", "jobDescription", "jobUrl", "interviewStage", "interviewDate", "interviewTime", "duration", "timezone", "interviewer", "interviewerTitle", "meetingUrl", "notes"];
 export type CallReminderReceipt = { shownAt: number; snoozeUntil?: number; dismissed?: boolean };

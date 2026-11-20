@@ -11,6 +11,10 @@ export const callCalendarPreferencesSchema = z.object({
 });
 export type CallCalendarPreferences = z.infer<typeof callCalendarPreferencesSchema>;
 export const callOutcomes = ["Scheduled", "Awaiting feedback", "Passed", "Failed", "Cancelled", "No show"] as const;
+const meetingTypeSchema = z.enum(["online", "phone"]);
+export function isPhoneInterview(call: { stage: string; meetingType?: z.infer<typeof meetingTypeSchema>; meetingUrl?: string }) {
+  return !isUntimedInterviewStage(call.stage) && (call.meetingType ? call.meetingType === "phone" : !call.meetingUrl && /\bphone\b/i.test(call.stage));
+}
 export const callSchema = z.object({
   id: z.string().uuid(), profileId: z.string().uuid(), applicationId: z.string().uuid().optional(),
   profileName: z.string().trim().min(1).max(500).optional(),
@@ -20,6 +24,7 @@ export const callSchema = z.object({
   startsAt: z.union([z.literal(""), z.string().datetime({ offset: true })]).default(""), duration: z.number().int().min(0).max(1440).default(0),
   recordedAt: z.string().datetime({ offset: true }).optional(),
   outcome: z.enum(callOutcomes), contact: z.string().max(500).default(""),
+  meetingType: meetingTypeSchema.optional(),
   meetingUrl: z.string().trim().max(4000).refine(value => !/^(javascript|data|vbscript|file|shell):/i.test(value), "Use a meeting link.").default(""),
   notes: z.string().max(10000).default(""),
   timezone: callTimezoneSchema.optional(),
@@ -39,8 +44,8 @@ export const callSchema = z.object({
 }).transform(call => isUntimedInterviewStage(call.stage) ? {
   ...call, recordedAt: call.recordedAt || call.startsAt || undefined, startsAt: "", duration: 0,
   outcome: call.outcome === "Scheduled" ? "Awaiting feedback" as const : call.outcome,
-  reminderMinutes: null, autoFail: false, meetingUrl: "", timezone: undefined,
-} : call);
+  reminderMinutes: null, autoFail: false, meetingType: undefined, meetingUrl: "", timezone: undefined,
+} : isPhoneInterview(call) ? { ...call, meetingUrl: "" } : call);
 export type CareerCall = z.infer<typeof callSchema>;
 export const callSaveOptionsSchema = z.object({ beforeCallId: z.string().uuid().optional(), relativeToCallId: z.string().uuid().optional() }).strict().refine(value => !(value.beforeCallId && value.relativeToCallId), "Choose one interview placement mode.");
 export type CallSaveOptions = z.infer<typeof callSaveOptionsSchema>;

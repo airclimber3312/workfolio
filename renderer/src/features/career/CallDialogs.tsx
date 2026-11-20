@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, Check, ClipboardPaste, Copy, FileText, Globe2, Plus, Trash2, X } from "lucide-react";
 import type { CareerProfile } from "../../../../shared/career";
-import { interviewStages, type CareerCall, type CallCalendarPreferences } from "../../../../shared/careerCalls";
+import { interviewStages, isPhoneInterview, type CareerCall, type CallCalendarPreferences } from "../../../../shared/careerCalls";
 import { getInterviewPrompts, type CallReminderSettings } from "../../../../shared/careerCallReminders";
 import { callOutcomeAtTime, callOutcomesAtTime, type CallOutcomeRules } from "../../../../shared/careerCallOutcomes";
 import { canAddUntimedStep, isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
@@ -81,6 +81,8 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
 }) {
   const [draft, setDraft] = useState(initial);
   const untimed = isUntimedInterviewStage(draft.stage);
+  const phoneInterview = isPhoneInterview(draft);
+  const profilePhone = profiles.find(profile => profile.id === draft.profileId)?.phone.trim() || "";
   const [clock, setClock] = useState(Date.now);
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 10000); return () => window.clearInterval(timer); }, []);
   const [profileInput, setProfileInput] = useState(() => {
@@ -214,10 +216,15 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
         {pastSchedule && <p className="call-full-field call-help" role="status">This interview's start time has passed. It will be saved as awaiting feedback.</p>}
         {!untimed && outcome !== draft.outcome && !pastSchedule && <p className="call-full-field call-help" role="status">This interview has not started. It will be saved as Scheduled.</p>}
         {draft.autoFailed && outcome === "Failed" && <p className="call-full-field call-help">Automatically marked failed after the feedback waiting period. You can change it using the outcome field.</p>}
-        <details className="call-editor-section"><summary><span>{untimed ? "Contact" : "Interviewer & meeting"}</span><small>{draft.contact || draft.interviewerTitle || draft.meetingUrl ? "Added" : "Optional"}</small></summary><div className="call-editor-section-grid">
+        {!untimed && <label>Meeting type<select aria-label="Meeting type" value={phoneInterview ? "phone" : "online"} onChange={event => {
+          const meetingType = event.target.value === "phone" ? "phone" : "online";
+          setDraft(current => ({ ...current, meetingType }));
+        }}><option value="online">Online / other</option><option value="phone">Phone</option></select></label>}
+        {phoneInterview && <label>Profile phone number<input type="tel" value={profilePhone} readOnly placeholder="No phone number saved for this profile"/></label>}
+        <details className="call-editor-section"><summary><span>{untimed ? "Contact" : "Interviewer & meeting"}</span><small>{draft.contact || draft.interviewerTitle || (!phoneInterview && draft.meetingUrl) ? "Added" : "Optional"}</small></summary><div className="call-editor-section-grid">
           <label>Interviewer / contact<input maxLength={500} value={draft.contact} onChange={e => setDraft({ ...draft, contact: e.target.value })}/></label>
           <label>Interviewer title<input maxLength={500} value={draft.interviewerTitle || ""} placeholder="Engineering manager, recruiter..." onChange={e => setDraft({ ...draft, interviewerTitle: e.target.value })}/></label>
-          {!untimed && <label className="call-full-field">Meeting link<input inputMode="url" maxLength={4000} placeholder="Paste any meeting link (Zoom, Teams, or another provider)" value={draft.meetingUrl} onChange={e => setDraft({ ...draft, meetingUrl: e.target.value })}/></label>}
+          {!untimed && !phoneInterview && <label className="call-full-field">Meeting link<input inputMode="url" maxLength={4000} placeholder="Paste any meeting link (Zoom, Teams, or another provider)" value={draft.meetingUrl} onChange={e => setDraft({ ...draft, meetingUrl: e.target.value })}/></label>}
         </div></details>
         <details className="call-editor-section"><summary><span>{untimed ? "Notes & feedback" : "Preparation & notes"}</span><small>{draft.promptId || draft.notes || draft.autoFail !== undefined ? "Custom" : "Defaults"}</small></summary><div className="call-editor-section-grid">
           {!untimed && <label>Preparation prompt<select aria-label="Interview preparation prompt" value={promptOptions.some(prompt => prompt.id === draft.promptId) ? draft.promptId : "default"} onChange={e => setDraft({ ...draft, promptId: e.target.value === "default" ? undefined : e.target.value })}><option value="default">Use default prompt</option>{promptOptions.map(prompt => <option key={prompt.id} value={prompt.id}>{prompt.name}</option>)}</select></label>}

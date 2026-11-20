@@ -8,7 +8,7 @@ import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { registerCareer } from "../../electron/features/career/register";
 import { applicationSchema, profileSchema } from "../../shared/career";
-import { callSchema, type CareerCall } from "../../shared/careerCalls";
+import { callSchema, isPhoneInterview, type CareerCall } from "../../shared/careerCalls";
 import { careerBackup, restoreCareer } from "../../electron/features/career/backup";
 
 it.each([false, true])("allows manual interview profile changes while keeping linked job profiles fixed (linked=%s)", linked => {
@@ -68,6 +68,31 @@ it("saves calendar-only names with their own history, colors and reminder prompt
     expect(read().calls).toHaveLength(2);
     expect(() => save({ ...call, profileId: randomUUID(), profileName: undefined })).toThrow("Choose a profile");
     expect(() => save({ ...call, profileId: randomUUID(), applicationId: randomUUID() })).toThrow("career profile");
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it("stores phone meetings without a link and loads the currently selected profile number for reminders", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-phone-meeting-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: value => value, open: value => value }), handlers = new Map<string, Function>();
+  try {
+    const profile = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "Candidate", phone: "+1 202 555 0110", createdAt: 1, updatedAt: 1 }));
+    registerCareer((key, handler) => handlers.set(key, handler), db, () => null as any);
+    const save = handlers.get("career:calls:save")!, read = handlers.get("career:calls:read")!;
+    const reminder = handlers.get("career:calls:reminder-payload")!;
+    const call = { id: randomUUID(), profileId: profile.id, company: "Example", stage: "Technical",
+      startsAt: "2027-01-01T18:00:00Z", duration: 30, outcome: "Scheduled", meetingUrl: "https://example.com/meeting" };
+    save({ ...call, meetingType: "phone" });
+    expect(read().calls[0]).toMatchObject({ meetingType: "phone", meetingUrl: "" });
+    expect(reminder(call.id).profilePhone).toBe(profile.phone);
+    repo.saveProfile({ ...profile, phone: "+1 202 555 0111" });
+    expect(reminder(call.id).profilePhone).toBe("+1 202 555 0111");
+    save(call);
+    expect(read().calls[0].meetingUrl).toBe(call.meetingUrl);
+    expect(reminder(call.id).profilePhone).toBeUndefined();
+    expect(isPhoneInterview(callSchema.parse({ ...call, stage: "Phone Screen", meetingUrl: "" }))).toBe(true);
+    const onlineScreen = callSchema.parse({ ...call, stage: "Phone Screen" });
+    expect(isPhoneInterview(onlineScreen)).toBe(false);
+    expect(onlineScreen.meetingUrl).toBe(call.meetingUrl);
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

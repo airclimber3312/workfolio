@@ -3,7 +3,7 @@ import { Parser } from "htmlparser2";
 import { salaryRangeLabel } from "../../../shared/careerSalary";
 import type { CareerApplication } from "../../../shared/career";
 import type { CareerRepository } from "./repository";
-import { callSchema, profileCallColor, type CallCalendarData, type InterviewJobContext } from "../../../shared/careerCalls";
+import { callSchema, isPhoneInterview, profileCallColor, type CallCalendarData, type InterviewJobContext } from "../../../shared/careerCalls";
 import { buildInterviewPrompt, getInterviewPrompts, type CallReminderPayload } from "../../../shared/careerCallReminders";
 
 export function interviewResumeText(html: string) {
@@ -57,5 +57,6 @@ export function interviewReminderPayload(data: CallCalendarData, repo: CareerRep
     return { id: item.id, name: item.name, text };
   });
   const selected = prompts.find(prompt => prompt.id === call.promptId) || prompts.find(prompt => prompt.id === data.reminders.defaultPromptId) || prompts[0];
-  return { call, userName: profile?.preferredName || profile?.name || call.profileName || "Your profile", color: profileCallColor(call.profileId, data.colors), prompt: selected.text, promptId: selected.id, prompts, missingJobDescription: !(call.jobDescription || job?.description) && templates.some(item => /{{\s*(jobDescription|job\.description)\s*}}/.test(item.template)) };
+  const profilePhone = isPhoneInterview(call) ? profile?.phone.trim() || "" : undefined;
+  return { call, userName: profile?.preferredName || profile?.name || call.profileName || "Your profile", profilePhone, color: profileCallColor(call.profileId, data.colors), prompt: selected.text, promptId: selected.id, prompts, missingJobDescription: !(call.jobDescription || job?.description) && templates.some(item => /{{\s*(jobDescription|job\.description)\s*}}/.test(item.template)) };
 }
