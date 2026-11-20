@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { ProfileDocuments, profileDocumentFilename } from "../../electron/features/career/profileDocuments";
-import { profileSchema } from "../../shared/career";
+import { applicationSchema, documentSchema, profileSchema } from "../../shared/career";
 import { profilePreviewHtml } from "../../shared/careerProfilePreview";
 import {
   importProfileHtml,
@@ -217,4 +217,28 @@ it("downloads the stored preview when a legacy document has no preserved origina
   const target = path.join(f.root, "legacy-download.html");
   await f.service.download(f.profile.id, doc.id, target);
   expect(await fs.readFile(target)).toEqual(await fs.readFile(stored));
+});
+
+it("serves saved generated PDFs by range and rejects files outside the profile output folder", async () => {
+  const f=await setup();
+  const folder=path.join(f.root,"generated");
+  await fs.mkdir(folder);
+  f.repo.saveProfile({...f.profile,outputFolder:folder});
+  const application=f.repo.saveApplication(applicationSchema.parse({
+    id:randomUUID(),profileId:f.profile.id,title:"Engineer",company:"Example",date:"2026-11-20",createdAt:1,updatedAt:1,
+  }));
+  const resume=path.join(folder,"Resume.pdf"),cover=path.join(f.root,"Outside.pdf");
+  await fs.writeFile(resume,"%PDF-1.7\nSynthetic resume");
+  await fs.writeFile(cover,"%PDF-1.7\nOutside the profile folder");
+  const doc=f.repo.saveDocument(documentSchema.parse({
+    id:randomUUID(),applicationId:application.id,profileId:f.profile.id,createdAt:1,model:"fixture",
+    result:{},resumeHtml:"<p>Resume</p>",coverHtml:"<p>Cover</p>",resumePath:resume,coverPath:cover,
+  }));
+  const url=`profiledoc://${f.profile.id}/${doc.id}`;
+  const response=await f.service.response(new Request(url+"/resume",{headers:{Range:"bytes=0-4"}}));
+  expect(response.status).toBe(206);
+  expect(response.headers.get("Content-Type")).toBe("application/pdf");
+  expect(await response.text()).toBe("%PDF-");
+  expect((await f.service.response(new Request(url+"/cover"))).status).toBe(404);
+  expect((await f.service.response(new Request(`profiledoc://${randomUUID()}/${doc.id}/resume`))).status).toBe(404);
 });

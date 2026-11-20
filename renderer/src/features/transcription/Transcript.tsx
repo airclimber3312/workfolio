@@ -7,7 +7,7 @@ import {DeleteTranscript} from './DeleteTranscript';
 import {ExportTranscript} from './ExportTranscript';
 import {TagEditor} from '../../components/Tags';
 import {TranscriptJobs} from './TranscriptJobs';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Copy, Download, Save, Search, Users, FileText, Trash2 } from 'lucide-react';
 import type { Transcript as TranscriptData } from '../../../../shared/schema';
 import type { DesktopState } from '../../hooks/useDesktop';
@@ -15,9 +15,18 @@ import { Card, duration, Toggle } from '../../components/Controls';
 import { transcriptParagraphs } from './transcriptFlow';
 import {TranscriptAssistant} from './TranscriptAssistant';
 
+const sidebarKey='workfolio.transcriptSidebarWidth';
+const minSidebar=230,maxSidebar=520;
+const clampSidebar=(width:number)=>Math.max(minSidebar,Math.min(maxSidebar,width));
 const colors = ['#9ad0b3','#a7b9f3','#e5b188','#d5a7de','#e8ce83','#88cfdb'];
 export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision=0,assistantOpen=false,visible=true}: {visible?:boolean;state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void;reviewRevision?:number;assistantOpen?:boolean}) {
   const [deleting,setDeleting]=useState(false),[exporting,setExporting]=useState(false);
+  const [sidebarWidth,setSidebarWidth]=useState(()=>{
+    try {const saved=Number(localStorage.getItem(sidebarKey));return saved?clampSidebar(saved):280;}
+    catch {return 280;}
+  });
+  const drag=useRef<{x:number;width:number}|undefined>(undefined);
+  useEffect(()=>{try{localStorage.setItem(sidebarKey,String(sidebarWidth));}catch{/* Storage may be disabled. */}},[sidebarWidth]);
   const [data,setData] = useState<TranscriptData>();
   const [dirty,setDirty] = useState(false);
   const [query,setQuery] = useState('');
@@ -82,7 +91,20 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   const copyAll = () => state.run(async () => {const value=effective();if(value)await window.desktop.copyText(transcriptParagraphs(value.segments.map((segment,index)=>({segment,index}))).map(p=>p.map(({segment:s},i)=>`${timestamps?'('+duration(s.start)+') ':''}${showSpeakers&&i===0&&s.speaker?(value.speakers[s.speaker]||s.speaker)+': ':''}${s.text}`).join(' ')).join('\n\n')); state.setNotice('Transcript copied.');});
   const switchJob = (id: string) => { if(dirty && !window.confirm('Discard unsaved transcript edits?')) return; onSelect(id); };
   return <>
-    <div className="transcript-layout"><TranscriptJobs state={state} beforeExport={beforeExport} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}} jobs={state.jobs} selectedId={selectedId} onSelect={switchJob}/><div className="transcript-editor"><Card title={job?.title||job?.media.name||'Transcript workspace'} description="Review the text, name speakers, and export your changes." actions={job&&<button disabled={!['Completed','Failed','Cancelled'].includes(job.state)} onClick={()=>setDeleting(true)}><Trash2 size={14}/>Delete transcript</button>}>
+    <div className="transcript-layout" style={{"--transcript-sidebar-width":sidebarWidth+"px"} as CSSProperties}><TranscriptJobs state={state} beforeExport={beforeExport} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}} jobs={state.jobs} selectedId={selectedId} onSelect={switchJob}/><div className="transcript-divider" role="separator" aria-label="Resize transcript sidebar" aria-controls="transcript-sidebar" aria-orientation="vertical" aria-valuemin={minSidebar} aria-valuemax={maxSidebar} aria-valuenow={sidebarWidth} tabIndex={0}
+      onPointerDown={event=>{
+        if(event.button!==0)return;
+        const panel=document.getElementById('transcript-sidebar');
+        drag.current={x:event.clientX,width:panel?.getBoundingClientRect().width??sidebarWidth};
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event=>{if(drag.current)setSidebarWidth(clampSidebar(drag.current.width+event.clientX-drag.current.x));}}
+      onLostPointerCapture={()=>{drag.current=undefined;}}
+      onKeyDown={event=>{
+        if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+        event.preventDefault();
+        setSidebarWidth(width=>clampSidebar(event.key==='Home'?minSidebar:event.key==='End'?maxSidebar:width+(event.key==='ArrowLeft'?-16:16)));
+      }}/><div className="transcript-editor"><Card title={job?.title||job?.media.name||'Transcript workspace'} description="Review the text, name speakers, and export your changes." actions={job&&<button disabled={!['Completed','Failed','Cancelled'].includes(job.state)} onClick={()=>setDeleting(true)}><Trash2 size={14}/>Delete transcript</button>}>
       {job&&<JobNameEditor job={job} state={state}/>}
       {job&&<TagEditor key={job.id} label="Transcript tags" knownTags={state.jobs.flatMap(j=>j.tags||[])} tags={job.tags} onSave={tags=>window.desktop.setJobTags(job.id,tags)}/>}
       {!data && <div className="empty-state"><FileText size={36}/><h3>{loading ? 'Loading transcript…' : 'Select a transcript to get started'}</h3><p>Only successfully completed transcripts are shown here. Running and failed jobs remain in Queue & history.</p></div>}

@@ -58,7 +58,7 @@ const api: DesktopAPI = {
   careerBidProofSave: (id,template) => ipcRenderer.invoke("career:bid-proof:save",id,template),
   careerBidProofInventory: (id,date) => ipcRenderer.invoke("career:bid-proof:inventory",id,date),
   careerBidProofReport: (id,date,model,reference) => ipcRenderer.invoke("career:bid-proof:report",id,date,model,reference),
-  careerGeneratedDocuments: id => ipcRenderer.invoke("career:generated-documents",id),
+  careerGeneratedDocuments: (id, applications) => ipcRenderer.invoke("career:generated-documents",id,applications),
   careerGeneratedPreview: (id,document) => ipcRenderer.invoke("career:generated-preview",id,document),
   careerReadProfileDocument: (id, document) =>
     ipcRenderer.invoke("career:profile-documents:read", id, document),

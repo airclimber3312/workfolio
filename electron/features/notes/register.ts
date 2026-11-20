@@ -1,3 +1,4 @@
+import {noteTitleInstruction} from '../../../shared/generatedNote';
 import {tagsSchema} from '../../../shared/tags';
 import {dialog,protocol,shell,type BrowserWindow} from 'electron';
 import fs from 'node:fs';
@@ -65,7 +66,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   }catch{return new Response('Attachment unavailable',{status:404});}
  });
  handle('note:assist',async value=>{
-  const input=z.object({text:z.string().max(1000000),recordingId:uuid.optional(),transcriptJobId:uuid.optional(),action:z.enum(['summary','tasks','decisions','followup','questions','custom']),instruction:z.string().max(8002),model:noteModelSchema,device:z.enum(['auto','cpu','cuda'])}).parse(value);
+  const input=z.object({text:z.string().max(1000000),titled:z.boolean().optional(),recordingId:uuid.optional(),transcriptJobId:uuid.optional(),action:z.enum(['summary','tasks','decisions','followup','questions','custom']),instruction:z.string().max(8002),model:noteModelSchema,device:z.enum(['auto','cpu','cuda'])}).parse(value);
   let text=input.text;
   if(input.recordingId){const recording=getRecordings().find(r=>r.id===input.recordingId);if(!recording)throw new Error('Recording not found.');text=recording.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n');}
   if(input.transcriptJobId){
@@ -76,7 +77,8 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   }
   if(!text.trim())throw new Error('Write some notes or select a recording with a transcript first.');
   if(['custom','questions'].includes(input.action)&&!input.instruction.trim())throw new Error('Enter your question or instruction.');
-  return backend.request('makeNotes',{...input,text});
+  const instruction=input.titled?[input.instruction,noteTitleInstruction].filter(Boolean).join('\n\n'):input.instruction;
+  return backend.request('makeNotes',{...input,text,instruction});
  });
  return {reload:()=>{assets=database.list<Asset>('assets');}};
 }

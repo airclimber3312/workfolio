@@ -86,8 +86,8 @@ export const defaultResumeTypes = [
 ];
 export type BidProofEntry={id:string;company:string;title:string;sheetTab:string;sheetRow:number;url:string;hasDescription:boolean;proof:string[]};
 export type BidProofInventory={folder:string;entries:BidProofEntry[];excluded:number;duplicates:number;unmatched:string[];unreadable:string[]};
-export type GeneratedDocumentSummary={id:string;title:string;company:string;date:string;createdAt:number};
-export type GeneratedDocumentPreview={resumeHtml:string;coverHtml:string;description:string};
+export type GeneratedDocumentSummary={id:string;applicationId:string;title:string;company:string;date:string;createdAt:number};
+export type GeneratedDocumentPreview={resumeHtml:string;coverHtml:string;description:string;resumePdfUrl?:string;coverPdfUrl?:string};
 export type CareerChoices = { resumeTypes: string[]; applyStatuses: string[] };
 export const profileDocumentSchema = z.object({
   id: z.string().uuid(),
@@ -613,7 +613,7 @@ export interface CareerAPI {
   careerBidProofSave(profile:string,template:string):Promise<void>;
   careerBidProofInventory(profile:string,date:string):Promise<BidProofInventory>;
   careerBidProofReport(profile:string,date:string,model:string,reference:string):Promise<string|null>;
-  careerGeneratedDocuments(profile:string): Promise<GeneratedDocumentSummary[]>;
+  careerGeneratedDocuments(profile:string, applications?:string[]): Promise<GeneratedDocumentSummary[]>;
   careerGeneratedPreview(profile:string,document:string): Promise<GeneratedDocumentPreview>;
   careerProfileDocuments(profile: string): Promise<ProfileDocument[]>;
   careerImportProfileDocuments(profile: string): Promise<ProfileDocument[]>;

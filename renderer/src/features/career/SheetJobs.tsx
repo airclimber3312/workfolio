@@ -1,5 +1,6 @@
 import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
+import {GeneratedDocumentDialog} from "./GeneratedDocumentsView";
 import { CallDialog } from "./CallDialogs";
 import { type CareerCall } from "../../../../shared/careerCalls";
 import { CallCalendar } from "./CallCalendar";
@@ -106,6 +107,8 @@ export function SheetJobs({
     );
   const [linkProfileIds, setLinkProfileIds] = useState<string[] | null>(null);
   const dateControlId = useId();
+  const [generatedDocuments,setGeneratedDocuments]=useState<Record<string,string>>({});
+  const [documentDialog,setDocumentDialog]=useState<{job:CareerApplication;documentId:string;kind:"resume"|"cover"}>();
   const savedCopyPreference = batchMode
     ? batchAutoWorkflowAfterCopy
     : !!profiles[0]?.autoWorkflowAfterCopy;
@@ -168,6 +171,33 @@ export function SheetJobs({
       : !searchAcrossDates && date
         ? actionRows.map((a) => a.id)
         : [];
+  const visibleDocuments=JSON.stringify(visible.map(job=>[job.profileId,job.id,job.updatedAt]));
+  const completedDocumentTasks=tasks.filter(task=>task.action==="tailor"&&task.state!=="Running"&&task.state!=="Queued").length;
+  useEffect(()=>{
+    let active=true;
+    const groups=new Map<string,string[]>();
+    for(const [profile,id] of JSON.parse(visibleDocuments) as [string,string,number][]){
+      const ids=groups.get(profile)??[];
+      ids.push(id);
+      groups.set(profile,ids);
+    }
+    void Promise.all([...groups].map(([profile,ids])=>
+      window.desktop.careerGeneratedDocuments(profile,ids).catch(()=>[])
+    )).then(results=>{
+      if(!active)return;
+      const latest:Record<string,string>={};
+      for(const item of results.flat())latest[item.applicationId]??=item.id;
+      setGeneratedDocuments(latest);
+    });
+    return ()=>{active=false;};
+  },[visibleDocuments,completedDocumentTasks]);
+  const documentButton=(job:CareerApplication,kind:"resume"|"cover")=>{
+    const documentId=generatedDocuments[job.id];
+    const label=kind==="resume"?"Resume":"Cover letter",url=kind==="resume"?job.resumeUrl:job.coverUrl;
+    if(documentId)return <button className="job-document-button" onClick={()=>setDocumentDialog({job,documentId,kind})}>View {label.toLowerCase()}</button>;
+    if(/^(https:|file:)/.test(url))return <button className="job-document-button" onClick={()=>void perform("",()=>window.desktop.careerOpenUrl(url))}>Open {label.toLowerCase()} link</button>;
+    return null;
+  };
   useEffect(() => {
     const ids = new Set(applications.map((app) => app.id));
     setSearchResult((previous) =>
@@ -548,7 +578,7 @@ export function SheetJobs({
             <label className="native-check">
               <input type="checkbox" disabled={!jobOptions.ready} checked={fillDocumentContents}
                 onChange={e => jobOptions.update("fillDocumentContents", e.target.checked)} />
-              Fill resume & cover letter contents during workflow
+              Copy generated document text to Sheets during workflow
             </label>
           </div>
           {formattingPending && (
@@ -585,8 +615,8 @@ export function SheetJobs({
               Generate resumes & covers
             </button>
             <button disabled={busy || hasActive || !selection.length} onClick={() => start("contents")}
-              title="Fill Resume Content and CoverLetter Content with readable text from saved documents">
-              Fill resume & cover letter contents
+              title="Copy saved resume and cover letter text into the Resume Content and CoverLetter Content columns in Google Sheets.">
+              Copy document text to Sheets
             </button>
             <button
               className="primary career-workflow-primary"
@@ -1225,33 +1255,8 @@ export function SheetJobs({
                             </small>
                           )}
                         </td>
-                        <td>
-                          {a.resumeUrl &&
-                            /^(https:|file:)/.test(a.resumeUrl) && (
-                              <button
-                                onClick={() =>
-                                  void perform("", () =>
-                                    window.desktop.careerOpenUrl(a.resumeUrl),
-                                  )
-                                }
-                              >
-                                Open resume
-                              </button>
-                            )}
-                        </td>
-                        <td>
-                          {a.coverUrl && /^(https:|file:)/.test(a.coverUrl) && (
-                            <button
-                              onClick={() =>
-                                void perform("", () =>
-                                  window.desktop.careerOpenUrl(a.coverUrl),
-                                )
-                              }
-                            >
-                              Open cover
-                            </button>
-                          )}
-                        </td>
+                        <td>{documentButton(a,"resume")}</td>
+                        <td>{documentButton(a,"cover")}</td>
                       </tr>
                     ))}
                 </tbody>
@@ -1281,6 +1286,7 @@ export function SheetJobs({
           </button>
         )}
       </section>
+      {documentDialog&&<GeneratedDocumentDialog key={documentDialog.documentId} job={documentDialog.job} documentId={documentDialog.documentId} initialKind={documentDialog.kind} onClose={()=>setDocumentDialog(undefined)}/>}
       {callJob && <CallDialog title={callJob.company} subtitle={callJob.title} onClose={() => void closeCallHistory()} wide><div className="call-dialog-body"><CallCalendar profiles={profiles} job={callJob}/></div></CallDialog>}
       {editing && (
         <div className="modal-backdrop">

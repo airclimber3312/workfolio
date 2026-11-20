@@ -19,18 +19,18 @@ export function BidProofPanel({profile,busy,perform,defaultModel}:{profile:Caree
   };
   return <Card title="Bid proof review" description="Find saved application pages for jobs marked Applied on the selected date.">
     <div className="bid-proof-form">
-      <label>Proof root folder<div className="input-button"><input readOnly value={folder} placeholder="Choose the profile's screenshots folder"/><button disabled={busy} onClick={()=>void perform('',async()=>{
+      <label>Screenshots folder<div className="input-button"><input readOnly value={folder} placeholder="Choose a folder"/><button disabled={busy} onClick={()=>void perform('',async()=>{
         const chosen=await window.desktop.careerBidProofFolder(profile.id);
         if(chosen)setFolder(chosen);
       })}>Browse</button></div></label>
-      <label>Batch folder name<input value={template} maxLength={120} onChange={event=>setTemplate(event.target.value)}/>
-        <small>Variables include {'{month}'}, {'{date}'}, {'{year}'}, {'{MM}'}, {'{DD}'}, and {'{iso}'}.</small>
+      <label>Dated subfolder pattern<input value={template} maxLength={120} onChange={event=>setTemplate(event.target.value)}/>
+        <small>Available variables {'{month}'}, {'{date}'}, {'{year}'}, {'{MM}'}, {'{DD}'}, and {'{iso}'}.</small>
       </label>
       <label>Batch date<input type="date" value={date} onChange={event=>setDate(event.target.value)}/></label>
     </div>
     <div className="button-row">
-      <button disabled={busy||!template.trim()} onClick={()=>void perform('Bid proof folder pattern saved.',()=>window.desktop.careerBidProofSave(profile.id,template))}>Save folder pattern</button>
-      <button className="primary" disabled={busy||!date||!folder||!template.trim()} onClick={()=>void perform('Bid proof inventory refreshed.',refresh)}>Find proof for Applied jobs</button>
+      <button disabled={busy||!template.trim()} onClick={()=>void perform('Bid proof folder pattern saved.',()=>window.desktop.careerBidProofSave(profile.id,template))} title="Save this pattern for future bid-proof checks">Save pattern</button>
+      <button className="primary" disabled={busy||!date||!folder||!template.trim()} onClick={()=>void perform('Bid proof inventory refreshed.',refresh)}>Find saved proof</button>
     </div>
     {inventory&&<section className="bid-proof-results">
       <h3>Applied jobs</h3>

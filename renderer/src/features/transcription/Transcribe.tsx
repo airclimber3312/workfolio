@@ -1,3 +1,4 @@
+import {SpeakerCountInput} from './SpeakerCountInput';
 import {useModelAvailability} from '../models/ModelAvailability';
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, FileAudio, FileVideo, Download, FolderOpen, Plus, Upload, X, Play } from 'lucide-react';
@@ -71,9 +72,10 @@ export function Transcribe({state, openJobs}: {state: DesktopState; openJobs: ()
               </div>
             </div>
             <div className="file-speaker-controls">
-              <label>Speaker count<input aria-label={'Speaker count for '+file.name} type="number" min={1} max={100} step={1}
-                placeholder={overridden?'Auto':settings.exactSpeakers?.toString()||'Default'} value={count??''}
-                onChange={event=>setSpeakerOverrides(previous=>({...previous,[file.path]:event.target.value===''?null:Number(event.target.value)}))}/></label>
+              <span>Speaker count</span>
+              <SpeakerCountInput label={'Speaker count for '+file.name} placeholder={overridden?'Auto':settings.exactSpeakers?.toString()||'Default'}
+                value={count==null?'':String(count)} defaultCount={overridden?0:settings.exactSpeakers??0}
+                onChange={value=>setSpeakerOverrides(previous=>({...previous,[file.path]:value===''?null:Number(value)}))}/>
               <button aria-pressed={overridden&&count===null} onClick={()=>setSpeakerOverrides(previous=>({...previous,[file.path]:null}))}>Auto detect</button>
               <button disabled={!overridden} onClick={()=>setSpeakerOverrides(({[file.path]:_removed,...remaining})=>remaining)}>Use defaults</button>
             </div>

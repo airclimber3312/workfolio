@@ -45,7 +45,7 @@ it('saves final streaming captions only in SQLite and retains them after media d
   const r=await handlers.get('recording:begin')!({name:'Meeting',screen:false,microphone:true,systemAudio:false,sourceAudio:false,transcribe:true,notes:true});
   handlers.get('recording:append')!(r.id,new Uint8Array([1,2,3]));
   await handlers.get('recording:finish')!(r.id);
-  expect(notesRequest).toHaveBeenCalledWith('makeNotes',expect.objectContaining({instruction:'Highlight decisions and owners.'}));
+  expect(notesRequest).toHaveBeenCalledWith('makeNotes',expect.objectContaining({instruction:expect.stringContaining('Highlight decisions and owners.')}));
   expect(fs.existsSync(r.path.replace('.webm','.transcript.txt'))).toBe(false);
   expect(db.list<any>('recordings')[0].segments[0].text).toBe('Private saved speech');
   handlers.get('recording:tags')!(r.id,['work']);

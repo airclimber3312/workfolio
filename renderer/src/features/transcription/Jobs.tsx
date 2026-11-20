@@ -1,6 +1,7 @@
 import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
 import { usePageSize } from "../../hooks/usePageSize";
+import {SpeakerCountInput,validSpeakerCount} from './SpeakerCountInput';
 import {JobNameEditor} from './JobNameEditor';
 import {AnimatedCollapse} from '../../components/AnimatedCollapse';
 import {DateFilter} from '../../components/DateFilter';
@@ -19,7 +20,17 @@ export function Jobs({state, openTranscript, visible=true}: {state: DesktopState
  const [date,setDate]=useState('');
   const [now,setNow]=useState(Date.now()),[query,setQuery]=useState(''),[filter,setFilter]=useState<HistoryFilter>('all'),[sort,setSort]=useState<HistorySort>('recent'),[page,setPage]=useState(1),[size,setSize]=usePageSize('jobs'),[expanded,setExpanded]=useState('');
   const [deleting,setDeleting]=useState<Job>(),[clearing,setClearing]=useState<Job[]>(),[checked,setChecked]=useState<string[]>([]),[bulk,setBulk]=useState<Job[]>();
-  const [diarization,setDiarization]=useState<Job>(),[count,setCount]=useState('');
+  const [speakerCounts,setSpeakerCounts]=useState<Record<string,string>>({});
+  const [retrying,setRetrying]=useState<string>();
+  const retrySpeakers=async(job:Job,count:string)=>{
+    setRetrying(job.id);
+    try{
+      await state.run(async()=>{
+        await window.desktop.jobAction(job.id,'retryDiarization',{...job.settings,diarize:true,diarizationModel:state.settings.diarizationModel,minSpeakers:null,maxSpeakers:null,exactSpeakers:count?Number(count):null});
+        setSpeakerCounts(({[job.id]:_used,...remaining})=>remaining);
+      });
+    }finally{setRetrying(undefined);}
+  };
   const search=useDebouncedValue(query);
   const jobs=state.jobs;
   const completed=jobs.filter(j=>j.state==='Completed').length;
@@ -35,16 +46,21 @@ export function Jobs({state, openTranscript, visible=true}: {state: DesktopState
       <div className="jobs-list">{history.items.map(job => {
         const active = isProcessing(job);
         const open=expanded===job.id;
+        const speakerCount=speakerCounts[job.id]??String(job.settings.exactSpeakers??'');
         const elapsed = job.startedAt ? ((job.endedAt || now)-job.startedAt)/1000 : 0;
         return <article key={job.id} className="job-card compact-job"><div className="job-summary"><input type="checkbox" aria-label={'Select job '+(job.title||job.media.name)} checked={checked.includes(job.id)} disabled={active||job.state==='Queued'} onChange={event=>setChecked(previous=>event.target.checked?[...previous,job.id]:previous.filter(id=>id!==job.id))}/><button className="job-expand" aria-label={`${open?'Collapse':'Expand'} job ${(job.title||job.media.name)}`} aria-expanded={open} aria-controls={`job-${job.id}`} onClick={()=>setExpanded(previous=>previous===job.id?'':job.id)}><ChevronDown size={16}/><span><b title={job.media.path}>{(job.title||job.media.name)}</b><small>{new Date(job.createdAt).toLocaleString('en-US')} &middot; {duration(job.media.duration)} &middot; {job.settings.model}</small><TagChips tags={job.tags}/></span></button><span className={`badge state-${job.state.toLowerCase()}`}>{job.state}</span>{isCompletedTranscript(job)&&<button className="job-review" aria-label={`Review transcript ${(job.title||job.media.name)}`} onClick={()=>openTranscript(job.id)}><FileText size={14}/>Review transcript</button>}</div>
           {active&&<div className="progress-row"><progress aria-label={`Progress ${(job.title||job.media.name)}`} value={job.progress} max={1}/><span>{Math.round(job.progress*100)}%</span></div>}
           {(active||job.state==='Failed')&&<div className="job-message"><span className={job.error?'warning-text':''}>{job.message||job.error}</span></div>}
+          {job.cacheKey&&!active&&job.state!=='Queued'&&<div className="job-speaker-controls">
+            <span>Speaker count</span>
+            <SpeakerCountInput label={'Speaker count for '+(job.title||job.media.name)} value={speakerCount} onChange={value=>setSpeakerCounts(previous=>({...previous,[job.id]:value}))}/>
+            <button className="speaker-retry" disabled={!!retrying||!validSpeakerCount(speakerCount)} onClick={()=>void retrySpeakers(job,speakerCount)}><RotateCcw size={14}/>Redo speakers</button>
+          </div>}
           <AnimatedCollapse id={`job-${job.id}`} open={open}><div className="job-details"><JobNameEditor job={job} state={state}/><TagEditor label="Transcript tags" knownTags={state.jobs.flatMap(j=>j.tags||[])} tags={job.tags} onSave={tags=>window.desktop.setJobTags(job.id,tags)}/><div className="job-message"><span>{job.message}</span><small>Elapsed {duration(elapsed)} &middot; {job.settings.device} &middot; {job.settings.diarize?'Speaker detection on':'No speaker detection'}</small></div><small className="path-text">{job.settings.outputDirectory}</small>
           <div className="button-row">
             {isCompletedTranscript(job)&&<button onClick={()=>openTranscript(job.id,true)}><Sparkles size={14}/>Take AI notes</button>}
             {(active || job.state === 'Queued') && <button onClick={() => void state.run(() => window.desktop.jobAction(job.id,'cancel'))}><X size={14}/>Cancel</button>}
             {!active && job.state !== 'Queued' && <button onClick={() => void state.run(() => window.desktop.jobAction(job.id,'retry'))}><RotateCcw size={14}/>Retry job</button>}
-            {job.cacheKey && !active && job.state !== 'Queued' && <><button onClick={() => {setDiarization(job);setCount(String(job.settings.exactSpeakers??''));}}><RotateCcw size={14}/>Retry diarization</button></>}
             <button title="Open output folder" onClick={() => void state.run(() => window.desktop.openPath(job.settings.outputDirectory,'folder'))}><FolderOpen size={14}/>Output folder</button>
             {!active && job.state!=='Queued' && <button className="icon-button" title="Remove job" onClick={() => setDeleting(job)}><Trash2 size={14}/></button>}
           </div>
@@ -54,8 +70,5 @@ export function Jobs({state, openTranscript, visible=true}: {state: DesktopState
       })}</div>
     <div className="history-pagination"><small role="status">{history.total?`${(history.page-1)*size+1}-${Math.min(history.page*size,history.total)} of ${history.total} jobs`:'0 jobs'}{query||filter!=='all'?` (of ${jobs.length} total)`:''}</small><label>Rows<select aria-label="Jobs per page" value={size} onChange={e=>{setSize(Number(e.target.value));setPage(1);}}>{[20,50,100].map(value=><option key={value} value={value}>{value}</option>)}</select></label><button aria-label="Previous history page" disabled={history.page<=1} onClick={()=>setPage(history.page-1)}>Previous</button><span>Page {history.page} of {history.pages}</span><button aria-label="Next history page" disabled={history.page>=history.pages} onClick={()=>setPage(history.page+1)}>Next</button></div>
     </Card>
-    {diarization&&<div className="modal-backdrop"><div className="modal diarization-modal" role="dialog" aria-modal="true" aria-label="Retry diarization"><h2>Retry diarization</h2><p>{diarization.title||diarization.media.name}</p><label>Exact speaker count<input autoFocus aria-label="Exact speaker count for this job" type="number" min={1} max={100} step={1} placeholder="Auto" value={count} onChange={event=>setCount(event.target.value)}/></label><div className="button-row"><button onClick={()=>setDiarization(undefined)}>Cancel</button><button className="primary" disabled={!!count&&(!/^\d+$/.test(count)||Number(count)<1||Number(count)>100)} onClick={()=>void state.run(async()=>{
-      await window.desktop.jobAction(diarization.id,'retryDiarization',{...diarization.settings,diarize:true,diarizationModel:state.settings.diarizationModel,minSpeakers:null,maxSpeakers:null,exactSpeakers:count?Number(count):null});
-      setDiarization(undefined);
-    })}>Retry diarization</button></div></div></div>}{bulk&&<DeleteTranscript jobs={bulk} state={state} onClose={()=>{setBulk(undefined);setChecked([]);}}/>}{clearing&&<DeleteTranscript scope="completed" jobs={clearing} state={state} onClose={()=>setClearing(undefined)}/>}{deleting&&<DeleteTranscript job={deleting} state={state} onClose={()=>setDeleting(undefined)}/>}</>;
+{bulk&&<DeleteTranscript jobs={bulk} state={state} onClose={()=>{setBulk(undefined);setChecked([]);}}/>}{clearing&&<DeleteTranscript scope="completed" jobs={clearing} state={state} onClose={()=>setClearing(undefined)}/>}{deleting&&<DeleteTranscript job={deleting} state={state} onClose={()=>setDeleting(undefined)}/>}</>;
 }

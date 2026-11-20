@@ -133,13 +133,40 @@ export class ProfileDocuments {
           : await fs.readFile(this.file(id, doc), "utf8"),
     };
   }
+  async generatedPdf(id: string, key: string, kind: "resume" | "cover") {
+    const field=kind==="resume"?"resumePath":"coverPath";
+    const row=this.repo.db.connection.prepare(`
+      SELECT json_extract(d.data, '$.${field}') AS file, json_extract(p.data, '$.outputFolder') AS folder
+      FROM career_documents d JOIN career_profiles p ON p.id=d.profile_id WHERE d.profile_id=? AND d.id=?
+    `).get(id,key);
+    if(typeof row?.file!=="string"||typeof row.folder!=="string"||!path.isAbsolute(row.file)||!path.isAbsolute(row.folder)||path.extname(row.file).toLowerCase()!==".pdf")return;
+    try {
+      const [file,folder]=await Promise.all([fs.realpath(row.file),fs.realpath(row.folder)]);
+      const relative=path.relative(folder,file);
+      if(!relative||relative===".."||relative.startsWith(".."+path.sep)||path.isAbsolute(relative))return;
+      if(!(await fs.stat(file)).isFile())return;
+      const handle=await fs.open(file,"r");
+      try {
+        const header=Buffer.alloc(5);
+        await handle.read(header,0,header.length,0);
+        if(header.toString()==="%PDF-")return file;
+      }finally{await handle.close();}
+    }catch{/* Unavailable PDFs fall back to the saved HTML. */}
+  }
   async response(request: Request) {
     try {
       if (!["GET", "HEAD"].includes(request.method))
         return new Response(null, { status: 405 });
-      const url = new URL(request.url),
-        id = z.string().uuid().parse(url.hostname),
-        key = z.string().uuid().parse(url.pathname.slice(1));
+      const url=new URL(request.url);
+      const id=z.string().uuid().parse(url.hostname);
+      const [key,kind,...extra]=url.pathname.slice(1).split("/");
+      z.string().uuid().parse(key);
+      if(extra.length)return new Response(null,{status:404});
+      if(kind==="resume"||kind==="cover"){
+        const file=await this.generatedPdf(id,key,kind);
+        return file?await this.pdfResponse(request,file,kind+".pdf"):new Response(null,{status:404});
+      }
+      if(kind!==undefined)return new Response(null,{status:404});
       // Protocol reads need only the matching PDF metadata, never legacy HTML migration or a whole profile payload.
       const row = this.repo.db.connection
         .prepare(
@@ -150,14 +177,19 @@ export class ProfileDocuments {
         ? (JSON.parse(String(row.data)) as ProfileDocument)
         : undefined;
       if (!doc) return new Response(null, { status: 404 });
-      const file = this.file(id, doc),
-        size = (await fs.stat(file)).size;
+      return await this.pdfResponse(request,this.file(id,doc),"profile.pdf");
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+  }
+  private async pdfResponse(request:Request,file:string,name:string) {
+      const size=(await fs.stat(file)).size;
       let start = 0,
         end = size - 1,
         status = 200;
       const headers: Record<string, string> = {
         "Content-Type": "application/pdf",
-        "Content-Disposition": "inline; filename=profile.pdf",
+        "Content-Disposition": "inline; filename="+name,
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
@@ -195,9 +227,6 @@ export class ProfileDocuments {
               createReadStream(file, { start, end }),
             ) as ReadableStream<Uint8Array>);
       return new Response(body, { status, headers });
-    } catch {
-      return new Response(null, { status: 404 });
-    }
   }
   async download(id: string, document: string, destination: string) {
     const doc = (await this.list(id)).find((item) => item.id === document);

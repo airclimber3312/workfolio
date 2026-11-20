@@ -645,21 +645,27 @@ export function registerCareer(
       return repo.profile(p.id);
     });
   });
-  handle("career:generated-documents",value=>{
+  handle("career:generated-documents",(value,applications)=>{
     const id=uuid.parse(value);
     repo.profile(id);
+    const ids=z.array(uuid).max(100).optional().parse(applications);
+    if(ids?.length===0)return [];
     return db.connection.prepare(`
-      SELECT d.id, json_extract(a.data,'$.title') AS title, json_extract(a.data,'$.company') AS company,
+      SELECT d.id, d.application_id AS applicationId, json_extract(a.data,'$.title') AS title, json_extract(a.data,'$.company') AS company,
         json_extract(a.data,'$.date') AS date, json_extract(d.data,'$.createdAt') AS createdAt
       FROM career_documents d JOIN career_applications a ON a.id=d.application_id
-      WHERE d.profile_id=? ORDER BY createdAt DESC
-    `).all(id);
+      WHERE d.profile_id=? ${ids?`AND d.application_id IN (${ids.map(()=>"?").join(",")})`:""}
+      ORDER BY createdAt DESC, d.rowid DESC
+    `).all(id,...(ids??[]));
   });
-  handle("career:generated-preview",(value,document)=>{
+  handle("career:generated-preview",async(value,document)=>{
     const id=uuid.parse(value),record=repo.document(uuid.parse(document));
     if(record.profileId!==id)throw new Error("Document does not belong to this profile.");
     const application=repo.application(id,record.applicationId);
-    return {resumeHtml:record.resumeHtml,coverHtml:record.coverHtml,description:application.description};
+    const [resume,cover]=await Promise.all([profileDocuments.generatedPdf(id,record.id,"resume"),profileDocuments.generatedPdf(id,record.id,"cover")]);
+    const url=`profiledoc://${id}/${record.id}/`;
+    return {resumeHtml:record.resumeHtml,coverHtml:record.coverHtml,description:application.description,
+      resumePdfUrl:resume?url+"resume":undefined,coverPdfUrl:cover?url+"cover":undefined};
   });
   handle("career:profile-documents:list", (id) =>
     locked(uuid.parse(id), () => profileDocuments.list(uuid.parse(id))),
