@@ -42,9 +42,12 @@ if(profileOverride){
 let window: BrowserWindow | undefined;
 let shuttingDown = false;
 let singleInstance=app.requestSingleInstanceLock();
-if(singleInstance&&workspacePaths&&workspacePaths.root===workspacePaths.legacy&&moveLegacyWorkspace(workspacePaths.legacy,workspacePaths.current)){
+if(singleInstance&&workspacePaths&&workspacePaths.root===workspacePaths.legacy){
+  // Chromium holds a file in userData while the singleton lock is held on Windows.
   app.releaseSingleInstanceLock();
-  app.setPath('userData',workspacePaths.current);
+  moveLegacyWorkspace(workspacePaths.legacy,workspacePaths.current);
+  const {root}=defaultWorkspacePaths(path.dirname(workspacePaths.current));
+  app.setPath('userData',root);
   singleInstance=app.requestSingleInstanceLock();
 }
 if (!singleInstance) app.quit();
