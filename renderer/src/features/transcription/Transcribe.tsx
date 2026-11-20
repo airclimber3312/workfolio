@@ -1,6 +1,6 @@
 import {useModelAvailability} from '../models/ModelAvailability';
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, FileAudio, FolderOpen, Plus, Upload, X, Play } from 'lucide-react';
+import { ArrowDown, ArrowUp, FileAudio, FileVideo, Download, FolderOpen, Plus, Upload, X, Play } from 'lucide-react';
 import { settingsSchema, type MediaFile } from '../../../../shared/schema';
 import type { DesktopState } from '../../hooks/useDesktop';
 import { Card, bytes, duration } from '../../components/Controls';
@@ -41,15 +41,45 @@ export function Transcribe({state, openJobs}: {state: DesktopState; openJobs: ()
   };
   const active = state.jobs.find(j => ['Preparing','Transcribing','Aligning','Diarizing','Exporting'].includes(j.state));
   return <>
-    <Card title="Your files" description="Audio or video. Everything is processed on your computer." actions={<button disabled={!files.length} onClick={() => {setFiles([]);setSpeakerOverrides({});}}>Clear all</button>}>
+    <Card title="Your files" description="Add audio or video to transcribe. You can also save the audio track from any added video." actions={<button disabled={!files.length} onClick={() => {setFiles([]);setSpeakerOverrides({});}}>Clear all</button>}>
       <div className={`drop-zone ${dragging ? 'dragging' : ''}`} onDragOver={e => {e.preventDefault(); setDragging(true);}} onDragLeave={() => setDragging(false)} onDrop={e => {e.preventDefault(); setDragging(false); const paths = [...e.dataTransfer.files].map(file => window.desktop?.droppedPath(file)).filter(Boolean); if (paths.length) void add(() => window.desktop.addFiles(paths));}}>
         <div className="drop-icon"><Upload size={24}/></div><h3>Drop audio or video here</h3><p>Any media format that FFmpeg can decode</p><button className="primary" disabled={adding || !state.loaded} onClick={() => void add(() => window.desktop.selectFiles())}><Plus size={16}/>{adding ? 'Inspecting files…' : 'Select Files'}</button>
       </div>
-      {hasVideo&&<div className="media-format"><label>Extract audio as <select value={audioFormat} disabled={!!converting} onChange={event=>setAudioFormat(event.target.value as typeof audioFormat)}>{['mp3','m4a','wav','flac'].map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label></div>}
-      {files.length > 0 && <div className="file-list">{files.map((file,index) => <div className="file-row" key={file.path}><FileAudio size={22} className="accent"/><div className="file-details"><b>{file.name}</b><small title={file.path}>{file.path}</small><span>{duration(file.duration)} · {bytes(file.size)} · {file.mediaType} · {file.audioCodec}{file.videoCodec && ` / ${file.videoCodec}`}{file.resolution && ` · ${file.resolution}`}</span></div><details className="file-speaker-options"><summary>{Object.hasOwn(speakerOverrides,file.path)?(speakerOverrides[file.path]??'Auto')+' speakers':'Speakers'}</summary>
-        <label>Exact count<input aria-label={'Speaker count for '+file.name} type="number" min={1} max={100} step={1} placeholder={Object.hasOwn(speakerOverrides,file.path)?'Auto':settings.exactSpeakers?.toString()||'Auto'} value={speakerOverrides[file.path]??''} onChange={event=>setSpeakerOverrides(previous=>({...previous,[file.path]:event.target.value===''?null:Number(event.target.value)}))}/></label>
-        <div className="button-row"><button onClick={()=>setSpeakerOverrides(previous=>({...previous,[file.path]:null}))}>Auto detect</button><button onClick={()=>setSpeakerOverrides(({[file.path]:_removed,...remaining})=>remaining)}>Use defaults</button></div>
-      </details>{file.mediaType==='video'&&<button disabled={!!converting} onClick={()=>void extract(file)}>{converting===file.path?'Extracting audio...':'Extract audio'}</button>}<button className="icon-button" title="Move up" disabled={index === 0} onClick={() => move(index,-1)}><ArrowUp size={16}/></button><button className="icon-button" title="Move down" disabled={index === files.length-1} onClick={() => move(index,1)}><ArrowDown size={16}/></button><button className="icon-button" title="Remove file" onClick={() => {setFiles(previous => previous.filter(f => f.path !== file.path));setSpeakerOverrides(({[file.path]:_removed,...remaining})=>remaining);}}><X size={16}/></button></div>)}</div>}
+      {!!files.length&&<div className="file-list">
+        {hasVideo&&<div className="media-format"><label>Audio export format<select value={audioFormat} disabled={!!converting} onChange={event=>setAudioFormat(event.target.value as typeof audioFormat)}>
+          {['mp3','m4a','wav','flac'].map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}
+        </select></label></div>}
+        {files.map((file,index)=>{
+          const overridden=Object.hasOwn(speakerOverrides,file.path), count=speakerOverrides[file.path];
+          const MediaIcon=file.mediaType==='video'?FileVideo:FileAudio;
+          return <div className="transcribe-file" key={file.path}>
+            <div className="file-row">
+              <MediaIcon size={22} className="accent"/>
+              <div className="file-details">
+                <b>{file.name}</b>
+                <small title={file.path}>{file.path}</small>
+                <span>{duration(file.duration)} / {bytes(file.size)} / {file.mediaType} / {file.audioCodec}{file.videoCodec&&` / ${file.videoCodec}`}{file.resolution&&` / ${file.resolution}`}</span>
+              </div>
+              {file.mediaType==='video'&&<button disabled={!!converting} onClick={()=>void extract(file)}><Download size={15}/>{converting===file.path?'Extracting audio...':'Extract audio'}</button>}
+              <div className="media-order">
+                <button className="icon-button" title="Move up" aria-label={'Move '+file.name+' up'} disabled={index===0} onClick={()=>move(index,-1)}><ArrowUp size={16}/></button>
+                <button className="icon-button" title="Move down" aria-label={'Move '+file.name+' down'} disabled={index===files.length-1} onClick={()=>move(index,1)}><ArrowDown size={16}/></button>
+                <button className="icon-button" title="Remove file" aria-label={'Remove '+file.name} onClick={()=>{
+                  setFiles(previous=>previous.filter(item=>item.path!==file.path));
+                  setSpeakerOverrides(({[file.path]:_removed,...remaining})=>remaining);
+                }}><X size={16}/></button>
+              </div>
+            </div>
+            <div className="file-speaker-controls">
+              <label>Speaker count<input aria-label={'Speaker count for '+file.name} type="number" min={1} max={100} step={1}
+                placeholder={overridden?'Auto':settings.exactSpeakers?.toString()||'Default'} value={count??''}
+                onChange={event=>setSpeakerOverrides(previous=>({...previous,[file.path]:event.target.value===''?null:Number(event.target.value)}))}/></label>
+              <button aria-pressed={overridden&&count===null} onClick={()=>setSpeakerOverrides(previous=>({...previous,[file.path]:null}))}>Auto detect</button>
+              <button disabled={!overridden} onClick={()=>setSpeakerOverrides(({[file.path]:_removed,...remaining})=>remaining)}>Use defaults</button>
+            </div>
+          </div>;
+        })}
+      </div>}
       {settings.exportAfterTranscription&&<div className="folder-row"><FolderOpen size={18}/><div><small>OUTPUT FOLDER</small><span title={settings.outputDirectory}>{settings.outputDirectory || 'Choose where to save transcripts'}</span></div><button onClick={() => void run(async () => {const directory = await window.desktop.selectDirectory(); if(directory) state.setSettings(previous => ({...previous,outputDirectory:directory}));})}>Choose folder</button></div>}
     </Card>
     <div className="start-bar"><div><b>{files.length} {files.length === 1 ? 'file' : 'files'} ready</b><small>{duration(files.reduce((total,file) => total+file.duration,0))} total · {settings.exportAfterTranscription?(settings.outputFormats.map(f => f.toUpperCase()).join(', ') || 'Choose output formats'):'In-app transcript only'}</small></div><button className="primary big" disabled={!!blockedReason || starting} aria-describedby={blockedReason ? 'transcribe-blocked-reason' : undefined} onClick={() => void start()}><Play size={18}/>{starting ? 'Starting...' : 'Transcribe'}</button></div>

@@ -107,10 +107,10 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           </button>
         ))}
       </nav>
-      <div hidden={tab !== "Google"}>
+      <div className="settings-panel-stack" hidden={tab !== "Google"}>
         <GoogleSettings state={state} />
       </div>
-      <div hidden={tab !== "General"}>
+      <div className="settings-panel-stack" hidden={tab !== "General"}>
         <WorkspaceNavigationSettings pages={pages} shortcuts={shortcuts} onChange={onShortcutsChange}/>
         <Card title="General">
           <div className="form-grid">
@@ -170,7 +170,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
         </Card>
       </div>
       {tab === "AI" && <div className="settings-panel-stack">
-        <Card title="Default note model"><div className="form-grid two-columns">
+        <Card title="Default note model"><div className="settings-model-fields">
             <NoteModelPicker
               value={s.notesModel}
               onChange={(value) =>
@@ -197,10 +197,10 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
             </Field>
         </div></Card>
         <CareerModelSettings state={state}/>
-        <NoteProviderSettings run={state.run} notice={state.setNotice} />
+        <NoteProviderSettings state={state}/>
         <NotePromptSettings state={state}/>
       </div>}
-      <div hidden={tab !== "Transcription"}>
+      <div className="settings-panel-stack" hidden={tab !== "Transcription"}>
         <Card
           title="Integrations · Hugging Face"
           description="Your token is encrypted with the operating system credential store. It is excluded from logs and settings exports."
@@ -265,7 +265,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           </div>
         </Card>
       </div>
-      <div hidden={tab !== "Recording"}>
+      <div className="settings-panel-stack" hidden={tab !== "Recording"}>
         <Card
           title="Recording & streaming"
           description="Free local caption models, with clear streaming and phrase-caption capabilities."
@@ -401,7 +401,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           </p>
         </Card>
       </div>
-      <div hidden={tab !== "Transcription"}>
+      <div className="settings-panel-stack" hidden={tab !== "Transcription"}>
         <TranscriptionConfig {...props} />
         <Card
           title="GPU / Performance"
@@ -418,7 +418,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
         <DiarizationConfig {...props} tokenConfigured={state.tokenConfigured} />
         <OutputConfig {...props} />
       </div>
-      <div hidden={tab !== "Recording"}>
+      <div className="settings-panel-stack" hidden={tab !== "Recording"}>
         <Card
           title="Transcript playback"
           description="Start with a compact player; expand or use fullscreen when needed."
@@ -472,7 +472,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           </p>
         </Card>
       </div>
-      <div hidden={tab !== "Storage"}>
+      <div className="settings-panel-stack" hidden={tab !== "Storage"}>
         <Card
           title="Backup & restore"
           description="Back up the full workspace, career data and documents, or the call calendar on its own. Models and API credentials are managed separately."
@@ -537,7 +537,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           </button>
         </Card>
       </div>
-      <div hidden={tab !== "Advanced"}>
+      <div className="settings-panel-stack" hidden={tab !== "Advanced"}>
         <Card
           title="Canary-Qwen runtime"
           description="Optional English-only offline model. Its separate NeMo environment keeps the built-in transcription runtime intact. Setup instructions: docs/speech-models.md."

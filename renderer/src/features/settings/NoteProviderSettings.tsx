@@ -1,34 +1,25 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import type { DesktopState } from "../../hooks/useDesktop";
 export function NoteProviderSettings({
-  run,
-  notice,
+  state,
 }: {
-  run: (fn: () => Promise<unknown>) => unknown;
-  notice: (message: string) => void;
+  state: DesktopState;
 }) {
-  const [status, setStatus] = useState<
-      { provider: string; configured: boolean }[]
-    >([]),
-    [keys, setKeys] = useState<Record<string, string>>({}),
+  const status=state.providerStatus??[];
+  const [keys, setKeys] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState("");
-  useEffect(() => {
-    void window.desktop
-      .noteProviders()
-      .then(setStatus)
-      .catch(() => {});
-  }, []);
   const save = (provider: string, remove = false) => {
     setBusy(provider);
-    void run(async () => {
+    void state.run(async () => {
       try {
-        setStatus(
+        state.setProviderStatus(
           await window.desktop.saveNoteProvider({
             provider,
             ...(remove ? { remove: true } : { key: keys[provider] }),
           }),
         );
         setKeys((previous) => ({ ...previous, [provider]: "" }));
-        notice(provider + " credential " + (remove ? "removed." : "saved."));
+        state.setNotice(provider + " credential " + (remove ? "removed." : "saved."));
       } finally {
         setBusy("");
       }

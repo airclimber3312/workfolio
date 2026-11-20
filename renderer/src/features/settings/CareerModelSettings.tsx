@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Card} from '../../components/Controls';
+import {Card,Field} from '../../components/Controls';
 import type {DesktopState} from '../../hooks/useDesktop';
 import {NoteModelPicker} from '../notes/NoteModelPicker';
 import {careerModelSelection} from '../../../../shared/noteProviders';
@@ -17,9 +17,9 @@ export function CareerModelSettings({state}:{state:DesktopState}) {
     return ()=>{active=false;};
   },[state.run]);
   return <Card title="Default career model" description="Profiles can override the model for salary, resume, and cover letter generation.">
-    <div className="form-grid two-columns">
+    <div className="settings-model-fields">
       <NoteModelPicker value={model} onChange={setModel} disabled={busy} label="Default career"/>
-      <label>Concurrent career tasks<input type="number" min={1} max={50} value={concurrency||''} disabled={busy} onChange={event=>setConcurrency(Number(event.target.value))}/></label>
+      <Field label="Concurrent career tasks"><input type="number" min={1} max={50} value={concurrency||''} disabled={busy} onChange={event=>setConcurrency(Number(event.target.value))}/></Field>
     </div>
     <div className="button-row"><button className="primary" disabled={busy||!Number.isInteger(concurrency)||concurrency<1||concurrency>50} onClick={()=>void state.run(async()=>{
       setBusy(true);

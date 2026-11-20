@@ -3,9 +3,13 @@ import type {Job} from '../../../../shared/schema';
 import {settingsSchema} from '../../../../shared/schema';
 import type {DesktopState} from '../../hooks/useDesktop';
 import {OutputConfig} from './Configuration';
-import {exportSettings} from './Jobs';
+function exportSettings(job: Job, state: DesktopState) {
+  const current = state.settings;
+  return {...job.settings, exportAfterTranscription:true, outputDirectory: current.outputDirectory || job.settings.outputDirectory, outputFormats: current.outputFormats, namingTemplate: current.namingTemplate, overwrite: current.overwrite, txt: current.txt, subtitles: current.subtitles, json: current.json, columns: current.columns};
+}
 
-type Props={state:DesktopState;onClose:()=>void} & ({job:Job;beforeExport:()=>Promise<void>;jobs?:never}|{jobs:Job[];job?:never;beforeExport?:never});
+
+type Props={state:DesktopState;onClose:()=>void} & ({job:Job;beforeExport:()=>Promise<void>;jobs?:never}|{jobs:Job[];job?:never;beforeExport?:()=>Promise<void>});
 
 export function ExportTranscript({job,jobs,state,beforeExport,onClose}:Props){
  const targets=jobs??[job];

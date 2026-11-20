@@ -62,6 +62,9 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   useEffect(()=>{void window.desktop.transcriptPlayback(visible&&job?{id:job.id,time}:null).catch(()=>{});},[job?.id,time,visible]);
   useEffect(()=>()=>{void window.desktop.transcriptPlayback(null).catch(()=>{});},[]);
   useEffect(()=>{let alive=true;if(job&&visible){setData(previous=>previous?{...previous,file:job.media.path}:previous);setMediaError(false);void window.desktop.mediaAvailability('job',selectedId).then(value=>{if(alive)setMissingMedia(value.message);}).catch(()=>{});}return()=>{alive=false;};},[job?.media.path,visible]);
+  const beforeExport=async(ids:string[])=>{
+    if(dirty&&ids.includes(selectedId))throw new Error('Save edits before exporting, or discard them by reopening this transcript.');
+  };
   const effective = () => data ? {...data,segments:data.segments.map((s,index)=>edits.current.has(index)?{...s,text:edits.current.get(index)!,words:undefined,confidence:undefined,avg_logprob:undefined}:s)} : undefined;
   const save = async () => { const value=effective();if(value && job) {await window.desktop.saveTranscript(job.id,value);setData(value);edits.current.clear();setDirty(false); state.setNotice('Transcript edits saved. Re-export to update output files.');} };
   const speakers = Object.keys(data?.speakers || {});
@@ -79,7 +82,7 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   const copyAll = () => state.run(async () => {const value=effective();if(value)await window.desktop.copyText(transcriptParagraphs(value.segments.map((segment,index)=>({segment,index}))).map(p=>p.map(({segment:s},i)=>`${timestamps?'('+duration(s.start)+') ':''}${showSpeakers&&i===0&&s.speaker?(value.speakers[s.speaker]||s.speaker)+': ':''}${s.text}`).join(' ')).join('\n\n')); state.setNotice('Transcript copied.');});
   const switchJob = (id: string) => { if(dirty && !window.confirm('Discard unsaved transcript edits?')) return; onSelect(id); };
   return <>
-    <div className="transcript-layout"><TranscriptJobs state={state} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}} jobs={state.jobs} selectedId={selectedId} onSelect={switchJob}/><div className="transcript-editor"><Card title={job?.title||job?.media.name||'Transcript workspace'} description="Review the text, name speakers, and export your changes." actions={job&&<button disabled={!['Completed','Failed','Cancelled'].includes(job.state)} onClick={()=>setDeleting(true)}><Trash2 size={14}/>Delete transcript</button>}>
+    <div className="transcript-layout"><TranscriptJobs state={state} beforeExport={beforeExport} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}} jobs={state.jobs} selectedId={selectedId} onSelect={switchJob}/><div className="transcript-editor"><Card title={job?.title||job?.media.name||'Transcript workspace'} description="Review the text, name speakers, and export your changes." actions={job&&<button disabled={!['Completed','Failed','Cancelled'].includes(job.state)} onClick={()=>setDeleting(true)}><Trash2 size={14}/>Delete transcript</button>}>
       {job&&<JobNameEditor job={job} state={state}/>}
       {job&&<TagEditor key={job.id} label="Transcript tags" knownTags={state.jobs.flatMap(j=>j.tags||[])} tags={job.tags} onSave={tags=>window.desktop.setJobTags(job.id,tags)}/>}
       {!data && <div className="empty-state"><FileText size={36}/><h3>{loading ? 'Loading transcript…' : 'Select a transcript to get started'}</h3><p>Only successfully completed transcripts are shown here. Running and failed jobs remain in Queue & history.</p></div>}
@@ -99,7 +102,7 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
       </>}
     </Card></div></div>
     {deleting&&job&&<DeleteTranscript job={job} state={state} onClose={()=>setDeleting(false)} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}}/>}
-    {exporting&&job&&<ExportTranscript job={job} state={state} onClose={()=>setExporting(false)} beforeExport={async()=>{if(dirty)throw new Error('Save edits before exporting, or discard them by reopening this transcript.');}}/>}
+    {exporting&&job&&<ExportTranscript job={job} state={state} onClose={()=>setExporting(false)} beforeExport={()=>beforeExport([job.id])}/>}
     {manager && data && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-label="Speaker manager"><div className="card-heading"><h2>Speaker manager</h2><button onClick={() => setManager(false)}>Done</button></div><p className="muted">Names update every matching segment. Save edits to keep changes.</p>{!speakers.length && <p>No speakers detected. Enable diarization and retry from Queue & history.</p>}{speakers.map((raw,index) => {const segments=data.segments.filter(s => s.speaker === raw);return <div className="speaker-row" key={raw}><i style={{background:colors[index%colors.length]}}/><div><b>{raw}</b><small>{segments.length} segments · {duration(segments.reduce((sum,s) => sum+s.end-s.start,0))} speaking</small></div><input aria-label={`Name for ${raw}`} value={data.speakers[raw]} onChange={e => rename(raw,e.target.value)}/></div>;})}</div></div>}
   </>;
 }

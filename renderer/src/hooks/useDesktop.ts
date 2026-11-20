@@ -21,6 +21,7 @@ export function useDesktop() {
   const [loaded, setLoaded] = useState(false);
   const [downloads,setDownloads]=useState<ModelDownload[]>([]);
   const [modelLibrary,setModelLibrary]=useState<import('../../../shared/modelLibrary').LibraryModel[]>([]);
+  const [providerStatus,setProviderStatus]=useState<Awaited<ReturnType<typeof window.desktop.noteProviders>>>();
   const [modelsReady,setModelsReady]=useState(false);
   const [modelDownloads,setModelDownloads]=useState<string[]>([]);
   const refreshModelLibrary=useCallback(async()=>{const models=await window.desktop.modelLibrary();setModelLibrary(models);setModelsReady(true);return models;},[]);
@@ -66,7 +67,13 @@ export function useDesktop() {
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
   const refreshSystem = useCallback(() => run(async () => { const result = await window.desktop.system(); setSystem(result); return result; }),[run]);
   useEffect(()=>{if(loaded)void refreshModelLibrary().catch(error=>setError((error as Error).message));},[loaded,refreshModelLibrary]);
+  useEffect(()=>{
+    if(!loaded)return;
+    let active=true;
+    void window.desktop.noteProviders().then(status=>{if(active)setProviderStatus(status);}).catch(()=>{if(active)setProviderStatus([]);});
+    return ()=>{active=false;};
+  },[loaded]);
   useEffect(() => {if(loaded) void refreshSystem();},[loaded,refreshSystem]);
-  return {backupProgress,settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, noticeId, noticeKind, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel,removeLibraryModel};
+  return {providerStatus,setProviderStatus,backupProgress,settings, setSettings, settingsStatus, jobs, logs, setLogs, system, refreshSystem, tokenConfigured, setTokenConfigured, storagePath, noticeId, noticeKind, error, setError, notice, setNotice, run, loaded,downloads,modelLibrary,modelsReady,refreshModelLibrary,modelDownloads,downloadLibraryModel,removeLibraryModel};
 }
 export type DesktopState = ReturnType<typeof useDesktop>;

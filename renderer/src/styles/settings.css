@@ -41,9 +41,31 @@
 .settings-sections button.active { background: var(--accent-dark); color: var(--accent); }
 .settings-panel-stack { gap: 14px; }
 .settings-panel-stack .card > label,
-.settings-panel-stack .form-grid > label { display: grid; gap: 7px; font-size: 12px; }
+.settings-panel-stack .form-grid > label { display: grid; align-content: start; gap: 7px; font-size: 12px; }
 .settings-panel-stack .card > label { margin-top: 14px; }
 .settings-panel-stack .card > p { margin: 4px 0 12px; }
 .account-list { max-width: 880px; }
 .account-list strong { overflow-wrap: anywhere; font-size: 13px; }
 .account-list .provider-credential-row { align-items: center; padding: 10px 12px; background: var(--input); border-radius: 9px; }
+
+.settings-panel-stack .form-grid { align-items: start; }
+.settings-model-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(170px, 1fr);
+  align-items: start;
+  gap: 14px;
+  max-width: 960px;
+}
+.settings-model-fields .note-model-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 7px 12px;
+  min-width: 0;
+}
+.settings-model-fields .note-model-picker > small { grid-column: 1 / -1; }
+.settings-model-fields .field { align-self: start; }
+.settings-model-fields input, .settings-model-fields select { min-height: 40px; height: auto; }
+@media (max-width: 900px) {
+  .settings-model-fields { grid-template-columns: 1fr; }
+}
