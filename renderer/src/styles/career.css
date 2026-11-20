@@ -283,8 +283,7 @@
 }
 .native-job-table th:nth-child(1) { width: 3%; }
 .native-job-table th:nth-child(2) { width: 7%; }
-.native-job-table th:nth-child(3) { width: 19%; }
-.native-job-table th:nth-child(4) { width: 10%; }
+.native-job-table th:nth-child(4) { width: 66px; }
 .native-job-table th:nth-child(5) { width: 12%; }
 .native-job-table th:nth-child(6) { width: 10%; }
 .native-job-table th:nth-child(7),
@@ -611,6 +610,8 @@
   font-size: 11px;
   text-overflow: ellipsis;
 }
+.native-job-table :is(th, td):nth-child(4) { padding-inline: 4px; }
+.native-job-table td:nth-child(4) .career-choice-select { padding-inline: 3px; }
 
 .career-job-salary,
 .career-job-comment {
