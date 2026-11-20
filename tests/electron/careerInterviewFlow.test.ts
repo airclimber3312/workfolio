@@ -198,3 +198,12 @@ it("provides the simplified type list and groups common legacy type spellings", 
   for (const [input, expected] of [["tech", "Technical"], ["HR interview", "HR"], ["Culture fit", "Culture"], ["Behavioural", "Culture"], ["Recruiter", "Intro"], ["Hiring manager", "HR"], ["System design", "System Design"], ["Custom round", "Custom round"]])
     expect(interviewType(input)).toBe(expected);
 });
+
+it("groups an unlinked round with a uniquely identified application for the same profile, company and role",()=>{
+  const first=call({applicationId,startsAt:"2026-11-01T16:00:00Z"});
+  const next=call({stage:"Technical"});
+  const otherRole=call({title:"Design lead",applicationId:randomUUID()});
+  expect(interviewJourneys([first,next,otherRole]).byCall.get(next.id)).toEqual([first,next]);
+  const anotherApplication=call({applicationId:randomUUID()});
+  expect(interviewJourneys([first,next,anotherApplication]).byCall.get(next.id)).toEqual([next]);
+});

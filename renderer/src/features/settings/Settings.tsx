@@ -1,7 +1,8 @@
 import "../../styles/settings.css";
 import { WorkspaceNavigationSettings, type NavigationPage } from "./WorkspaceNavigationSettings";
 import { NoteProviderSettings } from "./NoteProviderSettings";
-import { PoeSettings } from "./PoeSettings";
+import { CareerModelSettings } from "./CareerModelSettings";
+import { NotePromptSettings } from "./NotePromptSettings";
 import { RecordingFormatPicker } from "../recordings/RecordingFormatPicker";
 import { RecordingNotePrompt } from "../recordings/RecordingNotePrompt";
 import { NoteModelPicker } from "../notes/NoteModelPicker";
@@ -26,6 +27,8 @@ import {
   TranscriptionConfig,
 } from "../transcription/Configuration";
 export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state: DesktopState; pages: NavigationPage[]; shortcuts: string[]; onShortcutsChange: (values: string[]) => void }) {
+  const [backupScope,setBackupScope]=useState<"all"|"career"|"calendar">("all");
+  const [backupMedia,setBackupMedia]=useState(false);
   const [token, setToken] = useState("");
   const [tab, setTab] = useState("General");
   const [fileAction, setFileAction] = useState<"import" | "export" | "">("");
@@ -85,7 +88,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           Reset defaults
         </button>
       </div>
-      <nav className="native-profile-tabs" aria-label="Settings sections">
+      <nav className="native-profile-tabs settings-sections" aria-label="Settings sections">
         {[
           "General",
           "Recording",
@@ -97,7 +100,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
         ].map((name) => (
           <button
             key={name}
-            className={tab === name ? "active" : ""}
+            className={tab === name ? "active" : ""} aria-current={tab === name ? "page" : undefined}
             onClick={() => setTab(name)}
           >
             {name}
@@ -166,10 +169,37 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           </div>
         </Card>
       </div>
-      <div className="settings-panel-stack" hidden={tab !== "AI"}>
+      {tab === "AI" && <div className="settings-panel-stack">
+        <Card title="Default note model"><div className="form-grid two-columns">
+            <NoteModelPicker
+              value={s.notesModel}
+              onChange={(value) =>
+                state.setSettings({
+                  ...s,
+                  notesModel: value as typeof s.notesModel,
+                })
+              }
+            />
+            <Field label="Meeting AI compute">
+              <select
+                value={s.notesDevice}
+                onChange={(e) =>
+                  state.setSettings({
+                    ...s,
+                    notesDevice: e.target.value as typeof s.notesDevice,
+                  })
+                }
+              >
+                <option value="auto">Auto</option>
+                <option value="cpu">CPU</option>
+                <option value="cuda">NVIDIA GPU</option>
+              </select>
+            </Field>
+        </div></Card>
+        <CareerModelSettings state={state}/>
         <NoteProviderSettings run={state.run} notice={state.setNotice} />
-        <PoeSettings run={state.run} notice={state.setNotice} />
-      </div>
+        <NotePromptSettings state={state}/>
+      </div>}
       <div hidden={tab !== "Transcription"}>
         <Card
           title="Integrations · Hugging Face"
@@ -296,36 +326,17 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
               }
             />
             <LiveModelConfig settings={s} onChange={state.setSettings} />
-            <NoteModelPicker
-              value={s.notesModel}
-              onChange={(value) =>
-                state.setSettings({
-                  ...s,
-                  notesModel: value as typeof s.notesModel,
-                })
-              }
-            />
+            <Field label="Default recording note prompt">
+              <select value={s.recordingNotePreset} onChange={event=>state.setSettings(previous=>({...previous,recordingNotePreset:event.target.value}))}>
+                <option value="">Meeting minutes</option>{s.notePrompts.map(prompt=><option key={prompt.id} value={prompt.id}>{prompt.name}</option>)}
+              </select>
+            </Field>
             <RecordingNotePrompt
               value={s.recordingNotesPrompt}
               onChange={(value) =>
                 state.setSettings({ ...s, recordingNotesPrompt: value })
               }
             />
-            <Field label="Meeting AI compute">
-              <select
-                value={s.notesDevice}
-                onChange={(e) =>
-                  state.setSettings({
-                    ...s,
-                    notesDevice: e.target.value as typeof s.notesDevice,
-                  })
-                }
-              >
-                <option value="auto">Auto</option>
-                <option value="cpu">CPU</option>
-                <option value="cuda">NVIDIA GPU</option>
-              </select>
-            </Field>
             <Field label="Default transcript layout">
               <select
                 value={s.transcriptView}
@@ -464,23 +475,31 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
       <div hidden={tab !== "Storage"}>
         <Card
           title="Backup & restore"
-          description="One compressed backup for notes, tags, recordings, transcript history, saved captions, note attachments. Recording and uploaded-media files are not copied; their original paths are kept. Models, credentials and intermediate caches are excluded."
+          description="Back up the full workspace, career data and documents, or the call calendar on its own. Models and API credentials are managed separately."
         >
           <p>
             Restore replaces workspace data after a preview and confirmation,
             and creates a safety backup first. Finish active work and save edits
             before continuing.
           </p>
+          <div className="form-grid two-columns">
+            <Field label="Backup contents"><select value={backupScope} onChange={event=>setBackupScope(event.target.value as typeof backupScope)}>
+              <option value="all">Full workspace</option>
+              <option value="career">Career profiles and call calendar</option>
+              <option value="calendar">Call calendar only</option>
+            </select></Field>
+            {backupScope==="all"&&<Toggle label="Include audio and video files" hint="Copies media into the archive. Larger recordings will take longer." value={backupMedia} onChange={setBackupMedia}/>}
+          </div>
           <div className="button-row">
             <button
               disabled={!!state.backupProgress}
               onClick={() =>
                 void state.run(async () => {
                   await window.desktop.saveSettings(s);
-                  const result = await window.desktop.backupWorkspace();
+                  const result = await window.desktop.backupWorkspace({scope:backupScope,includeMedia:backupScope==="all"&&backupMedia});
                   if (result)
                     state.setNotice(
-                      `Backup saved. ${result.missing ? result.missing + " unavailable note attachments were skipped." : ""}`,
+                      `Backup saved. ${result.missing ? result.missing + " unavailable files were skipped." : ""}`,
                     );
                 })
               }

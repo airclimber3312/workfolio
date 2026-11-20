@@ -1768,9 +1768,11 @@ it("sorts tech stacks inside the selected date without moving separators, other 
     .filter((a) => a.date === "2026-10-24");
   expect(ordered.map((a) => a.company)).toEqual(["Two", "One"]);
   expect(ordered.find((a) => a.company === "One")?.excluded).toBe(true);
-  const sort = f.request.mock.calls.find((call) =>
+  const sortRequest = f.request.mock.calls.find((call) =>
     call[3]?.requests?.some((r: any) => r.sortRange),
-  )![3].requests[0].sortRange;
+  )![3];
+  expect(JSON.stringify(sortRequest)).not.toContain("HYPERLINK");
+  const sort = sortRequest.requests[0].sortRange;
   expect(sort.range).toMatchObject({ startRowIndex: 2, endRowIndex: 4 });
   expect(sort.sortSpecs).toEqual([
     { dimensionIndex: 6, sortOrder: "ASCENDING" },

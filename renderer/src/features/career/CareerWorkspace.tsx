@@ -1,3 +1,4 @@
+import {BidProofPanel} from "./BidProofPanel";
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
 import { RenderErrorBoundary } from "../../components/RenderErrorBoundary";
 import { workflowMissing, activeBatchProfiles, profileReadOnly } from "../../../../shared/careerReadiness";
@@ -33,6 +34,7 @@ import "../../styles/career.css";
 const sections = [
   ["links", "Links"],
   ["overview", "Overview"],
+  ["bid-proof", "Bid proof"],
   ["blacklist", "Blacklist & eligibility"],
   ["profile", "Profile"],
   ["fields", "Template fields"],
@@ -731,6 +733,9 @@ export function CareerWorkspace({
                 />
 </RenderErrorBoundary>
               )}
+              {contentReady && section === "bid-proof" && <RenderErrorBoundary key={viewKey} name={viewName}>
+                <BidProofPanel key={profile.id} profile={profile} busy={busy} perform={perform} defaultModel={snapshot.config.model||state.settings.notesModel}/>
+              </RenderErrorBoundary>}
               {contentReady && section === "overview" && (
                 <section className="card">
                   <h3>Overview</h3>

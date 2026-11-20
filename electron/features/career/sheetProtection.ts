@@ -1,3 +1,4 @@
+import {serviceAccountKey} from "./serviceAccountKey";
 import { randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { CareerRepository } from "./repository";
@@ -136,7 +137,7 @@ export class GenerationSheetProtection {
             "A previous protection attempt needs cleanup. Uncheck Protect Google Sheets during generation and retry.",
         );
       const credentials = JSON.parse(
-        this.repo.secret("google-service-account") || "{}",
+        this.repo.secret(serviceAccountKey(profile.googleServiceAccount)) || "{}",
       );
       const email = z.string().email().parse(credentials.client_email);
       const entry: Entry = { profileId, sheetId: profile.sheetId, ids: [] };

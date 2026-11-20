@@ -141,6 +141,25 @@ class UtilityTests(unittest.TestCase):
                 self.assertEqual(events.call_args.args[0]['type'],'complete')
                 self.assertTrue(cache.read('final'))
 
+    def test_diarization_retry_keeps_edited_transcript_without_intermediates(self):
+        from backend.transcription.worker import run
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'TRANSCRIBER_DATA': temporary}):
+            source = Path(temporary) / 'source.wav'
+            cache = Cache(Path(temporary) / 'cache', 'b' * 64)
+            cache.write('final', {**TRANSCRIPT, 'segments': [{'start': 0, 'end': 1, 'text': 'User edits', 'speaker': 'old'}]})
+            settings = {**SETTINGS, 'device': 'cpu', 'diarize': True, 'exactSpeakers': 2, 'exportAfterTranscription': False}
+            def assign(result, turns):
+                self.assertNotIn('speaker', result['segments'][0])
+                result['segments'][0]['speaker'] = 'new'
+                return result
+            with patch('backend.media.ffmpeg.load_audio', return_value=[0]), patch('backend.runtime.gpu.torch_device', return_value='cpu'), patch('backend.transcription.service.transcribe') as transcribe, patch('backend.transcription.diarization.diarize', return_value=[]) as diarize, patch('backend.transcription.diarization.assign', side_effect=assign), patch('backend.transcription.worker.emit') as events:
+                run({'type': 'retryDiarization', 'jobId': 'test', 'inputFile': str(source), 'settings': settings, 'cacheKey': 'b' * 64})
+                transcribe.assert_not_called()
+                self.assertEqual(diarize.call_args.args[1]['exactSpeakers'], 2)
+                self.assertEqual(events.call_args.args[0]['type'], 'complete')
+                self.assertEqual(cache.read('final')['segments'][0]['text'], 'User edits')
+                self.assertEqual(cache.read('final')['speakers'], {'new': 'Speaker 1'})
+
     def test_in_app_transcription_does_not_export_files(self):
         from backend.transcription.worker import run
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ,{'TRANSCRIBER_DATA':temporary}):

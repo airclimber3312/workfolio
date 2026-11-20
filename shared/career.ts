@@ -84,6 +84,10 @@ export const defaultResumeTypes = [
   "Vue",
   "DevOps",
 ];
+export type BidProofEntry={id:string;company:string;title:string;sheetTab:string;sheetRow:number;url:string;hasDescription:boolean;proof:string[]};
+export type BidProofInventory={folder:string;entries:BidProofEntry[];excluded:number;duplicates:number;unmatched:string[];unreadable:string[]};
+export type GeneratedDocumentSummary={id:string;title:string;company:string;date:string;createdAt:number};
+export type GeneratedDocumentPreview={resumeHtml:string;coverHtml:string;description:string};
 export type CareerChoices = { resumeTypes: string[]; applyStatuses: string[] };
 export const profileDocumentSchema = z.object({
   id: z.string().uuid(),
@@ -153,6 +157,7 @@ export const profileSchema = z.preprocess((value)=>{
     ),
   birthdaySyncFormat: z.enum(["month-day", "full"]).default("month-day"),
   outputFolder: z.string().max(4000).default(""),
+  googleServiceAccount: z.string().email().or(z.literal("")).default(""),
   driveFolderId: z
     .string()
     .regex(/^[A-Za-z0-9_-]*$/)
@@ -181,6 +186,8 @@ export const profileSchema = z.preprocess((value)=>{
   generationModel: short.default(""),
   salaryModel: short.default(""),
   bidPrompt: z.string().max(100000).default(""),
+  bidProofFolder: z.string().max(4000).default(""),
+  bidProofTemplate: z.string().trim().min(1).max(120).default("{month}-{date}"),
   autoWorkflowAfterCopy: z.boolean().default(false),
   tailoringPrompt: z.string().max(100000).default(""),
   salaryPrompt: z.string().max(100000).default(defaultSalaryPrompt),
@@ -493,6 +500,7 @@ export interface CareerConfig {
   batchAutoWorkflowAfterCopy?: boolean;
   choices?: CareerChoices;
   serviceAccountEmail?: string;
+  serviceAccountEmails?: string[];
   poeConfigured: boolean;
   model: string;
 }
@@ -601,6 +609,12 @@ export interface CareerAPI {
     nextOffset: number;
   }>;
   careerReadPrivate(profile: string): Promise<PrivateProfile>;
+  careerBidProofFolder(profile:string):Promise<string|null>;
+  careerBidProofSave(profile:string,template:string):Promise<void>;
+  careerBidProofInventory(profile:string,date:string):Promise<BidProofInventory>;
+  careerBidProofReport(profile:string,date:string,model:string,reference:string):Promise<string|null>;
+  careerGeneratedDocuments(profile:string): Promise<GeneratedDocumentSummary[]>;
+  careerGeneratedPreview(profile:string,document:string): Promise<GeneratedDocumentPreview>;
   careerProfileDocuments(profile: string): Promise<ProfileDocument[]>;
   careerImportProfileDocuments(profile: string): Promise<ProfileDocument[]>;
   careerDownloadProfileDocument(profile: string, document: string): Promise<string | null>;
@@ -632,7 +646,8 @@ export interface CareerAPI {
   }): Promise<CareerConfig>;
   careerSaveGenerationLock(enabled: boolean): Promise<boolean>;
   careerTestPoe(): Promise<string[]>;
-  careerServiceAccount(action: "import" | "remove"): Promise<{ email: string }>;
+  careerAssignServiceAccount(profile:string,email:string):Promise<void>;
+  careerServiceAccount(action: "import" | "remove" | "activate", email?: string): Promise<{ email: string }>;
   careerSheet(
     profile: string,
     action: "pull" | "open",

@@ -31,6 +31,20 @@ def run(message):
     def progress(stage, value, text):
         emit({'type': 'progress', 'jobId': job_id, 'stage': stage, 'progress': value, 'message': text, 'cacheKey': key, 'device': getattr(progress,'runtime_device',None)})
 
+    def detect_speakers(result, audio, action, device):
+        from backend.transcription.diarization import diarize, assign
+        progress('diarization', .73, 'Detecting speakers')
+        signature = digest({k: settings.get(k) for k in ('diarizationModel', 'minSpeakers', 'maxSpeakers', 'exactSpeakers')})
+        cached = cache.read('diarization')
+        turns = cached['turns'] if action != 'retryDiarization' and cached and cached.get('signature') == signature else diarize(audio, settings, token, device, progress)
+        cache.write('diarization', {'signature': signature, 'turns': turns})
+        progress('assigning speakers', .89, 'Assigning speakers to transcript')
+        return assign(result, turns)
+
+    def speaker_labels(segments):
+        speakers = sorted({segment['speaker'] for segment in segments if segment.get('speaker')})
+        return {speaker: f'Speaker {index + 1}' for index, speaker in enumerate(speakers)}
+
     try:
         progress('preparing', .01, 'Preparing job')
         action = message['type']
@@ -38,11 +52,24 @@ def run(message):
             final = cache.read('final')
             if not final:
                 raise FileNotFoundError('No cached final transcript is available. Retry transcription.')
+        elif action == 'retryDiarization' and (final := cache.read('final')):
+            from backend.media.ffmpeg import load_audio
+            from backend.runtime.gpu import torch_device
+            progress('extracting/loading audio', .05, 'Decoding audio with FFmpeg')
+            audio = load_audio(message['inputFile'], settings.get('ffmpegPath', ''))
+            candidate = copy.deepcopy(final)
+            for segment in candidate['segments']:
+                segment.pop('speaker', None)
+                for word in segment.get('words', []):
+                    word.pop('speaker', None)
+            device = torch_device(settings.get('device', 'auto'))
+            updated = detect_speakers(candidate, audio, action, device)
+            final = {**updated, 'speakers': speaker_labels(updated['segments']), 'settings': settings}
+            cache.write('final', final)
         else:
             from backend.media.ffmpeg import probe, load_audio
             from backend.transcription.service import transcribe, device_settings
             from backend.transcription.alignment import align
-            from backend.transcription.diarization import diarize, assign
             progress('probing media', .02, 'Inspecting media')
             media = probe(message['inputFile'], settings.get('ffmpegPath', ''))
             cache.write('metadata', {'media': media, 'settings': settings})
@@ -76,13 +103,7 @@ def run(message):
             else:
                 result = copy.deepcopy(transcription)
             if settings.get('diarize'):
-                progress('diarization', .73, 'Detecting speakers')
-                signature = digest({k: settings.get(k) for k in ('diarizationModel', 'minSpeakers', 'maxSpeakers', 'exactSpeakers')})
-                cached = cache.read('diarization')
-                turns = cached['turns'] if action != 'retryDiarization' and cached and cached.get('signature') == signature else diarize(audio, settings, token, device, progress)
-                cache.write('diarization', {'signature': signature, 'turns': turns})
-                progress('assigning speakers', .89, 'Assigning speakers to transcript')
-                result = assign(result, turns)
+                result = detect_speakers(result, audio, action, device)
             if not settings.get('wordTimestamps'):
                 for segment in result['segments']:
                     segment.pop('words', None)
@@ -90,8 +111,7 @@ def run(message):
                 scores = [word['score'] for word in segment.get('words', []) if 'score' in word]
                 if scores:
                     segment['confidence'] = sum(scores) / len(scores)
-            speakers = sorted({s['speaker'] for s in result['segments'] if s.get('speaker')})
-            final = {'file': media['path'], 'duration': media['duration'], 'language': result.get('language', transcription.get('language')), 'model': settings['model'], 'runtime': transcription.get('runtime', {}), 'segments': result['segments'], 'speakers': {raw: f'Speaker {i + 1}' for i, raw in enumerate(speakers)}, 'settings': settings}
+            final = {'file': media['path'], 'duration': media['duration'], 'language': result.get('language', transcription.get('language')), 'model': settings['model'], 'runtime': transcription.get('runtime', {}), 'segments': result['segments'], 'speakers': speaker_labels(result['segments']), 'settings': settings}
             cache.write('final', final)
         files = []
         if action == 'export' or settings.get('exportAfterTranscription', False):

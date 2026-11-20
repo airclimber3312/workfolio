@@ -1,3 +1,4 @@
+import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
 import {DateFilter} from '../../components/DateFilter';
 import {matchesDate} from '../../../../shared/dateFilter';
@@ -13,7 +14,8 @@ export function TranscriptJobs({jobs,selectedId,onSelect,state,onDeleted}:{state
  const [date,setDate]=useState('');
  const [query,setQuery]=useState(''),[page,setPage]=useState(1),[checked,setChecked]=useState<string[]>([]),[bulk,setBulk]=useState<Job[]>();
  const all=useMemo(()=>jobs.filter(isCompletedTranscript).slice().sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id)),[jobs]);
- const shown=useMemo(()=>all.filter(job=>matchesDate(job.createdAt,date)&&matchesTaggedSearch(query,[(job.title||job.media.name),job.state],job.tags)),[all,query,date]);
+  const search=useDebouncedValue(query);
+ const shown=useMemo(()=>all.filter(job=>matchesDate(job.createdAt,date)&&matchesTaggedSearch(search,[(job.title||job.media.name),job.state],job.tags)),[all,search,date]);
  const pages=Math.max(1,Math.ceil(shown.length/50)),current=Math.min(page,pages),items=shown.slice((current-1)*50,current*50);
  useEffect(()=>{const index=shown.findIndex(job=>job.id===selectedId);setPage(index<0?1:Math.floor(index/50)+1);},[selectedId]);
  const removable=items.filter(job=>['Completed','Failed','Cancelled'].includes(job.state));

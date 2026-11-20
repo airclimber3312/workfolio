@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {recordingFormats,supportsRecordingFormat} from './recordingFormats';
-export const captureOptions = z.object({name:z.string().trim().min(1).max(160),screen:z.boolean(),format:z.enum(recordingFormats).optional(),microphone:z.boolean(),systemAudio:z.boolean(),sourceAudio:z.boolean().default(false),microphoneDeviceId:z.string().max(1024).optional(),sourceId:z.string().max(200).optional(),transcribe:z.boolean(),notes:z.boolean()}).refine(v=>v.screen||v.microphone||v.systemAudio||v.sourceAudio,'Select at least one recording source.').refine(v=>!v.transcribe||v.microphone||v.systemAudio||v.sourceAudio,'Live transcription needs an audio source.').refine(v=>!v.notes||v.transcribe,'AI notes require transcription.').refine(v=>!v.systemAudio||!v.sourceAudio,'Choose either system audio or tab/window audio, not both.').refine(v=>!v.format||supportsRecordingFormat(v.screen,v.format),'Choose a format supported by the recording type.');
+export const captureOptions = z.object({name:z.string().trim().min(1).max(160),screen:z.boolean(),format:z.enum(recordingFormats).optional(),microphone:z.boolean(),systemAudio:z.boolean(),sourceAudio:z.boolean().default(false),microphoneDeviceId:z.string().max(1024).optional(),sourceId:z.string().max(200).optional(),transcribe:z.boolean(),notes:z.boolean(),notesPrompt:z.string().max(4000).optional(),notePreset:z.string().uuid().or(z.literal('')).optional()}).refine(v=>v.screen||v.microphone||v.systemAudio||v.sourceAudio,'Select at least one recording source.').refine(v=>!v.transcribe||v.microphone||v.systemAudio||v.sourceAudio,'Live transcription needs an audio source.').refine(v=>!v.notes||v.transcribe,'AI notes require transcription.').refine(v=>!v.systemAudio||!v.sourceAudio,'Choose either system audio or tab/window audio, not both.').refine(v=>!v.format||supportsRecordingFormat(v.screen,v.format),'Choose a format supported by the recording type.');
 export type CaptureOptions=z.infer<typeof captureOptions>;
 export interface CaptureSource {id:string;name:string;thumbnail:string;kind:'screen'|'window'|'tab';audioScope?:'tab'|'window'|'none'}
 export interface LiveSegment {start:number;end:number;text:string}
@@ -13,7 +13,7 @@ export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'cus
 export interface Note {id:string;title:string;body:string;tags?:string[];html?:string;markdown?:string;assets?:NoteAsset[];updatedAt:number;recordingId?:string;transcriptJobId?:string}
 export interface WorkspaceAPI {
  mediaAvailability(kind:'job'|'recording',id:string):Promise<{available:boolean;message:string}>;
- backupWorkspace():Promise<{path:string;missing:number}|null>;
+ backupWorkspace(options?:{scope:"all"|"career"|"calendar";includeMedia?:boolean}):Promise<{path:string;missing:number}|null>;
  restoreWorkspace():Promise<boolean>;
  captureSources():Promise<CaptureSource[]>;
  openBrowserCapture(kind:'tab'|'window',audio:boolean):Promise<string>;

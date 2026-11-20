@@ -1,3 +1,5 @@
+import {NoteModelPicker} from '../notes/NoteModelPicker';
+import {careerModelSelection} from '../../../../shared/noteProviders';
 import { profileTemplateValues } from "../../../../shared/careerTemplateData";
 import { CompanyListEditor } from "./CompanyListEditor";
 import { AIRequestEditor } from "./AIRequestEditor";
@@ -8,7 +10,6 @@ import {
   salaryJson,
   selectedProfileTemplates,
 } from "../../../../shared/careerJson";
-import { ModelCombobox } from "./ModelCombobox";
 import { useUnsavedSheet } from "./useUnsavedSheet";
 import { useEffect, useState } from "react";
 import type { CareerProfile, CareerTemplate } from "../../../../shared/career";
@@ -209,7 +210,6 @@ export function SheetAI({
   refresh,
 }: EditorProps & { templates: CareerTemplate[] }) {
   const [draft, setDraft] = useState(profile),
-    [models, setModels] = useState<string[]>([]),
     [dirty, setDirty] = useState(false);
   useUnsavedSheet(dirty);
   const edit = (next: CareerProfile) => {
@@ -237,16 +237,6 @@ export function SheetAI({
               and status go into Links or Links - old.
             </p>
           </div>
-          <button
-            disabled={busy}
-            onClick={() =>
-              void perform("Text models loaded.", async () =>
-                setModels(await window.desktop.careerTestPoe()),
-              )
-            }
-          >
-            Load Poe text models
-          </button>
         </div>
         <div className="native-form-grid">
           {(["resume", "cover"] as const).map((kind) => (
@@ -311,26 +301,15 @@ export function SheetAI({
         </div>
         <div className="native-form-grid">
           {(["generationModel", "salaryModel"] as const).map((key) => (
-            <label key={key}>
-              {key === "generationModel"
-                ? "Resume / cover letter model"
-                : "Salary model"}
-              <ModelCombobox
-                label={
-                  key === "generationModel"
-                    ? "Profile generation model"
-                    : "Profile salary model"
-                }
-                value={draft[key]}
-                models={models}
-                onChange={(value) => edit({ ...draft, [key]: value })}
-              />
-            </label>
+            <section className="career-model-setting" key={key}>
+              <h3>{key==="generationModel"?"Resume and cover letter model":"Salary model"}</h3>
+              <NoteModelPicker label={key==="generationModel"?"Profile generation":"Profile salary"} value={careerModelSelection(draft[key])} disabled={busy} onChange={value=>edit({...draft,[key]:value})}/>
+              <button disabled={busy||!draft[key]} onClick={()=>edit({...draft,[key]:""})}>Use inherited model</button>
+            </section>
           ))}
         </div>
         <p>
-          Search the loaded Poe catalog, then choose a model. Save prompts
-          before starting generation.
+          Save prompts before starting generation.
         </p>
         {(["tailoringPrompt", "salaryPrompt"] as const).map((key) => (
           <label key={key}>
@@ -419,7 +398,7 @@ export function SheetAI({
           Save generation settings
         </button>
         <p className="muted">
-          Shared Poe credentials are in Settings. A failed save can be retried
+          Provider credentials are in Settings under AI. A failed save can be retried
           using the saved generated version.
         </p>
       </section>

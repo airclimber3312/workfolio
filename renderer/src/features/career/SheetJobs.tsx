@@ -1,3 +1,4 @@
+import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
 import { CallDialog } from "./CallDialogs";
 import { type CareerCall } from "../../../../shared/careerCalls";
@@ -8,7 +9,7 @@ import { ProfileLinkFilter } from "./ProfileLinkFilter";
 import { useJobPreferences } from "./useJobPreferences";
 import { workflowMissing, type CareerReadiness } from "../../../../shared/careerReadiness";
 import { useJobRules } from "./useJobRules";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDownAZ, ArrowUpZA, RefreshCw } from "lucide-react";
 import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
@@ -134,23 +135,23 @@ export function SheetJobs({
   const searchScope = [...visibleIds].sort().join("|") + "\n";
   const currentSearch =
     searchResult?.key.startsWith(searchScope) ? searchResult : undefined;
-  const liveJobs = new Map(applications.map((a) => [a.id, a]));
-  const searched = searchAcrossDates
-    ? (currentSearch?.applications || []).map((a) => {
-        const live = liveJobs.get(a.id);
-        return live && live.updatedAt >= a.updatedAt ? live : a;
-      })
-    : applications;
-  const rows = searched.filter(
-    (a) =>
-      visibleIds.includes(a.profileId) &&
-      (searchAcrossDates || a.date === date) &&
-      (!onlyFailed ||
-        a.processingStatus === "Failed" ||
-        tasks.some((t) => t.applicationId === a.id && t.state === "Error")) &&
-      (searchAcrossDates ||
-        matchesSearch(query, [a.title, a.company, a.stack, a.url])),
-  );
+  const liveJobs=useMemo(()=>new Map(applications.map(job=>[job.id,job])),[applications]);
+  const search=useDebouncedValue(query);
+  const rows=useMemo(()=>{
+    const scope=new Set(searchScope.trim().split("|"));
+    const failed=new Set(tasks.filter(task=>task.state==="Error").map(task=>task.applicationId));
+    const searched=searchAcrossDates?(currentSearch?.applications||[]).map(job=>{
+      const live=liveJobs.get(job.id);
+      return live&&live.updatedAt>=job.updatedAt?live:job;
+    }):applications;
+    return searched.filter(job=>scope.has(job.profileId)&&
+      (searchAcrossDates||job.date===date)&&
+      (!onlyFailed||job.processingStatus==="Failed"||failed.has(job.id))&&
+      (searchAcrossDates||matchesSearch(search,[job.title,job.company,job.stack,job.url])));
+  },[applications,currentSearch,date,liveJobs,onlyFailed,search,searchAcrossDates,searchScope,tasks]);
+  useEffect(()=>{
+    if(!searchAcrossDates){setPage(0);setSelected(previous=>previous.length?[]:previous);}
+  },[search,searchAcrossDates]);
   // Display/search filters never narrow batch action targets. Only the batch
   // profile selection, action date and explicitly checked jobs determine them.
   const actionSource = searchAcrossDates
@@ -742,7 +743,6 @@ export function SheetJobs({
                 }}
                 onChange={(e) => {
                   setQuery(e.target.value);
-                  if (!searchAcrossDates) { setPage(0); setSelected([]); }
                 }}
                 placeholder="All words, any order: senior full stack"
               />

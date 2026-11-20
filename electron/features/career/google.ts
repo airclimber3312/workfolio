@@ -5,12 +5,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomBytes } from "node:crypto";
 import type { CareerRepository } from "./repository";
 import { apiJson } from "./poe";
+import {serviceAccountKey} from "./serviceAccountKey";
 import { serviceAccessToken } from "./serviceAccount";
 
 export class CareerGoogle {
   private quota = new GoogleSheetsQuota();
-  private serviceToken?: { source: string; token: string; expiresAt: number };
-  private pending?: { source: string; promise: Promise<string> };
+  private serviceTokens = new Map<string,{token:string;expiresAt:number}>();
+  private pending = new Map<string,Promise<string>>();
   private requestSequence = 0;
   constructor(
     private repo: CareerRepository,
@@ -23,31 +24,27 @@ export class CareerGoogle {
       /* Diagnostics only. */
     }
   }
-  connected(_id: string) {
-    return this.repo.hasSecret("google-service-account");
+  connected(id: string) {
+    return this.repo.hasSecret(serviceAccountKey(this.repo.profile(id).googleServiceAccount));
   }
   async token(id: string): Promise<string> {
-    this.repo.profile(id);
-    const source = this.repo.secret("google-service-account");
+    const source = this.repo.secret(serviceAccountKey(this.repo.profile(id).googleServiceAccount));
     if (!source)
       throw new Error("Import your Google service-account JSON key first.");
-    if (
-      this.serviceToken?.source === source &&
-      this.serviceToken.expiresAt > Date.now()
-    )
-      return this.serviceToken.token;
-    if (this.pending?.source === source) return this.pending.promise;
-    const promise = serviceAccessToken(source).then((token) => {
-      this.serviceToken = { source, token, expiresAt: Date.now() + 50 * 60000 };
+    const signature = createHash("sha256").update(source).digest("hex");
+    const now = Date.now();
+    for (const [key, value] of this.serviceTokens) if (value.expiresAt <= now) this.serviceTokens.delete(key);
+    const cached = this.serviceTokens.get(signature);
+    if (cached) return cached.token;
+    const existing = this.pending.get(signature);
+    if (existing) return existing;
+    const promise=serviceAccessToken(source).then(token=>{
+      this.serviceTokens.set(signature,{token,expiresAt:Date.now()+50*60000});
       return token;
     });
-    const pending = { source, promise };
-    this.pending = pending;
-    try {
-      return await promise;
-    } finally {
-      if (this.pending === pending) this.pending = undefined;
-    }
+    this.pending.set(signature,promise);
+    try {return await promise;}
+    finally {this.pending.delete(signature);}
   }
   async request(
     id: string,

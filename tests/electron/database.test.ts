@@ -1,3 +1,4 @@
+import {defaultWorkspacePaths,moveLegacyWorkspace,rebaseMovedWorkspace} from '../../electron/infrastructure/userData';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,4 +41,31 @@ describe('SQLite workspace migration and persistence',()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-db-'));
   try{fs.writeFileSync(path.join(root,'notes.json'),'bad JSON');expect(()=>new WorkspaceDatabase(root)).toThrow('Original JSON files were retained');fs.writeFileSync(path.join(root,'notes.json'),'[{"id":"note","body":"Recovered"}]');const db=new WorkspaceDatabase(root);expect(db.list('notes')).toEqual([{id:'note',body:'Recovered'}]);db.close();}finally{fs.rmSync(root,{recursive:true,force:true});}
  });
+});
+
+
+it('moves the legacy workspace and rebases local media while preserving external paths',()=>{
+ const appData=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-user-data-'));
+ const {legacy,current}=defaultWorkspacePaths(appData);
+ const media=path.join(legacy,'recording.webm'),external=path.join(appData,'unrelated','external.wav'),key='d'.repeat(64);
+ try{
+  const old=new WorkspaceDatabase(legacy);
+  fs.writeFileSync(media,'saved media');
+  old.setSettings({outputDirectory:path.join(legacy,'Exports'),recordingDirectory:path.dirname(external)});
+  old.replace('jobs',[{id:'job',media:{path:media},outputs:[path.join(legacy,'Exports','result.txt')],settings:{outputDirectory:external}}]);
+  old.putTranscript(key,{file:media,speakers:{},segments:[]});
+  old.close();
+  expect(defaultWorkspacePaths(appData).root).toBe(legacy);
+  expect(moveLegacyWorkspace(legacy,current)).toBe(true);
+  const upgraded=new WorkspaceDatabase(current);
+  try{
+   rebaseMovedWorkspace(upgraded,legacy);
+   rebaseMovedWorkspace(upgraded,legacy);
+   expect(defaultWorkspacePaths(appData).root).toBe(current);
+   expect(fs.readFileSync(path.join(current,'recording.webm'),'utf8')).toBe('saved media');
+   expect(upgraded.settings()).toMatchObject({outputDirectory:path.join(current,'Exports'),recordingDirectory:path.dirname(external)});
+   expect(upgraded.list('jobs')[0]).toMatchObject({media:{path:path.join(current,'recording.webm')},outputs:[path.join(current,'Exports','result.txt')],settings:{outputDirectory:external}});
+   expect(upgraded.transcript(key)).toMatchObject({file:path.join(current,'recording.webm')});
+  }finally{upgraded.close();}
+ }finally{fs.rmSync(appData,{recursive:true,force:true});}
 });

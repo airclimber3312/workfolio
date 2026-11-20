@@ -28,3 +28,22 @@
 .archive-period-field { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 280px; }
 .archive-period-controls input { height: 40px; box-sizing: border-box; }
 .archive-period-controls button { min-height: 40px; margin: 0; }
+
+.settings-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.settings-sections button.active { background: var(--accent-dark); color: var(--accent); }
+.settings-panel-stack { gap: 14px; }
+.settings-panel-stack .card > label,
+.settings-panel-stack .form-grid > label { display: grid; gap: 7px; font-size: 12px; }
+.settings-panel-stack .card > label { margin-top: 14px; }
+.settings-panel-stack .card > p { margin: 4px 0 12px; }
+.account-list { max-width: 880px; }
+.account-list strong { overflow-wrap: anywhere; font-size: 13px; }
+.account-list .provider-credential-row { align-items: center; padding: 10px 12px; background: var(--input); border-radius: 9px; }

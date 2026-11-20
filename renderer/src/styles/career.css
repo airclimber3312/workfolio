@@ -1123,3 +1123,19 @@
 .career-profile-tab.drop-before::before, .career-profile-tab.drop-after::after { content: ""; position: absolute; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--accent, #8b83ff); }
 .career-profile-tab.drop-before::before { left: -4px; }
 .career-profile-tab.drop-after::after { right: -4px; }
+
+.ats-review, .generated-documents { display: grid; gap: 12px; }
+.ats-review:not([open]) { display: block; }
+.ats-review[open] > * { margin-top: 10px; }
+.ats-review .ats-result { padding: 13px; background: var(--accent-dark); border-radius: 9px; }
+.ats-result meter { display: block; width: min(300px, 100%); margin: 8px 0; }
+.ats-result h4 { margin: 8px 0 4px; }
+.generated-documents { margin-top: 22px; border-top: 1px solid var(--border); padding-top: 18px; }
+.generated-document-preview { width: 100%; min-height: 520px; border: 1px solid var(--border); border-radius: 9px; background: #fff; }
+.career-model-setting { padding: 12px; border: 1px solid var(--border); border-radius: 10px; display: grid; gap: 8px; }
+.career-model-setting > button { justify-self: start; }
+.bid-proof-form { display: grid; grid-template-columns: minmax(210px, 1.5fr) minmax(170px, 1fr) minmax(140px, .6fr); gap: 12px; }
+.bid-proof-form label, .bid-proof-results > label { display: grid; gap: 6px; font-size: 12px; }
+.bid-proof-results { display: grid; gap: 10px; margin-top: 20px; border-top: 1px solid var(--border); padding-top: 16px; }
+.bid-proof-results td small { display: block; color: var(--warning); }
+@media (max-width: 1050px) { .bid-proof-form { grid-template-columns: 1fr; } }

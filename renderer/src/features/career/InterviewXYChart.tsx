@@ -16,6 +16,7 @@ export function InterviewXYChart({ categories, axisLabel, label, now, onSelect }
   axisLabel: string; label: string; now: number; onSelect: (key: string) => void;
 }) {
   const container = useRef<HTMLDivElement>(null), id = useId().replaceAll(":", "");
+  const [active,setActive]=useState<string>();
   const [availableWidth, setAvailableWidth] = useState(600);
   useEffect(() => {
     const observer = new ResizeObserver(entries => setAvailableWidth(Math.floor(entries[0].contentRect.width)));
@@ -25,6 +26,7 @@ export function InterviewXYChart({ categories, axisLabel, label, now, onSelect }
   const width = Math.max(availableWidth, categories.length * 96 + 78, 340), height = 310;
   const left = 54, right = 18, top = 22, bottom = 234, plotHeight = bottom - top;
   const slot = (width - left - right) / categories.length, barWidth = Math.min(56, slot * .55);
+  const current=categories.find(category=>category.key===active);
   const scale = interviewChartScale(Math.max(0, ...categories.map(category => category.calls.length)));
   return <div ref={container} className="interview-comparison-chart interview-xy-chart" role="group" aria-label={label}>
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label={`X axis: ${axisLabel}. Y axis: number of interview steps.`}>
@@ -41,11 +43,11 @@ export function InterviewXYChart({ categories, axisLabel, label, now, onSelect }
         const barHeight = category.calls.length / scale.max * plotHeight, y = bottom - barHeight;
         const description = `${category.label}: ${category.calls.length} steps. ${counts.map(item => `${item.outcome}: ${item.count}`).join(", ")}. ${stats.passRate === null ? "No decided results" : `Pass rate: ${stats.passRate}%`}. Select to filter.`;
         let accumulated = 0;
-        return <g key={category.key} className="interview-xy-column" role="button" tabIndex={0} aria-label={description} onClick={() => onSelect(category.key)} onKeyDown={event => {
+        return <g key={category.key} className="interview-xy-column" role="button" tabIndex={0} aria-label={description} onFocus={()=>setActive(category.key)} onBlur={()=>setActive(undefined)} onMouseEnter={()=>setActive(category.key)} onMouseLeave={()=>setActive(undefined)} onClick={() => onSelect(category.key)} onKeyDown={event => {
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(category.key); }
         }}>
           <title>{description}</title>
-          <defs><clipPath id={`${id}-${index}`}><rect x={x} y={y} width={barWidth} height={barHeight} rx={4}/></clipPath></defs>
+          <defs><clipPath id={`${id}-${index}`}><rect x={x} y={y} width={barWidth} height={barHeight} rx={7}/></clipPath></defs>
           <rect className="interview-chart-hit-area" x={left + slot * index} y={top} width={slot} height={height - top - 26}/>
           <g clipPath={`url(#${id}-${index})`}>{counts.map(({ outcome, count }) => {
             accumulated += count;
@@ -57,5 +59,11 @@ export function InterviewXYChart({ categories, axisLabel, label, now, onSelect }
         </g>;
       })}
     </svg>
+    <div className="interview-chart-caption">
+      {current?<><strong>{current.label}</strong>{callOutcomes.map(outcome=>{
+        const count=current.calls.filter(call=>call.outcome===outcome).length;
+        return count?<span key={outcome}><i className={`call-status-dot ${outcome.toLowerCase().replaceAll(" ","-")}`}/>{outcome} <b>{count}</b></span>:null;
+      })}</>:<small>Focus or hover over a bar to see outcome counts.</small>}
+    </div>
   </div>;
 }

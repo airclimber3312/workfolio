@@ -28,6 +28,7 @@ export function useDesktop() {
   const removeLibraryModel=useCallback(async(id:string)=>{const models=await window.desktop.removeLibraryModel(id);if(models){setModelLibrary(models);setModelsReady(true);}return !!models;},[]);
   const saveVersion = useRef(0);
   const setSettings = useCallback((action: SetStateAction<Settings>,completionNotice:string|false='Settings saved.') => {
+    const previous=currentSettings.current;
     const next = typeof action === 'function' ? action(currentSettings.current) : action;
     currentSettings.current = next;
     updateSettings(next);
@@ -39,7 +40,11 @@ export function useDesktop() {
       return;
     }
     setSettingsStatus('Saving settings…');
+    const changedModels=next.model!==previous.model||next.language!==previous.language||next.align!==previous.align||
+      next.diarize!==previous.diarize||next.diarizationModel!==previous.diarizationModel;
     void window.desktop.saveSettings(next).then(() => {
+      if(changedModels)void refreshModelLibrary().catch(()=>{});
+
       if (version === saveVersion.current){setSettingsStatus('Settings saved.');if(completionNotice)setNotice(completionNotice);}
     }).catch(error => {
       if (version === saveVersion.current) {
@@ -47,7 +52,7 @@ export function useDesktop() {
         setError((error as Error).message);
       }
     });
-  }, []);
+  }, [refreshModelLibrary,setNotice]);
   const run = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
     try { setError(''); return await action(); } catch (e) { setError((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')); return undefined; }
   }, []);

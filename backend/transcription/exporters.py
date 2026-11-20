@@ -164,27 +164,38 @@ def export_all(transcript, settings, directory):
     output = Path(directory).resolve()
     output.mkdir(parents=True, exist_ok=True)
     base = filename(settings.get('namingTemplate', '{filename}_transcript'), transcript)
-    if not settings.get('overwrite'):
-        original, suffix = base, 1
-        while any((output / f'{base}.{fmt}').exists() for fmt in formats):
-            base = f'{original}_{suffix}'
-            suffix += 1
     generators = {'txt': text_export, 'json': json_export, 'srt': lambda t, s: subtitle_export(t, s), 'vtt': lambda t, s: subtitle_export(t, s, True), 'csv': lambda t, s: table_export(t, s, ','), 'tsv': lambda t, s: table_export(t, s, '\t')}
-    files = []
-    for fmt in formats:
-        target = output / f'{base}.{fmt}'
-        fd, temporary = tempfile.mkstemp(dir=output, suffix='.tmp')
-        try:
+    staged = {}
+    try:
+        for fmt in formats:
+            fd, temporary = tempfile.mkstemp(dir=output, suffix='.tmp')
+            staged[fmt] = temporary
             with os.fdopen(fd, 'w', encoding='utf-8', newline='') as handle:
                 handle.write(generators[fmt](transcript, settings))
                 handle.flush()
                 os.fsync(handle.fileno())
-            if settings.get('overwrite'):
-                os.replace(temporary, target)
-            else:
-                os.link(temporary, target)  # exclusive commit; never clobber a competing export
-            files.append(str(target))
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-    return files
+        overwrite = settings.get('overwrite')
+        suffix = 0
+        while True:
+            stem = f'{base}_{suffix}' if suffix else base
+            targets = {fmt: output / f'{stem}.{fmt}' for fmt in formats}
+            published = []
+            try:
+                for fmt, target in targets.items():
+                    if overwrite:
+                        os.replace(staged[fmt], target)
+                    else:
+                        os.link(staged[fmt], target)
+                    published.append(target)
+                return [str(target) for target in published]
+            except OSError as error:
+                if overwrite:
+                    raise
+                for target in published:
+                    target.unlink(missing_ok=True)
+                if not isinstance(error, FileExistsError):
+                    raise
+                suffix += 1
+    finally:
+        for temporary in staged.values():
+            Path(temporary).unlink(missing_ok=True)

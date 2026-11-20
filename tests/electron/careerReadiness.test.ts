@@ -6,7 +6,7 @@ import { careerReadiness, workflowMissing, activeBatchProfiles } from "../../sha
 it("reports missing workflow settings and distinguishes salary from documents", () => {
   const p = profileSchema.parse({ id: randomUUID(), name: "Test", createdAt: 1, updatedAt: 1 });
   const missing = careerReadiness(p, { poeConfigured: false, serviceAccountConfigured: false, model: "" }, []);
-  expect(workflowMissing(missing).join(" ")).toMatch(/Poe API key/);
+  expect(workflowMissing(missing).join(" ")).toMatch(/Select a salary model/);
   expect(missing.documents.join(" ")).toMatch(/prompt/);
   expect(missing.documents.join(" ")).toMatch(/resume HTML template/);
   expect(missing.salary.join(" ")).not.toMatch(/HTML template|output folder/);

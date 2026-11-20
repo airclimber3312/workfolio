@@ -1,6 +1,6 @@
 # Local storage and upgrade
 
-Workfolio 1.3.0 stores application data in `%APPDATA%\meeting-transcriber\workspace.sqlite` (the same profile directory as older versions).
+Workfolio uses `%APPDATA%\Workfolio\workspace.sqlite`. It moves the old `meeting-transcriber` workspace on launch when it can acquire the old instance lock and the Workfolio destination is empty. If Windows prevents the move or another folder is already in use, Workfolio opens the existing workspace.
 
 | Data | Storage |
 | --- | --- |
@@ -19,7 +19,7 @@ Workfolio 1.3.0 stores application data in `%APPDATA%\meeting-transcriber\worksp
 
 First launch migrates existing JSON metadata and cache/final.json files transactionally. Original files stay untouched as migration backups; subsequent launches use SQLite and never reimport deleted rows. An invalid migration file raises an error with originals retained. Older app versions do not read SQLite and will show stale JSON data; use 1.3.0 or newer after upgrading.
 
-Close Workfolio before copying workspace.sqlite, note-assets, and any media/export folders you want to back up. For a backup while the app is running, use a SQLite backup tool that creates a consistent snapshot; copying the database and journal files independently can produce an inconsistent backup. Models and intermediate caches can be downloaded/recreated and are separate from the metadata database.
+Use Settings under Storage to create a full workspace backup or a separate backup of career data and profile documents. You can also back up the call calendar on its own. Enable media inclusion to archive audio and video files. Models, credential keys, and intermediate caches are managed separately. Restoring a backup creates a safety copy before replacing records in the selected scope.
 
 Automatic file export is off by default. In-app transcription permits an empty format list and no output directory. Enable Export files after transcription to choose at least one format, or use Transcript -> Export files afterward. Explicit export uses the existing saved transcript, including saved edits.
 

@@ -5,6 +5,7 @@ import {renameTranscriptSource} from '../features/transcription/rename';
 import {createRecordingToolbar} from '../features/recordings/toolbar';
 import {registerTranscriptPlayback} from '../features/transcription/playback';
 import {registerTranscriptRelink} from '../features/transcription/relink';
+import {extractAudio} from '../features/recordings/format';
 import {registerBackup} from '../features/backup/register';
 import {registerCareerWorker} from '../features/career/workerService';
 import {CloudNotes} from '../features/notes/cloud';
@@ -21,6 +22,7 @@ import {LocalNoteRuntime} from '../features/notes/localRuntime';
 import {registerModelLibrary} from '../features/models/register';
 import {planTranscriptDeletion,retainTranscriptHistory} from '../features/transcription/deletion';
 import { Queue } from '../features/transcription/queue';
+import {defaultWorkspacePaths,moveLegacyWorkspace,rebaseMovedWorkspace} from '../infrastructure/userData';
 import { Storage } from '../infrastructure/storage';
 import { registerWorkspace } from '../features/recordings/register';
 import { formats, settingsSchema, transcriptSchema, type Job, type BackendEvent, type LogEntry, type MediaFile } from '../../shared/schema';
@@ -29,20 +31,29 @@ protocol.registerSchemesAsPrivileged(['media','noteasset','profiledoc'].map(sche
 app.commandLine.appendSwitch('lang','en-US');
 app.setName('Workfolio');
 app.setAppUserModelId('local.meetingtranscriber.desktop');
-if (!app.isPackaged && process.env.TRANSCRIBER_PROFILE) { const profile=path.resolve(process.env.TRANSCRIBER_PROFILE);fs.mkdirSync(profile,{recursive:true});app.setPath('userData',profile); }
-else if (!process.argv.some(argument => argument === '--user-data-dir' || argument.startsWith('--user-data-dir='))) {
-  // Preserve existing jobs, encrypted tokens and models across the Workfolio rename.
-  app.setPath('userData', path.join(app.getPath('appData'), 'meeting-transcriber'));
-}
+const profileOverride=!app.isPackaged&&(process.env.WORKFOLIO_PROFILE||process.env.TRANSCRIBER_PROFILE);
+const explicitProfile=process.argv.some(argument=>argument==='--user-data-dir'||argument.startsWith('--user-data-dir='));
+const workspacePaths=profileOverride||explicitProfile?undefined:defaultWorkspacePaths(app.getPath('appData'));
+if(profileOverride){
+  const profile=path.resolve(profileOverride);
+  fs.mkdirSync(profile,{recursive:true});
+  app.setPath('userData',profile);
+}else if(workspacePaths)app.setPath('userData',workspacePaths.root);
 let window: BrowserWindow | undefined;
 let shuttingDown = false;
-const singleInstance = app.requestSingleInstanceLock();
+let singleInstance=app.requestSingleInstanceLock();
+if(singleInstance&&workspacePaths&&workspacePaths.root===workspacePaths.legacy&&moveLegacyWorkspace(workspacePaths.legacy,workspacePaths.current)){
+  app.releaseSingleInstanceLock();
+  app.setPath('userData',workspacePaths.current);
+  singleInstance=app.requestSingleInstanceLock();
+}
 if (!singleInstance) app.quit();
 app.on('second-instance', () => { if(window?.isMinimized())window.restore();window?.show();window?.focus(); });
 
 app.whenReady().then(async () => {
   if (!singleInstance) return;
   const store = new Storage(app.getPath('userData'));
+  if(workspacePaths&&store.root===workspacePaths.current)rebaseMovedWorkspace(store.database,workspacePaths.legacy);
   let settings = store.settings();
   if (!settings.recordingDirectory || !settings.outputDirectory) settings = store.saveSettings({...settings, recordingDirectory: settings.recordingDirectory || path.join(app.getPath('videos'), 'Workfolio'), outputDirectory: settings.outputDirectory || path.join(app.getPath('documents'), 'Workfolio', 'Transcripts')});
   app.once('will-quit',()=>store.database.close());
@@ -70,9 +81,15 @@ app.whenReady().then(async () => {
   const logDir = path.join(store.root, 'logs');
   fs.mkdirSync(logDir, {recursive: true});
   const logFile = path.join(logDir, 'diagnostics.jsonl');
-  try { entries = fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-1500).map(line => JSON.parse(line)); } catch { /* first launch */ }
-  function log(message: string, level: LogEntry['level'] = 'normal', jobId?: string) {
-    const entry: LogEntry = {time: Date.now(), level, message: backend.redact(message).slice(0, 30000), jobId};
+  for(const file of [logFile+'.previous',logFile]){
+    try{
+      const lines=fs.readFileSync(file,'utf8').trim().split('\n').slice(-1500);
+      for(const line of lines)try {entries.push(JSON.parse(line));} catch { /* An interrupted write can leave a partial line. */ }
+    }catch { /* The log file is created on first use. */ }
+  }
+  entries=entries.slice(-1500);
+  function log(message: string, level: LogEntry['level'] = 'normal', jobId?: string, source?:string) {
+    const entry: LogEntry = {time: Date.now(), level, message: backend.redact(message).slice(0, 30000), jobId,source};
     entries.push(entry); entries = entries.slice(-1500);
     try {
       if (fs.existsSync(logFile) && fs.statSync(logFile).size > 5 * 1024 * 1024) fs.renameSync(logFile, logFile + '.previous');
@@ -83,8 +100,8 @@ app.whenReady().then(async () => {
   backend.on('event', (event: BackendEvent) => {
     if(event.type==='download')update({download:event.data});
     if (event.type === 'debug') log(event.message || event.details || '', 'debug', event.jobId);
-    else if (event.message) log(event.message, 'normal', event.jobId);
-    if (event.details) log(event.details, 'debug', event.jobId);
+    else if (event.message) log(event.message, event.type==='error'?'error':'normal', event.jobId,'Transcription');
+    if (event.details&&event.type!=='debug') log(event.details, 'debug', event.jobId,'Transcription');
   });
   backend.on('exit', (error: Error) => { if (!shuttingDown) log(error.message); });
   streamingBackend.on('event', (event: BackendEvent) => {
@@ -117,9 +134,16 @@ app.whenReady().then(async () => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender.');
       if(backupBusy)throw new Error('Wait for workspace backup/restore to finish.');
       pendingIPC++;
-      try { const result=await callback(...args);const notice=completedActionNotice(channel,args,result);if(notice)update({notice:notice.message,noticeKind:notice.kind});return result; } catch (error) {
+      const started=performance.now();
+      const jobId=/^jobs?:/.test(channel)&&typeof args[0]==='string'&&idSchema.safeParse(args[0]).success?args[0]:undefined;
+      try {
+        const result=await callback(...args);const notice=completedActionNotice(channel,args,result);
+        if(notice)update({notice:notice.message,noticeKind:notice.kind});
+        if(performance.now()-started>=750&&channel!=='live:feed')log('Completed in '+Math.round(performance.now()-started)+' ms','debug',jobId,channel);
+        return result;
+      } catch (error) {
         const message = error instanceof z.ZodError ? error.issues.map(issue => (issue.path.length?issue.path.join('.')+': ':'')+issue.message).join('; ') : (error as Error).message;
-        log(`${channel}: ${message}`);
+        log(message,'error',jobId,channel);
         throw new Error(backend.redact(message));
       }finally{pendingIPC--;}
     });
@@ -160,6 +184,23 @@ app.whenReady().then(async () => {
     return selection.canceled ? [] : addFiles(selection.filePaths);
   });
   handle('files:add', addFiles);
+  handle('files:extractAudio',async (file,value)=>{
+    const source=selected.get(z.string().parse(file));
+    if(!source||source.mediaType!=='video')throw new Error('Add a video before extracting audio.');
+    const format=z.enum(['mp3','m4a','wav','flac']).parse(value);
+    const result=await dialog.showSaveDialog(window!,{
+      title:'Save extracted audio',
+      defaultPath:path.basename(source.path,path.extname(source.path))+'.'+format,
+      filters:[{name:format.toUpperCase()+' audio',extensions:[format]}]
+    });
+    if(result.canceled||!result.filePath)return null;
+    const bundled=path.join(app.isPackaged?process.resourcesPath:path.join(app.getAppPath(),'resources'),'ffmpeg','ffmpeg.exe');
+    await extractAudio(source.path,result.filePath,format,settings.ffmpegPath||(fs.existsSync(bundled)?bundled:'ffmpeg'));
+    const [media]=await addFiles([result.filePath]);
+    if(!media)throw new Error('Audio was saved but could not be added to the transcription list.');
+    log('Extracted '+format.toUpperCase()+' audio from '+source.name);
+    return media;
+  });
   handle('directory:select', async () => {
     const selection = await dialog.showOpenDialog(window!, {title: 'Select output directory', properties: ['openDirectory', 'createDirectory']});
     if (selection.canceled) return null;
@@ -169,7 +210,7 @@ app.whenReady().then(async () => {
   handle('settings:file', async value => {
     const action = z.enum(['import', 'export']).parse(value);
     if (action === 'export') {
-      const result = await dialog.showSaveDialog(window!, {defaultPath: 'transcriber-settings.json', filters: [{name: 'Settings JSON', extensions: ['json']}]});
+      const result = await dialog.showSaveDialog(window!, {defaultPath: 'workfolio-settings.json', filters: [{name: 'Settings JSON', extensions: ['json']}]});
       if(result.canceled||!result.filePath)return null;
       fs.writeFileSync(result.filePath,JSON.stringify(settings,null,2));
       return settings;
@@ -195,7 +236,7 @@ app.whenReady().then(async () => {
   });
   handle('system', () => backend.request('system', {settings}));
   const modelLibrary=registerModelLibrary(handle,backend,notesBackend,noteRuntime,()=>store.token(),{settings:()=>settings,
-    beforeRemove:()=>{if(queue.busy()||queue.jobs.some(job=>job.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending())throw new Error('Finish or cancel recordings, jobs and AI operations before deleting models.');},
+    beforeRemove:()=>{if(queue.busy()||queue.jobs.some(job=>job.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||career.busy())throw new Error('Finish or cancel recordings, jobs and AI operations before deleting models.');},
     confirmRemove:async model=>(await dialog.showMessageBox(window!,{type:'warning',buttons:['Cancel','Delete model'],defaultId:0,cancelId:0,message:`Delete ${model.name}?`,detail:'This removes downloaded model files. You can download them again from Models. Transcript and note content is kept. Shared speech components are kept when another downloaded model needs them.'+(model.name.startsWith('ollama:')?' This also removes the model from the local Ollama engine, which may be shared with other apps.':'')})).response===1,
     afterRemove:async()=>{await Promise.all([notesBackend.restartAndWait(),streamingBackend.restartAndWait()]);}
   });
@@ -211,14 +252,21 @@ app.whenReady().then(async () => {
     const result = await dialog.showMessageBox(window!, {type: 'warning', buttons: ['Cancel', 'Clear cache'], defaultId: 0, cancelId: 0, message: 'Delete cached transcripts and intermediate results?', detail: 'Exported files remain available. Re-export and resume will require retranscription.'});
     return result.response === 1 ? backend.request('clearCache') : false;
   });
-  handle('jobs:enqueue', (paths, config) => {
+  handle('jobs:enqueue', (paths, config, overrides) => {
     if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
     const parsed = settingsSchema.parse(config);
     if (parsed.exportAfterTranscription&&(!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
     const input = z.array(z.string()).min(1).max(200).parse(paths);
     const media = input.map(file => { const entry = selected.get(file); if (!entry) throw new Error('Add this media file before queueing.'); return entry; });
-    if (parsed.diarize && !store.tokenConfigured()) throw new Error('Save your Hugging Face token in Settings before enabling speaker detection.');
-    return queue.enqueue(media, parsed);
+    const counts=z.record(z.number().int().min(1).max(100).nullable()).parse(overrides??{});
+    return queue.enqueue(media, parsed, [], counts);
+  });
+  handle('jobs:export',(value,config)=>{
+    if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
+    const ids=[...new Set(z.array(idSchema).min(1).max(5000).parse(value))];
+    const parsed=settingsSchema.parse(config);
+    if(!parsed.outputDirectory||!directories.has(path.resolve(parsed.outputDirectory)))throw new Error('Select an output directory.');
+    return queue.exportTranscripts(ids,parsed);
   });
   handle('jobs:action', (id, value, config) => {
     if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
@@ -267,11 +315,11 @@ app.whenReady().then(async () => {
   });
   handle('logs', async value => {
     const action = z.enum(['clear', 'copy', 'save', 'folder']).parse(value);
-    if (action === 'clear') { await fs.promises.unlink(path.join(logDir,'ai-responses.jsonl')).catch(error=>{if(error.code!=='ENOENT')throw error;}); entries = []; fs.writeFileSync(logFile, ''); update({logs: []}); }
+    if (action === 'clear') { await fs.promises.unlink(path.join(logDir,'ai-responses.jsonl')).catch(error=>{if(error.code!=='ENOENT')throw error;}); entries = []; fs.rmSync(logFile+'.previous',{force:true}); fs.writeFileSync(logFile, ''); update({logs: []}); }
     if (action === 'folder') await shell.openPath(logDir);
-    const text = entries.filter(e => settings.debug || e.level === 'normal').map(e => `${new Date(e.time).toISOString()} [${e.level}] ${e.message}`).join('\n');
+    const text = entries.filter(e => settings.debug || e.level !== 'debug').map(e => `${new Date(e.time).toISOString()} [${e.level}]${e.source?' ['+e.source+']':''}${e.jobId?' ['+e.jobId+']':''} ${e.message}`).join('\n');
     if (action === 'copy') clipboard.writeText(text);
-    if (action === 'save') { const result = await dialog.showSaveDialog(window!, {defaultPath: 'transcriber-diagnostics.txt'}); if (result.filePath) fs.writeFileSync(result.filePath, text); }
+    if (action === 'save') { const result = await dialog.showSaveDialog(window!, {defaultPath: 'workfolio-diagnostics.txt'}); if (result.filePath) fs.writeFileSync(result.filePath, text); }
   });
   protocol.handle('media', request => {
     const id = new URL(request.url).hostname;

@@ -466,6 +466,10 @@ export class CareerRepository {
       .get(key);
     return row ? this.cipher.open(String(row.value)) : "";
   }
+  secretKeys(prefix: string) {
+    return this.db.connection.prepare("SELECT key FROM career_secrets WHERE substr(key,1,?)=? ORDER BY key")
+      .all(prefix.length,prefix).map(row=>String(row.key));
+  }
   hasSecret(key: string) {
     return !!this.db.connection
       .prepare("SELECT 1 FROM career_secrets WHERE key=?")

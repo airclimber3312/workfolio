@@ -54,6 +54,12 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:profile-documents:list", id),
   careerImportProfileDocuments: (id) =>
     ipcRenderer.invoke("career:profile-documents:import", id),
+  careerBidProofFolder: id => ipcRenderer.invoke("career:bid-proof:folder",id),
+  careerBidProofSave: (id,template) => ipcRenderer.invoke("career:bid-proof:save",id,template),
+  careerBidProofInventory: (id,date) => ipcRenderer.invoke("career:bid-proof:inventory",id,date),
+  careerBidProofReport: (id,date,model,reference) => ipcRenderer.invoke("career:bid-proof:report",id,date,model,reference),
+  careerGeneratedDocuments: id => ipcRenderer.invoke("career:generated-documents",id),
+  careerGeneratedPreview: (id,document) => ipcRenderer.invoke("career:generated-preview",id,document),
   careerReadProfileDocument: (id, document) =>
     ipcRenderer.invoke("career:profile-documents:read", id, document),
   careerDownloadProfileDocument: (id, document) =>
@@ -69,8 +75,9 @@ const api: DesktopAPI = {
   careerConfig: (value) => ipcRenderer.invoke("career:config", value),
   careerSaveGenerationLock: (enabled) => ipcRenderer.invoke("career:generation-lock:save", enabled),
   careerTestPoe: () => ipcRenderer.invoke("career:poe:test"),
-  careerServiceAccount: (action) =>
-    ipcRenderer.invoke("career:serviceAccount", action),
+  careerAssignServiceAccount: (profile,email) => ipcRenderer.invoke("career:serviceAccount:assign",profile,email),
+  careerServiceAccount: (action, email) =>
+    ipcRenderer.invoke("career:serviceAccount", action, email),
   careerSheet: (id, action) => ipcRenderer.invoke("career:sheet", id, action),
   careerRefreshSheets: (ids, fresh) =>
     ipcRenderer.invoke("career:sheets:refresh", ids, fresh),
@@ -119,7 +126,7 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("transcript:playback", value),
   mediaAvailability: (kind, id) =>
     ipcRenderer.invoke("media:availability", kind, id),
-  backupWorkspace: () => ipcRenderer.invoke("workspace:backup"),
+  backupWorkspace: (options) => ipcRenderer.invoke("workspace:backup", options),
   restoreWorkspace: () => ipcRenderer.invoke("workspace:restore"),
   captureSources: () => ipcRenderer.invoke("capture:sources"),
   openBrowserCapture: (kind, audio) =>
@@ -174,6 +181,7 @@ const api: DesktopAPI = {
   assistNote: (input) => ipcRenderer.invoke("note:assist", input),
   bootstrap: () => ipcRenderer.invoke("bootstrap"),
   selectFiles: () => ipcRenderer.invoke("files:select"),
+  extractAudio: (file, format) => ipcRenderer.invoke("files:extractAudio", file, format),
   addFiles: (paths) => ipcRenderer.invoke("files:add", paths),
   droppedPath: (file) => webUtils.getPathForFile(file),
   selectDirectory: () => ipcRenderer.invoke("directory:select"),
@@ -188,8 +196,9 @@ const api: DesktopAPI = {
   models: () => ipcRenderer.invoke("models"),
   deleteModel: (name) => ipcRenderer.invoke("models:delete", name),
   clearCache: () => ipcRenderer.invoke("cache:clear"),
-  enqueue: (paths, settings) =>
-    ipcRenderer.invoke("jobs:enqueue", paths, settings),
+  enqueue: (paths, settings, speakerOverrides) =>
+    ipcRenderer.invoke("jobs:enqueue", paths, settings, speakerOverrides),
+  exportTranscripts: (ids, settings) => ipcRenderer.invoke("jobs:export", ids, settings),
   jobAction: (id, action, settings) =>
     ipcRenderer.invoke("jobs:action", id, action, settings),
   deleteJob: (id, options) => ipcRenderer.invoke("jobs:delete", id, options),

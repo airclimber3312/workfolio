@@ -6,6 +6,7 @@ export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   recordingToolbar(rows:{id:string;name:string;paused:boolean;busy:boolean}[]):Promise<void>;
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
   selectFiles(): Promise<MediaFile[]>;
+  extractAudio(path: string, format: 'mp3' | 'm4a' | 'wav' | 'flac'): Promise<MediaFile | null>;
   addFiles(paths: string[]): Promise<MediaFile[]>;
   droppedPath(file: File): string;
   selectDirectory(): Promise<string | null>;
@@ -20,7 +21,8 @@ export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   models(): Promise<ModelInfo[]>;
   deleteModel(name: string): Promise<boolean>;
   clearCache(): Promise<boolean>;
-  enqueue(paths: string[], settings: Settings): Promise<Job[]>;
+  enqueue(paths: string[], settings: Settings, speakerOverrides?: Record<string, number | null>): Promise<Job[]>;
+  exportTranscripts(ids: string[], settings: Settings): Promise<void>;
   jobAction(id: string, action: 'cancel' | 'retry' | 'retryDiarization' | 'export' | 'remove', settings?: Settings): Promise<void>;
   deleteJob(id:string,options:{deleteMedia:boolean;deleteTranscript:boolean}):Promise<void>;
   deleteJobs(ids:string[],options:import('./workspace').DeletionOptions):Promise<void>;

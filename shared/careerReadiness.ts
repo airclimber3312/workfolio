@@ -1,3 +1,4 @@
+import {careerModelSelection,noteProvider,type NoteProvider} from "./noteProviders";
 import type { CareerProfile } from "./career";
 
 export interface CareerReadiness {
@@ -7,19 +8,23 @@ export interface CareerReadiness {
 
 export function careerReadiness(
   profile: CareerProfile,
-  config: { poeConfigured: boolean; serviceAccountConfigured: boolean; model: string },
+  config: { configuredProviders?: NoteProvider[]; poeConfigured: boolean; serviceAccountConfigured: boolean; model: string },
   templates: { id: string; profileId: string; kind: string }[],
 ): CareerReadiness {
   const common: string[] = [];
   if (profileReadOnly(profile)) common.push(`${profile.status} profiles are read-only. Change the profile status to enable changes and jobs.`);
   if (!profile.sheetId) common.push("Link a Google Sheet in Edit connection.");
   if (!config.serviceAccountConfigured) common.push("Add Google service-account credentials in Settings > Google.");
-  if (!config.poeConfigured) common.push("Add a Poe API key in Settings > AI.");
+
   const salary = [...common], documents = [...common];
-  if (!(profile.salaryModel || profile.generationModel || config.model).trim())
-    salary.push("Select a salary model in AI & templates.");
-  if (!(profile.generationModel || config.model).trim())
-    documents.push("Select a resume & cover letter model in AI & templates.");
+  const checkModel=(model:string,errors:string[],label:string)=>{
+    if(!model.trim()){errors.push("Select a "+label+" model in AI & templates.");return;}
+    const provider=noteProvider(careerModelSelection(model));
+    if(provider!=="local"&&!(config.configuredProviders?.includes(provider)??(provider==="poe"&&config.poeConfigured)))
+      errors.push("Add the "+(provider==="poe"?"Poe":provider)+" API key in Settings > AI.");
+  };
+  checkModel(profile.salaryModel||profile.generationModel||config.model,salary,"salary");
+  checkModel(profile.generationModel||config.model,documents,"resume & cover letter");
   if (!(profile.salaryPrompt.trim()||profile.aiRequests?.salary.instructions.trim()||profile.aiRequests?.salary.userPrompt.trim()||profile.aiRequests?.salary.responsePrompt?.trim())) salary.push("Add a salary generation prompt in AI & templates.");
   if (!(profile.tailoringPrompt.trim()||profile.aiRequests?.documents.instructions.trim()||profile.aiRequests?.documents.userPrompt.trim()||profile.aiRequests?.documents.responsePrompt?.trim())) documents.push("Add a resume & cover letter generation prompt in AI & templates.");
   for (const [kind, id] of [["resume", profile.defaultResumeTemplate], ["cover", profile.defaultCoverTemplate]])

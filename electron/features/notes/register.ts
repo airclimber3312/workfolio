@@ -65,7 +65,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
   }catch{return new Response('Attachment unavailable',{status:404});}
  });
  handle('note:assist',async value=>{
-  const input=z.object({text:z.string().max(1000000),recordingId:uuid.optional(),transcriptJobId:uuid.optional(),action:z.enum(['summary','tasks','decisions','followup','questions','custom']),instruction:z.string().max(4000),model:noteModelSchema,device:z.enum(['auto','cpu','cuda'])}).parse(value);
+  const input=z.object({text:z.string().max(1000000),recordingId:uuid.optional(),transcriptJobId:uuid.optional(),action:z.enum(['summary','tasks','decisions','followup','questions','custom']),instruction:z.string().max(8002),model:noteModelSchema,device:z.enum(['auto','cpu','cuda'])}).parse(value);
   let text=input.text;
   if(input.recordingId){const recording=getRecordings().find(r=>r.id===input.recordingId);if(!recording)throw new Error('Recording not found.');text=recording.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n');}
   if(input.transcriptJobId){

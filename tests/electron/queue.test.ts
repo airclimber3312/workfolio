@@ -88,3 +88,21 @@ it('rejects admission on database failure without starting an unsaved job',async
 it('rejects failed tag saves and restores failed export admission',async()=>{
  const {queue,store,backend,settings,media,sent}=setup();const [job]=queue.enqueue([media],settings,['work']);await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'f'.repeat(64),outputs:[]});store.saveJobs=()=>{throw new Error('Disk full');};expect(()=>queue.setTags(job.id,['new'])).toThrow('Disk full');expect(job.tags).toEqual(['work']);const count=sent.length;await expect(queue.action(job.id,'export',settings)).rejects.toThrow('Disk full');expect(job.state).toBe('Completed');expect(sent).toHaveLength(count);
 });
+
+it('applies speaker counts to only their selected files and keeps bulk export admission atomic',async()=>{
+ const {queue,backend,settings,media,sent}=setup(2);
+ const second={...media,path:'F:\\second.wav',name:'second.wav'};
+ const [one,two]=queue.enqueue([media,second],settings,[],{[media.path]:3});
+ await tick();
+ expect(sent[0].settings).toMatchObject({diarize:true,exactSpeakers:3});
+ expect(sent[1].settings).toMatchObject({diarize:false,exactSpeakers:null});
+ backend.emit('event',{type:'complete',jobId:one.id,outputs:[]});
+ expect(()=>queue.exportTranscripts([one.id,two.id],settings)).toThrow('finish');
+ expect(queue.get(one.id).state).toBe('Completed');
+ backend.emit('event',{type:'complete',jobId:two.id,outputs:[]});
+ queue.exportTranscripts([one.id,two.id],{...settings,outputFormats:['json'],overwrite:true});
+ await tick();
+ expect(sent.slice(2).map(item=>[item.jobId,item.type,item.settings.outputFormats,item.settings.overwrite])).toEqual([
+  [one.id,'export',['json'],false],[two.id,'export',['json'],false]
+ ]);
+});

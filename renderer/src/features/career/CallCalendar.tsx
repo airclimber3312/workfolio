@@ -1,3 +1,4 @@
+import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
 import { usePageSize } from "../../hooks/usePageSize";
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -35,6 +36,7 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const [analytics, setAnalytics] = useState(false), [flowId, setFlowId] = useState<string>();
   const [stageFilter, setStageFilter] = useState("");
   const [periodFrom, setPeriodFrom] = useState(""), [periodTo, setPeriodTo] = useState("");
+  const search=useDebouncedValue(query);
   const flow = useMemo(() => interviewJourneys(data.calls), [data.calls]);
   const [historyPage, setHistoryPage] = useState(0), [historyPageSize, setHistoryPageSize] = usePageSize("interviews");
   const historyList = useRef<HTMLDivElement>(null);
@@ -50,8 +52,8 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const zones = data.preferences.timezones.length ? data.preferences.timezones : [Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"];
   const zone = zones[0], today = zonedCallInput(now, zone).slice(0, 10);
   const zoneLabel = (value: string) => data.preferences.timezoneLabels[value] || callZoneLabel(value);
-  useEffect(() => setHistoryPage(0), [profileId, outcome, query, stageFilter, periodFrom, periodTo, period, hidden.join(",")]);
-  useEffect(() => setSelectedCalls([]), [profileId, outcome, query, stageFilter, periodFrom, periodTo, period, hidden.join(","), history, analytics]);
+  useEffect(() => setHistoryPage(0), [profileId, outcome, search, stageFilter, periodFrom, periodTo, period, hidden.join(",")]);
+  useEffect(() => setSelectedCalls([]), [profileId, outcome, search, stageFilter, periodFrom, periodTo, period, hidden.join(","), history, analytics]);
   const reload = async () => { setData(callCalendarSchema.parse(await window.desktop.careerCallCalendar())); setReady(true); };
   useEffect(() => {
     let alive = true;
@@ -96,12 +98,26 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const analyticsProfileCalls = useMemo(() => careerProfileCalls(data.calls, careerProfiles), [data.calls, careerProfiles]);
   const availableCalls = analytics ? analyticsProfileCalls : data.calls;
   const availableProfiles = analytics ? careerProfiles : profiles;
-  const scoped = availableCalls.filter(c => job ? c.applicationId === job.id && c.profileId === job.profileId : profileId ? c.profileId === profileId : !hidden.includes(c.profileId));
-  const periodScoped = history || analytics ? scoped.filter(call => callWithinPeriod(call, periodFrom, periodTo, zone)) : scoped;
-  const filtered = periodScoped.filter(c => (!stageFilter || interviewType(c.stage) === stageFilter) && (!outcome || c.outcome === outcome) && `${c.company} ${c.title} ${c.stage} ${c.notes} ${c.contact} ${c.resumeStack || ""}`.toLowerCase().includes(query.toLowerCase()));
+  const scoped=useMemo(()=>availableCalls.filter(call=>job?call.applicationId===job.id&&call.profileId===job.profileId:
+    profileId?call.profileId===profileId:!hidden.includes(call.profileId)),[availableCalls,job,profileId,hidden]);
+  const periodScoped=useMemo(()=>history||analytics?scoped.filter(call=>callWithinPeriod(call,periodFrom,periodTo,zone)):scoped,
+    [history,analytics,scoped,periodFrom,periodTo,zone]);
+  const filtered=useMemo(()=>{
+    const term=search.toLowerCase();
+    return periodScoped.filter(call=>(!stageFilter||interviewType(call.stage)===stageFilter)&&(!outcome||call.outcome===outcome)&&
+      `${call.company} ${call.title} ${call.stage} ${call.notes} ${call.contact} ${call.resumeStack||""}`.toLowerCase().includes(term));
+  },[search,periodScoped,stageFilter,outcome]);
   const calls = filtered.filter(c => (history || analytics || !isUntimedInterviewStage(c.stage)) && (!history || period === "All" || (period === "Past" ? callHasStarted(c, now.getTime()) : !callHasStarted(c, now.getTime()))))
     .sort((a, b) => (Date.parse(interviewRecordTime(a)) || 0) - (Date.parse(interviewRecordTime(b)) || 0));
-  const historyPages = Math.max(1, Math.ceil(calls.length / historyPageSize));
+  const orderedCalls = period === "Upcoming" ? calls : [...calls].reverse();
+  const visibleIds = new Set(calls.map(call=>call.id));
+  const historyGroups = new Map<string, CareerCall[]>();
+  if (history) for (const call of orderedCalls) {
+    const journey = flow.byCall.get(call.id) || [call];
+    const key = journey[0].id;
+    if (!historyGroups.has(key)) historyGroups.set(key, journey.filter(step=>visibleIds.has(step.id)));
+  }
+  const historyPages = Math.max(1, Math.ceil(historyGroups.size / historyPageSize));
   const currentHistoryPage = Math.min(historyPage, historyPages - 1);
   useEffect(() => setHistoryPage(page => Math.min(page, historyPages - 1)), [historyPages]);
   const goToHistoryPage = (page: number) => {
@@ -181,7 +197,6 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const monthTile = (call: CareerCall) => <button type="button" className={`call-month-event ${monthDrag === call.id ? "is-dragging" : ""}`} key={call.id} draggable={!busy && call.outcome === "Scheduled"} onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", call.id); setMonthDrag(call.id); }} onDragEnd={() => { setMonthDrag(undefined); setDropDay(undefined); monthDragFinished.current = performance.now(); }} style={{ "--call-profile-color": profileCallColor(call.profileId, data.colors) } as CSSProperties} onClick={() => { if (performance.now() - monthDragFinished.current > 250) setDraft(call); }} title={`${call.company} · ${call.stage} · ${call.outcome}\n${timeRange(call)} ${zoneLabel(zone)}${call.outcome === "Scheduled" ? "\nDrag to another date" : ""}`}>
     <time>{callTimeLabel(call.startsAt, zone)}</time><span>{call.company} · {call.stage}</span><i className={`call-status-dot ${statusClass(call.outcome)}`}/>
   </button>;
-  const orderedCalls = period === "Upcoming" ? calls : [...calls].reverse();
   const callsByDay = new Map<string, CareerCall[]>();
   if (!history && !analytics && calendarView === "Month") for (const call of calls) {
     const key = zonedCallInput(call.startsAt, zone).slice(0, 10);
@@ -230,14 +245,17 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
         {analytics ? <InterviewAnalytics calls={filtered} profiles={careerProfiles} colors={data.colors} now={now.getTime()} zone={zone} onPeriod={(from, to) => { setPeriodFrom(from); setPeriodTo(to); }} onProfile={setProfileId} onType={setStageFilter}/> : profiles.length > 0 && (history ? <div className="call-history" ref={historyList}>
           {!!calls.length && <div className="call-history-selection"><label><input type="checkbox" aria-label="Select all filtered calls" checked={selectedVisible.length === calls.length} ref={node => { if (node) node.indeterminate = selectedVisible.length > 0 && selectedVisible.length < calls.length; }} disabled={busy} onChange={e => setSelectedCalls(e.target.checked ? calls.map(call => call.id) : [])}/>Select all ({calls.length})</label><span>{selectedVisible.length ? `${selectedVisible.length} selected across all pages` : "Select calls to manage"}</span>{!!selectedVisible.length && <button type="button" disabled={busy} onClick={() => setSelectedCalls([])}>Clear</button>}<button type="button" className="call-danger-button" disabled={busy || !selectedVisible.length} onClick={() => void deleteSelected()}><Trash2 size={14}/>Delete selected{selectedVisible.length ? ` (${selectedVisible.length})` : ""}</button></div>}
           {!calls.length && <div className="call-empty"><History size={26}/><h3>{period === "Past" ? "No past calls in this view" : period === "Upcoming" ? "No upcoming calls in this view" : "No interviews in this view"}</h3><p>{query || outcome || stageFilter || periodFrom || periodTo ? "Try changing your search or filters." : "Add an interview to start tracking rounds and results."}</p></div>}
-          {orderedCalls.slice(currentHistoryPage * historyPageSize, (currentHistoryPage + 1) * historyPageSize).map(call => <article className="call-history-row" key={call.id}>
+          {[...historyGroups.values()].slice(currentHistoryPage * historyPageSize, (currentHistoryPage + 1) * historyPageSize).map(group => <section className="call-history-group" key={group[0].id}>
+            <header><div><strong>{group[0].company}</strong><span>{group[0].title || "Interview"}</span></div><small>{group.length} {group.length===1?"step":"steps"}</small></header>
+            {group.map(call => <article className="call-history-row" key={call.id}>
             <input type="checkbox" className="call-history-checkbox" aria-label={`Select call ${call.company} ${call.stage} ${recordDay(call)}`} checked={selectedCalls.includes(call.id)} disabled={busy} onChange={e => setSelectedCalls(previous => e.target.checked ? [...previous, call.id] : previous.filter(id => id !== call.id))}/>
             <div className="call-history-date"><strong>{recordLabel(call, { month: "short", day: "numeric" })}</strong><span>{isUntimedInterviewStage(call.stage) ? "Recorded" : recordLabel(call, { year: "numeric", weekday: "short" })}</span></div>
             <button type="button" className="call-history-details" style={{ borderLeftColor: profileCallColor(call.profileId, data.colors) }} onClick={() => setDraft(call)}><strong>{call.company}<span>{call.stage}</span>{call.resumeStack && <span className="call-resume-stack" title="Resume stack">{call.resumeStack}</span>}</strong><span className="call-history-role">{call.title || "Interview"}{!job && <> · {profileFor(call) ? profileName(profileFor(call)!) : "Removed profile"}</>}</span>{isUntimedInterviewStage(call.stage) ? <span><GitBranch size={12}/>No scheduled time</span> : <span><Clock3 size={12}/>{timeRange(call)} {zoneLabel(zone)} · {call.duration}m</span>}{!isUntimedInterviewStage(call.stage) && zones.length > 1 && <small>{zones.slice(1).map(z => `${callTimeLabel(call.startsAt, z)} ${zoneLabel(z)}`).join(" · ")}</small>}{call.notes && <p>{call.notes}</p>}</button>
             <span className={`call-outcome ${statusClass(call.outcome)}`} title={call.autoFailed ? "Automatically failed after the feedback waiting period" : undefined}>{call.outcome}</span><div className="call-round-actions"><button type="button" className="call-next-round" aria-label={`View interview flow for ${call.company} ${call.stage}`} onClick={() => setFlowId(call.id)}><GitBranch size={14}/><span>Flow · {flow.byCall.get(call.id)?.length || 1}</span></button>{(!isUntimedInterviewStage(call.stage) || canScheduleNextRound(call)) && <button type="button" className="call-next-round" title={`Add a call or step to ${call.company}'s flow`} onClick={() => add(today, 9 * 60, call)}><Plus size={14}/><span>Add call / step</span></button>}</div>
           </article>)}
+          </section>)}
           {!!calls.length && <div className="call-history-footer">
-            <span role="status">{currentHistoryPage * historyPageSize + 1}–{Math.min((currentHistoryPage + 1) * historyPageSize, calls.length)} of {calls.length} steps · {zoneLabel(zone)}</span>
+            <span role="status">{currentHistoryPage * historyPageSize + 1}–{Math.min((currentHistoryPage + 1) * historyPageSize, historyGroups.size)} of {historyGroups.size} interview groups · {zoneLabel(zone)}</span>
             <label className="call-page-size">Per page<select aria-label="Interviews per page" value={historyPageSize} onChange={e => { setHistoryPageSize(Number(e.target.value)); goToHistoryPage(0); }}>{[10, 25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
             <nav className="call-pagination" aria-label="Call history pages">
               <button type="button" aria-label="Previous call history page" disabled={currentHistoryPage === 0} onClick={() => goToHistoryPage(currentHistoryPage - 1)}><ChevronLeft size={14}/></button>

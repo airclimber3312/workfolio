@@ -36,20 +36,19 @@ export function NoteProviderSettings({
   };
   return (
     <section className="card provider-settings">
-      <h2>Meeting AI providers</h2>
+      <h2>AI provider credentials</h2>
       <p>
         Choose Local, Poe, OpenAI, OpenRouter or Claude in the text-model
-        selector. API keys use OS encryption and are excluded from backups. Poe
-        uses the shared key below.
+        selector. API keys use OS encryption and are excluded from backups.
       </p>
-      {["openai", "openrouter", "claude"].map((provider) => (
+      {["poe", "openai", "openrouter", "claude"].map((provider) => (
         <div className="provider-credential-row" key={provider}>
           <label>
             {provider === "claude"
               ? "Claude / Anthropic"
               : provider === "openai"
                 ? "OpenAI"
-                : "OpenRouter"}{" "}
+                : provider === "poe" ? "Poe" : "OpenRouter"}{" "}
             API key
             <input
               type="password"

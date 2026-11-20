@@ -6,7 +6,7 @@ import {liveModels} from '../../shared/liveModels';
 const setup=()=>{const secrets=new Map<string,string>();const repo={secret:(key:string)=>secrets.get(key)||'',hasSecret:(key:string)=>secrets.has(key),setSecret:(key:string,value:string)=>secrets.set(key,value),removeSecret:(key:string)=>secrets.delete(key)};return {cloud:new CloudNotes(repo as any),secrets};};
 afterEach(()=>vi.unstubAllGlobals());
 it('offers the requested local models and accepts cloud model IDs without accepting arbitrary endpoints',()=>{
- expect(noteModels.map(m=>m.id)).toEqual(['ollama:phi4-mini']);
+ expect(noteModels.map(m=>m.id)).toEqual(['ollama:phi4-mini','ollama:phi4:14b']);
  expect(liveModels.map(m=>m.id)).toEqual(['nemotron-streaming']);
  expect(noteModelSchema.safeParse('openrouter:anthropic/claude-sonnet').success).toBe(true);
  expect(noteModelSchema.safeParse('https://example.com/model').success).toBe(false);

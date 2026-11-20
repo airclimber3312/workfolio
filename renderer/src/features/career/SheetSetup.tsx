@@ -148,47 +148,33 @@ export function GoogleAccount({
   perform: Perform;
   refresh: () => Promise<void>;
 }) {
+  const accounts = config.serviceAccountEmails ?? (config.serviceAccountEmail ? [config.serviceAccountEmail] : []);
   return (
     <section className="card native-account">
       <div>
-        <small>GOOGLE SERVICE ACCOUNT</small>
-        <h3>
-          {config.serviceAccountEmail || "Connect your Google service account"}
-        </h3>
-        <p>
-          {config.serviceAccountEmail
-            ? "One account for all selected profiles. Share each Google Sheet with this address."
-            : "Import the JSON key for the account that can access your sheets. The email address alone does not provide access."}
-        </p>
+        <h2>Google service accounts</h2>
+        <p>Profiles without a specific assignment use the active account for Google Sheets and Drive. Share each sheet and folder with the account that needs access.</p>
+      </div>
+      <div className="account-list">
+        {accounts.map(email=><div className="provider-credential-row" key={email}>
+          <strong>{email}</strong>
+          <div className="button-row">
+            {email===config.serviceAccountEmail?<span className="badge state-completed">Active</span>:<button disabled={busy} onClick={()=>void perform("Active Google account updated.",async()=>{
+              await window.desktop.careerServiceAccount("activate",email);
+              await refresh();
+            })}>Use account</button>}
+            <button disabled={busy} onClick={()=>void perform("Service account removed.",async()=>{
+              await window.desktop.careerServiceAccount("remove",email);
+              await refresh();
+            })}>Remove key</button>
+          </div>
+        </div>)}
       </div>
       <div className="button-row">
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={() =>
-            void perform("Google service account updated.", async () => {
-              await window.desktop.careerServiceAccount("import");
-              await refresh();
-            })
-          }
-        >
-          {config.serviceAccountEmail
-            ? "Replace JSON key"
-            : "Import service-account JSON"}
-        </button>
-        {config.serviceAccountEmail && (
-          <button
-            disabled={busy}
-            onClick={() =>
-              void perform("Service account removed.", async () => {
-                await window.desktop.careerServiceAccount("remove");
-                await refresh();
-              })
-            }
-          >
-            Remove key
-          </button>
-        )}
+        <button className="primary" disabled={busy} onClick={()=>void perform("",async()=>{
+          await window.desktop.careerServiceAccount("import");
+          await refresh();
+        })}>Import service-account JSON</button>
       </div>
     </section>
   );

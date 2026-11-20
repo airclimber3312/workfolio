@@ -21,12 +21,7 @@ export async function convertRecording(source:string,screen:boolean,format:Recor
   const temp=path.join(folder,`.workfolio-converting-${randomUUID()}.${format}`);
   fs.closeSync(fs.openSync(temp,'wx'));
   try {
-    await new Promise<void>((resolve,reject)=>{
-      const child=spawn(ffmpeg,recordingConversionArgs(source,temp,screen,format),{shell:false,windowsHide:true,stdio:['ignore','ignore','pipe'],signal});
-      let details='';child.stderr.on('data',chunk=>{details=(details+chunk.toString()).slice(-4000);});
-      child.on('error',error=>{details=error.message;});
-      child.on('close',code=>{if(code===0&&!signal.aborted)resolve();else reject(new Error(signal.aborted?'Recording conversion interrupted.':details.trim()||`FFmpeg exited with code ${code}.`));});
-    });
+    await runConversion(source,temp,screen,format,ffmpeg,signal);
     if(!fs.statSync(temp).size)throw new Error('Recording conversion produced an empty file.');
     const stem=path.basename(source,path.extname(source));let number=1;
     for(;;){
@@ -36,4 +31,27 @@ export async function convertRecording(source:string,screen:boolean,format:Recor
       catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;number++;}
     }
   } finally {await fs.promises.unlink(temp).catch(()=>{});}
+}
+
+function runConversion(source:string,target:string,screen:boolean,format:RecordingFormat,ffmpeg:string,signal?:AbortSignal) {
+  return new Promise<void>((resolve,reject)=>{
+      const child=spawn(ffmpeg,recordingConversionArgs(source,target,screen,format),{shell:false,windowsHide:true,stdio:['ignore','ignore','pipe'],signal});
+      let details='';child.stderr.on('data',chunk=>{details=(details+chunk.toString()).slice(-4000);});
+      child.on('error',error=>{details=error.message;});
+      child.on('close',code=>{if(code===0&&!signal?.aborted)resolve();else reject(new Error(signal?.aborted?'Recording conversion interrupted.':details.trim()||`FFmpeg exited with code ${code}.`));});
+  });
+}
+
+export async function extractAudio(source:string,target:string,format:'mp3'|'m4a'|'wav'|'flac',ffmpeg:string) {
+  if(path.extname(target).toLowerCase()!=='.'+format)throw new Error('Choose a filename ending in .'+format+'.');
+  if(path.resolve(source).toLowerCase()===path.resolve(target).toLowerCase())throw new Error('Choose a different file for the audio.');
+  const temp=path.join(path.dirname(target),'.workfolio-audio-'+randomUUID()+'.'+format);
+  fs.closeSync(fs.openSync(temp,'wx'));
+  try {
+    await runConversion(source,temp,false,format,ffmpeg);
+    if(!fs.statSync(temp).size)throw new Error('Audio conversion produced an empty file.');
+    await fs.promises.rename(temp,target);
+  } finally {
+    await fs.promises.unlink(temp).catch(()=>{});
+  }
 }

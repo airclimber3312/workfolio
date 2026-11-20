@@ -8,8 +8,10 @@ import {
 } from "../../../shared/career";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 
+const preferenceKeys=['config','choice-catalog','workspace:preferences','common_temporary_blacklist','date-sync:on-change','copy-workflow:batch','url-cleaner:rules','bid-proof:config'] as const;
 export const careerBackupSchema = z.object({
   callCalendar: callCalendarSchema.default({}),
+  preferences:z.record(z.string(),z.unknown()).optional(),
   deletedJobs:z.record(z.string().uuid(),z.array(z.string().max(3000)).max(50000)).default({}),
   globalBlacklist: z.array(z.string().max(500)).max(5000).default([]),
   profiles: z
@@ -24,14 +26,27 @@ export const careerBackupSchema = z.object({
   documents: z.array(documentSchema).max(200000),
   templates: z.array(templateSchema).max(10000),
 });
+export function calendarBackup(db:WorkspaceDatabase) {
+  const data=db.connection.prepare("SELECT data FROM career_settings WHERE key='call-calendar'").get()?.data;
+  return callCalendarSchema.parse(JSON.parse(String(data??"{}")));
+}
+export function restoreCallCalendar(db:WorkspaceDatabase,value:unknown) {
+  db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data")
+    .run(JSON.stringify(callCalendarSchema.parse(value)));
+}
 export function careerBackup(db: WorkspaceDatabase) {
   const data = (table: string) =>
     db.connection
       .prepare("SELECT data FROM " + table)
       .all()
       .map((r) => JSON.parse(String(r.data)));
+  const preferences=Object.fromEntries(preferenceKeys.flatMap(key=>{
+    const row=db.connection.prepare("SELECT data FROM career_settings WHERE key=?").get(key);
+    return row?[[key,JSON.parse(String(row.data))]]:[];
+  }));
   return careerBackupSchema.parse({
-    callCalendar: JSON.parse(String(db.connection.prepare("SELECT data FROM career_settings WHERE key='call-calendar'").get()?.data || "{}")),
+    preferences,
+    callCalendar: calendarBackup(db),
     deletedJobs:Object.fromEntries(db.connection.prepare("SELECT key,data FROM career_settings WHERE key LIKE 'deleted-jobs:%'").all().filter(row=>db.connection.prepare('SELECT 1 FROM career_profiles WHERE id=?').get(String(row.key).slice('deleted-jobs:'.length))).map(row=>[String(row.key).slice('deleted-jobs:'.length),JSON.parse(String(row.data))])),
     globalBlacklist: JSON.parse(
       String(
@@ -83,7 +98,15 @@ export function restoreCareer(
       "INSERT INTO career_settings(key,data) VALUES('global_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
     )
     .run(JSON.stringify(value.globalBlacklist));
-  db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(JSON.stringify(value.callCalendar));
+  restoreCallCalendar(db,value.callCalendar);
+  if(value.preferences){
+    const remove=db.connection.prepare("DELETE FROM career_settings WHERE key=?");
+    const insert=db.connection.prepare("INSERT INTO career_settings(key,data) VALUES(?,?)");
+    for(const key of preferenceKeys){
+      remove.run(key);
+      if(Object.hasOwn(value.preferences,key))insert.run(key,JSON.stringify(value.preferences[key]));
+    }
+  }
   // OAuth sessions are deliberately never restored or backed up.
   db.connection
     .prepare("DELETE FROM career_secrets WHERE key LIKE 'google:%'")

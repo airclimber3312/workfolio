@@ -230,3 +230,20 @@ it("polls only the unresolved file after its synced folders are found", async ()
     "'company' in parents",
   );
 });
+
+it("resolves and caches independently assigned service accounts", async () => {
+  const secrets=new Map([["google-service-account","default"],["google-service-account:other@example.com","other"]]);
+  const google=new CareerGoogle({
+    profile:(id:string)=>({googleServiceAccount:id==="pinned"?"other@example.com":""}),
+    hasSecret:(name:string)=>secrets.has(name),
+    secret:(name:string)=>secrets.get(name)||"",
+  } as any);
+  vi.mocked(serviceAccessToken).mockImplementation(async source=>"token:"+source);
+  expect(await Promise.all([google.token("default"),google.token("pinned"),google.token("pinned")])).toEqual(["token:default","token:other","token:other"]);
+  expect(serviceAccessToken).toHaveBeenCalledTimes(2);
+  expect(await google.token("default")).toBe("token:default");
+  expect(serviceAccessToken).toHaveBeenCalledTimes(2);
+  secrets.delete("google-service-account:other@example.com");
+  expect(google.connected("pinned")).toBe(false);
+  await expect(google.token("pinned")).rejects.toThrow("service-account JSON key");
+});

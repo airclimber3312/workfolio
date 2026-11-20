@@ -46,3 +46,40 @@ it('rolls back failed restore transactions and removes newly installed attachmen
   expect(db.list<any>('notes')).toHaveLength(1);expect(db.list<any>('notes')[0].title).toBe('Keep me');checked.dispose();
  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+it('includes profile documents and calendar in a career archive and restores optional media as new copies',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-backup-scopes-')),db=new WorkspaceDatabase(root);
+ const profileId=randomUUID(),docId=randomUUID(),noteId=randomUUID(),recordingId=randomUUID();
+ const document=path.join(root,'career','profile-documents',profileId,docId+'.html');
+ const profile={id:profileId,name:'Example',createdAt:1,updatedAt:1,profileDocuments:[{id:docId,name:'Resume',kind:'html',importedAt:1}]};
+ const video=path.join(root,'interview.webm'),careerArchive=path.join(root,'career.wfb.gz'),fullArchive=path.join(root,'full.wfb.gz');
+ try{
+  db.setSettings(defaults);
+  db.connection.prepare('INSERT INTO career_profiles(id,data,private_data) VALUES(?,?,?)').run(profileId,JSON.stringify(profile),'');
+  db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?)").run(JSON.stringify({preferences:{timezones:['America/Los_Angeles']}}));
+  db.replace('notes',[{id:noteId,title:'Still here',body:'Unchanged',updatedAt:1}]);
+  db.replace('recordings',[{id:recordingId,name:'Interview',path:video,createdAt:1,status:'completed',options:{name:'Interview',screen:true,microphone:false,systemAudio:false,transcribe:false,notes:false},segments:[],notes:''}]);
+  fs.mkdirSync(path.dirname(document),{recursive:true});
+  fs.writeFileSync(document,'<html>Resume</html>');
+  fs.writeFileSync(video,'media bytes');
+  await createBackup(db,careerArchive,undefined,{scope:'career'});
+  await createBackup(db,fullArchive,undefined,{includeMedia:true});
+  fs.writeFileSync(document,'different resume');
+  db.connection.exec("DELETE FROM career_settings WHERE key='call-calendar'");
+  const career=await inspectBackup(careerArchive,root);
+  try{
+   restoreBackup(db,career);
+   expect(db.list<any>('notes')[0].id).toBe(noteId);
+   expect(fs.readFileSync(document,'utf8')).toBe('<html>Resume</html>');
+   expect(String(db.connection.prepare("SELECT data FROM career_settings WHERE key='call-calendar'").get()?.data)).toContain('America/Los_Angeles');
+  }finally{career.dispose();}
+  const full=await inspectBackup(fullArchive,root);
+  try{
+   restoreBackup(db,full);
+   const media=db.list<any>('recordings')[0].path;
+   expect(media).not.toBe(video);
+   expect(fs.readFileSync(media,'utf8')).toBe('media bytes');
+   expect(fs.readFileSync(video,'utf8')).toBe('media bytes');
+  }finally{full.dispose();}
+ }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
+});

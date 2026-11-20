@@ -125,14 +125,26 @@ export function interviewJourneys(calls: CareerCall[]) {
     const key = call.profileId + ":" + normalizedJobUrl(call.jobUrl), ids = applicationsByUrl.get(key) || new Set<string>();
     ids.add(call.applicationId); applicationsByUrl.set(key, ids);
   }
+  const roleKey=(call:CareerCall)=>JSON.stringify([call.profileId,text(call.company),text(call.title)]);
+  const linkedIdentity=(call:CareerCall)=>{
+    const linkedApplications=call.jobUrl?applicationsByUrl.get(call.profileId+":"+normalizedJobUrl(call.jobUrl)):undefined;
+    const applicationId=call.applicationId||(linkedApplications?.size===1?[...linkedApplications][0]:undefined);
+    return applicationId?"app:"+applicationId:call.jobUrl?"url:"+normalizedJobUrl(call.jobUrl):undefined;
+  };
+  const jobsByRole=new Map<string,Set<string>>();
+  for(const call of calls){
+    const identity=linkedIdentity(call);
+    if(!identity||!call.company.trim()||!call.title.trim())continue;
+    const key=roleKey(call), jobs=jobsByRole.get(key)??new Set<string>();
+    jobs.add(identity);
+    jobsByRole.set(key,jobs);
+  }
   for (const call of calls) {
     const previous = call.previousCallId && byId.get(call.previousCallId);
     if (previous && previous.profileId === call.profileId) join(call.id, previous.id);
-    const linkedApplications = call.jobUrl ? applicationsByUrl.get(call.profileId + ":" + normalizedJobUrl(call.jobUrl)) : undefined;
-    const applicationId = call.applicationId || (linkedApplications?.size === 1 ? [...linkedApplications][0] : undefined);
-    const identity = applicationId ? "app:" + applicationId
-      : call.jobUrl ? "url:" + normalizedJobUrl(call.jobUrl)
-      : call.title.trim() ? "manual:" + JSON.stringify([text(call.company), text(call.title)]) : undefined;
+    const keyForRole=roleKey(call), jobCandidates=jobsByRole.get(keyForRole);
+    const identity=linkedIdentity(call)??(jobCandidates?.size===1?[...jobCandidates][0]:
+      call.company.trim()&&call.title.trim()?"manual:"+keyForRole:undefined);
     if (!identity) continue;
     const key = call.profileId + ":" + identity, first = identities.get(key);
     if (first) join(call.id, first); else identities.set(key, call.id);

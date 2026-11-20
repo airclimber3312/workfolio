@@ -51,7 +51,7 @@ def live_complete(root,name):
 def transcription_dependencies(root, settings=None):
     from backend.storage.support import alignment_ready, silero_ready
     settings=settings or {}; missing=[]
-    if not silero_ready(root):missing.append('Voice detection support')
+    if settings.get('model')!='canary-qwen-2.5b' and not silero_ready(root):missing.append('Voice detection support')
     if settings.get('align',True) and not alignment_ready(root,settings.get('language') or 'en'):
         missing.append('Alignment support: '+(settings.get('language') or 'en'))
     if settings.get('diarize') and not pipeline_files(Path(root)/'models',settings.get('diarizationModel') or DIARIZATION[0]):
@@ -67,9 +67,10 @@ def inventory(root,settings=None):
     language=(settings or {}).get('language') or 'en'
     add('support','silero',silero_ready(root),'Voice detection support; download before first file transcription')
     add('support','alignment:'+language,alignment_ready(root,language),'Word alignment for '+language+'; Auto language may need another language after detection')
-    missing=transcription_dependencies(root,settings)
-    for model in model_info(root/'models'):add('transcription',model['name'],model['cached'] and not missing,model['approximateSize']+('; missing '+', '.join(missing) if missing else ''))
-    add('transcription','canary-qwen-2.5b',hf_complete(root/'models'/'canary'/'hub',CANARY),'Requires separate NeMo runtime; see Settings')
+    whisper_missing=transcription_dependencies(root,{**(settings or {}),'model':'whisper'})
+    for model in model_info(root/'models'):add('transcription',model['name'],model['cached'] and not whisper_missing,model['approximateSize']+('; missing '+', '.join(whisper_missing) if whisper_missing else ''))
+    canary_missing=transcription_dependencies(root,{**(settings or {}),'model':'canary-qwen-2.5b'})
+    add('transcription','canary-qwen-2.5b',hf_complete(root/'models'/'canary'/'hub',CANARY) and not canary_missing,'Requires separate NeMo runtime; see Settings'+('; missing '+', '.join(canary_missing) if canary_missing else ''))
     for name in ['nemotron-streaming']:add('live',name,live_complete(root,name))
     for name,repo in NOTES.items():
         target=root/'notes-model'/'local'/repo.split('/')[-1]
@@ -94,18 +95,19 @@ def prepare(root,key,token=None,settings=None):
         if name=='silero':prepare_silero(root)
         else:prepare_alignment(root,name.split(':',1)[1])
     elif category=='transcription':
-        if name=='canary-qwen-2.5b':snapshot_download(CANARY,cache_dir=str(root/'models'/'canary'/'hub'))
+        from backend.storage.support import prepare_silero, prepare_alignment, silero_ready, alignment_ready
+        if name=='canary-qwen-2.5b':
+            if not hf_complete(root/'models'/'canary'/'hub',CANARY):
+                snapshot_download(CANARY,cache_dir=str(root/'models'/'canary'/'hub'))
         else:
             from faster_whisper.utils import download_model
             if not any(m['name']==name and m['cached'] for m in model_info(root/'models')):
                 download_model(name,cache_dir=str(root/'models'))
-            from backend.storage.support import prepare_silero,prepare_alignment
-            from backend.storage.support import silero_ready,alignment_ready
             if not silero_ready(root):prepare_silero(root)
-            language=(settings or {}).get('language') or 'en'
-            if (settings or {}).get('align',True) and not alignment_ready(root,language):prepare_alignment(root,language)
-            if (settings or {}).get('diarize'):
-                prepare(root,'diarization:'+((settings or {}).get('diarizationModel') or DIARIZATION[0]),token,settings)
+        language=(settings or {}).get('language') or 'en'
+        if (settings or {}).get('align',True) and not alignment_ready(root,language):prepare_alignment(root,language)
+        if (settings or {}).get('diarize'):
+            prepare(root,'diarization:'+((settings or {}).get('diarizationModel') or DIARIZATION[0]),token,settings)
     elif category=='notes':model_directory(root,NOTES[name])
     elif category=='live':
         if name in ZIPFORMER:model_path(root,name)

@@ -10,6 +10,7 @@ import {
   getProfileFields,
   type ProfileField,
 } from "../../../../shared/careerProfileFields";
+import {GeneratedDocumentsView} from "./GeneratedDocumentsView";
 import { ProfileDocumentsView } from "./ProfileDocumentsView";
 import { TemplateFieldsEditor } from "./TemplateFieldsEditor";
 import { ProfileFieldSetup } from "./ProfileFieldSetup";
@@ -235,7 +236,7 @@ export function ProfileEditor({
           </>
         )}
       </fieldset>
-      {section === "Documents" && (
+      {section === "Documents" && (<>
         <ProfileDocumentsView
           profileId={profile.id}
           busy={busy}
@@ -243,7 +244,8 @@ export function ProfileEditor({
           refresh={refresh}
           editingEnabled={editingEnabled && !readOnly}
         />
-      )}
+        <GeneratedDocumentsView key={profile.id} profileId={profile.id}/>
+      </>)}
     </section>
   );
 }

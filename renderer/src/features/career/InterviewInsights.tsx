@@ -54,6 +54,10 @@ export function InterviewAnalytics({ calls: suppliedCalls, profiles, colors, now
   const [view, setView] = useState<"charts" | "tables">("charts");
   const [activityPeriod, setActivityPeriod] = useState<"month" | "week">("month");
   const details = detailedInterviewAnalytics(calls, now), activity = interviewActivity(calls, zone, activityPeriod);
+  const scheduled=calls.filter(call=>!isUntimedInterviewStage(call.stage)&&Number.isFinite(Date.parse(call.startsAt)));
+  const scheduledMinutes=scheduled.reduce((minutes,call)=>minutes+call.duration,0);
+  const dateFormat=new Intl.DateTimeFormat("en-CA",{dateStyle:"short",timeZone:zone});
+  const days=new Set(scheduled.map(call=>dateFormat.format(new Date(call.startsAt)))).size;
   const table = (kind: "profile" | "type") => {
     const groups = new Map<string, CareerCall[]>();
     calls.forEach(call => { const key = kind === "profile" ? call.profileId : interviewType(call.stage), group = groups.get(key) || []; group.push(call); groups.set(key, group); });
@@ -75,6 +79,8 @@ export function InterviewAnalytics({ calls: suppliedCalls, profiles, colors, now
       <div><span>Applications tracked</span><strong>{details.applications}</strong></div><div><span>Companies</span><strong>{details.companies}</strong></div>
       <div><span>Steps per application</span><strong>{details.averageSteps.toFixed(1)}</strong></div><div><span>Average recorded span</span><strong>{details.averageSpanDays === null ? "—" : `${details.averageSpanDays.toFixed(1)} days`}</strong></div>
       <div><span>Feedback pending 7+ days</span><strong>{details.overdueFeedback}</strong></div><div><span>Past calls without a result</span><strong>{details.unloggedPastCalls}</strong></div>
+      <div><span>Scheduled time</span><strong>{scheduledMinutes>=60?`${Math.floor(scheduledMinutes/60)}h ${scheduledMinutes%60}m`:`${scheduledMinutes}m`}</strong><small>{scheduled.length} calls across {days} days</small></div>
+      <div><span>Average scheduled call length</span><strong>{scheduled.length?Math.round(scheduledMinutes/scheduled.length)+' min':'N/A'}</strong></div>
     </div>
     {!calls.length ? <div className="call-empty"><h3>No interviews match this view</h3><p>Add interviews or adjust your filters to see insights.</p></div> : <>
       <section className="interview-breakdown"><div className="interview-analytics-heading"><h3>Activity over time</h3><select aria-label="Interview activity period" value={activityPeriod} onChange={event => setActivityPeriod(event.target.value as "month" | "week")}><option value="month">By month</option><option value="week">By week</option></select></div>

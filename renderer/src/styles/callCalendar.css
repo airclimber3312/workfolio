@@ -496,3 +496,22 @@
 .interview-depth meter { width: 100%; height: 18px; accent-color: #818cf8; }
 .interview-depth strong { text-align: right; }
 .interview-depth small { font-weight: 400; color: var(--muted); }
+
+.call-history-group { border: 1px solid var(--border); border-radius: 13px; background: var(--card); overflow: hidden; margin-bottom: 14px; }
+.call-history-group > header { display: flex; justify-content: space-between; gap: 10px; padding: 13px 15px; background: var(--accent-dark); }
+.call-history-group > header div { display: grid; gap: 4px; }
+.call-history-group > header span { font-size: 12px; color: var(--muted); }
+.call-history-group .call-history-row { margin-inline: 13px; }
+.call-history-group .call-history-row:last-child { border-bottom: 0; }
+.interview-breakdown { background: var(--card); border-radius: 14px; }
+.interview-xy-chart { background: color-mix(in srgb, var(--card) 75%, var(--input)); border-radius: 12px; }
+.interview-chart-grid { stroke-dasharray: 0; opacity: .65; }
+.interview-chart-caption { min-height: 44px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--border); font-size: 12px; }
+.interview-chart-caption span { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.interview-chart-caption span b { color: var(--text); }
+.interview-chart-segment.scheduled { fill: #6c96e8; }
+.interview-chart-segment.awaiting-feedback { fill: #d8aa48; }
+.interview-chart-segment.passed { fill: #429e78; }
+.interview-chart-segment.failed { fill: #db6575; }
+.interview-chart-segment.cancelled { fill: #98a0b3; }
+.interview-chart-segment.no-show { fill: #a686d3; }

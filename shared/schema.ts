@@ -47,6 +47,8 @@ export const settingsSchema = z.object({
   autoNotes: z.boolean().default(true),
   notesModel: noteModelSchema.default('ollama:phi4-mini'),
   notesDevice: z.enum(['auto','cpu','cuda']).default('auto'),
+  notePrompts: z.array(z.object({id: z.string().uuid(), name: z.string().trim().min(1).max(80), instruction: z.string().trim().min(1).max(4000)})).max(40).default([]),
+  recordingNotePreset: z.string().uuid().or(z.literal('')).default(''),
   recordingNotesPrompt: z.string().max(4000).default(''),
   closeBehavior: z.enum(['tray','quit']).default('tray'),
   floatingRecordingToolbar: z.boolean().default(true),
@@ -74,7 +76,7 @@ export type Transcript = z.infer<typeof transcriptSchema>;
 export interface MediaFile { path: string; name: string; size: number; duration: number; mediaType: string; audioCodec: string; videoCodec?: string; resolution?: string }
 export type JobState = 'Queued' | 'Preparing' | 'Transcribing' | 'Aligning' | 'Diarizing' | 'Exporting' | 'Completed' | 'Failed' | 'Cancelled';
 export interface Job { title?: string; mediaDeleted?: boolean; tags?: string[]; id: string; media: MediaFile; settings: Settings; state: JobState; progress: number; stage: string; message: string; createdAt: number; startedAt?: number; endedAt?: number; transcriptCompletedAt?: number; outputs: string[]; cacheKey?: string; cacheOwnerId?: string; cacheInputIdentity?: string; error?: string; action?: 'start' | 'retryDiarization' | 'export'; }
-export interface LogEntry { time: number; level: 'normal' | 'debug'; message: string; jobId?: string }
+export interface LogEntry { time: number; level: 'normal' | 'debug' | 'error'; message: string; jobId?: string; source?: string }
 export interface BackendEvent { type: string; jobId?: string; requestId?: string; stage?: string; progress?: number; message?: string; data?: unknown; outputs?: string[]; cacheKey?: string; error?: string; details?: string }
 export interface ModelInfo { name: string; cached: boolean; size: number; path: string; approximateSize: string; lastUsed?: number }
 export interface SystemInfo { nvidiaDetected?:boolean; nvidiaDriver?:string; cudaRuntimes?:{torch:boolean;transcription:boolean;live:boolean}; python: string; ffmpeg: {path: string | null; version?: string}; packages: Record<string, {version: string | null; working: boolean; error?: string}>; cuda: boolean; cudaVersion?: string; gpu?: {name: string; total: number; free: number}; computeTypes: Record<string, string[]>; models: string[]; languages: Record<string, string>; fixes: string[] }

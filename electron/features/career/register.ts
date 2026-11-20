@@ -1,3 +1,4 @@
+import {registerBidProof} from "./bidProof";
 import { registerCareerLocalActions } from "./localHostActions";
 import { registerCareerLocalReads, readUrlCleanerRules, urlCleanerSchema } from "./localReadService";
 import { registerInterviewCalendar } from "./calendarService";
@@ -53,6 +54,8 @@ import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
 import { CareerRepository } from "./repository";
 import { CareerGoogle } from "./google";
 import { NativeCareerSheets } from "./nativeSheets";
+import {careerModelSelection,cloudCredential,noteProvider,noteProviders} from "../../../shared/noteProviders";
+import {defaultServiceAccountKey,serviceAccountPrefix,serviceAccountKey} from "./serviceAccountKey";
 import { serviceCredentials } from "./serviceAccount";
 import { registerCareerBatch } from "./batch";
 import {
@@ -237,6 +240,14 @@ export function registerCareer(
       return next;
     });
   });
+  const activeAccountEmail = () => repo.hasSecret(defaultServiceAccountKey)
+    ? String(JSON.parse(repo.secret(defaultServiceAccountKey)).client_email)
+    : "";
+  const careerKey=(model:string)=>{
+    const provider=noteProvider(careerModelSelection(model));
+    return provider==="local"?"":repo.secret(cloudCredential(provider));
+  };
+  registerBidProof(handle,repo,window,careerKey);
   const config = () => ({
     ...repo.config(),
     workspace: workspacePreferences(),
@@ -253,9 +264,11 @@ export function registerCareer(
         )
         .get()?.data === "true",
     poeConfigured: repo.hasSecret("poe"),
-    serviceAccountEmail: repo.hasSecret("google-service-account")
-      ? JSON.parse(repo.secret("google-service-account")).client_email
-      : "",
+    serviceAccountEmail: activeAccountEmail(),
+    serviceAccountEmails: [...new Set([
+      ...repo.secretKeys(serviceAccountPrefix).map(key=>key.slice(serviceAccountPrefix.length)),
+      ...[activeAccountEmail()].filter(Boolean),
+    ])],
   });
   const unlocked = (id: string) => {
     assertProfileWritable(repo.profile(id));
@@ -408,6 +421,7 @@ export function registerCareer(
     const id = value === undefined ? undefined : uuid.parse(value);
     const profiles = repo.profiles();
     const currentConfig = config();
+    const configuredProviders=noteProviders.filter(provider=>provider==="local"||repo.hasSecret(cloudCredential(provider)));
     // Read only template identity metadata; never send every profile's HTML to the renderer.
     const templateIds = db.connection.prepare(
       "SELECT id, profile_id AS profileId, json_extract(data,'$.kind') AS kind FROM career_templates",
@@ -423,7 +437,8 @@ export function registerCareer(
       googleConnected: id ? google.connected(id) : false,
       config: { ...currentConfig, dataWarnings: id ? { [id]: repo.profileDataWarnings(id) } : {}, choices: choices(), readiness: Object.fromEntries(profiles.map(p => [p.id, careerReadiness(p, {
         poeConfigured: currentConfig.poeConfigured,
-        serviceAccountConfigured: !!currentConfig.serviceAccountEmail,
+        configuredProviders,
+        serviceAccountConfigured: repo.hasSecret(serviceAccountKey(p.googleServiceAccount)),
         model: currentConfig.model,
       }, templateIds)])) },
       sheet: id ? sheets.summary(id) : undefined,
@@ -484,6 +499,9 @@ export function registerCareer(
     return locked(p.id, async () => {
       const old = repo.profiles().find((row) => row.id === p.id);
       if (old) {
+        p.googleServiceAccount = old.googleServiceAccount;
+        p.bidProofFolder = old.bidProofFolder;
+        p.bidProofTemplate = old.bidProofTemplate;
         p.profileDocuments = old.profileDocuments;
         p.linkedinHtml = old.linkedinHtml;
       }
@@ -626,6 +644,22 @@ export function registerCareer(
       }
       return repo.profile(p.id);
     });
+  });
+  handle("career:generated-documents",value=>{
+    const id=uuid.parse(value);
+    repo.profile(id);
+    return db.connection.prepare(`
+      SELECT d.id, json_extract(a.data,'$.title') AS title, json_extract(a.data,'$.company') AS company,
+        json_extract(a.data,'$.date') AS date, json_extract(d.data,'$.createdAt') AS createdAt
+      FROM career_documents d JOIN career_applications a ON a.id=d.application_id
+      WHERE d.profile_id=? ORDER BY createdAt DESC
+    `).all(id);
+  });
+  handle("career:generated-preview",(value,document)=>{
+    const id=uuid.parse(value),record=repo.document(uuid.parse(document));
+    if(record.profileId!==id)throw new Error("Document does not belong to this profile.");
+    const application=repo.application(id,record.applicationId);
+    return {resumeHtml:record.resumeHtml,coverHtml:record.coverHtml,description:application.description};
   });
   handle("career:profile-documents:list", (id) =>
     locked(uuid.parse(id), () => profileDocuments.list(uuid.parse(id))),
@@ -1084,7 +1118,7 @@ export function registerCareer(
       if (!document) {
         progress?.("Generating resume and cover letter");
         const result = await generateCareer(
-          repo.secret("poe"),
+          careerKey(model),
           model,
           p,
           a,
@@ -1338,13 +1372,26 @@ export function registerCareer(
     return config();
   });
   handle("career:poe:test", () => poeModels(repo.secret("poe")));
-  handle("career:serviceAccount", async (value) => {
-    if (busy.size || batch.running())
+  handle("career:serviceAccount", async (value, selection) => {
+    if (busy.size || batch.running() || directGenerations.size)
       throw new Error("Wait for profile operations to finish.");
-    const action = z.enum(["import", "remove"]).parse(value);
-    if (action === "remove") {
-      repo.removeSecret("google-service-account");
-      return { email: "" };
+    const action = z.enum(["import", "remove", "activate"]).parse(value);
+    if (action !== "import") {
+      const active = activeAccountEmail();
+      const email = selection===undefined ? active : z.string().email().parse(selection);
+      const key = serviceAccountKey(email);
+      if (action === "activate") {
+        if(email===active)return {email};
+        const credentials=repo.secret(key);
+        if(!credentials)throw new Error("Import that service-account key first.");
+        repo.setSecret(defaultServiceAccountKey,credentials);
+        return {email};
+      }
+      db.transaction(()=>{
+        repo.removeSecret(key);
+        if(email===active)repo.removeSecret(defaultServiceAccountKey);
+      });
+      return {email:activeAccountEmail()};
     }
     const chosen = await dialog.showOpenDialog(window(), {
       title: "Import Google service-account JSON key",
@@ -1360,8 +1407,26 @@ export function registerCareer(
     );
     if (busy.size || batch.running())
       throw new Error("Wait for profile operations to finish.");
-    repo.setSecret("google-service-account", JSON.stringify(credentials));
+    const email=credentials.client_email, serialized=JSON.stringify(credentials);
+    const active=activeAccountEmail();
+    db.transaction(()=>{
+      if(active&&active!==email&&!repo.hasSecret(serviceAccountKey(active)))
+        repo.setSecret(serviceAccountKey(active),repo.secret(defaultServiceAccountKey));
+      repo.setSecret(serviceAccountKey(email),serialized);
+      if(!active||active===email)repo.setSecret(defaultServiceAccountKey,serialized);
+    });
     return { email: credentials.client_email };
+  });
+  handle("career:serviceAccount:assign",(profileValue,emailValue)=>{
+    if(busy.size||batch.running()||directGenerations.size)throw new Error("Wait for profile operations to finish.");
+    const id=uuid.parse(profileValue),email=z.string().email().or(z.literal("")).parse(emailValue);
+    const profile=repo.profile(id),active=activeAccountEmail();
+    db.transaction(()=>{
+      if(email&&email===active&&!repo.hasSecret(serviceAccountKey(email)))
+        repo.setSecret(serviceAccountKey(email),repo.secret(defaultServiceAccountKey));
+      if(email&&!repo.hasSecret(serviceAccountKey(email)))throw new Error("Import the selected service-account key first.");
+      repo.saveProfile({...profile,googleServiceAccount:email});
+    });
   });
   handle("career:sheet", async (value, kind) => {
     const id = uuid.parse(value),
@@ -1472,11 +1537,12 @@ export function registerCareer(
       const p = repo.profile(id),
         a = repo.application(id, key);
       progress?.("Generating salary");
+      const model=p.salaryModel||p.generationModel||repo.config().model;
       let result;
       try {
         result = await generateSalary(
-          repo.secret("poe"),
-          p.salaryModel || p.generationModel || repo.config().model,
+          careerKey(model),
+          model,
           p,
           a,
           signal,

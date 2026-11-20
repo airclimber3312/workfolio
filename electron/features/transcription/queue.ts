@@ -8,6 +8,12 @@ import type { Backend } from '../../infrastructure/backend';
 
 const mediaIdentity=(value:string)=>process.platform==='win32'?path.resolve(value).toLowerCase():path.resolve(value);
 const active = ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'];
+const isBusy=(job:Job)=>active.includes(job.state)||job.state==='Queued';
+function exportConfiguration(settings:Settings,requested:Settings,diarize=false):Settings {
+  const keys=['outputDirectory','outputFormats','namingTemplate','overwrite','txt','subtitles','json','columns',
+    ...(diarize?['exportAfterTranscription','diarizationModel','minSpeakers','maxSpeakers','exactSpeakers']:[])] as (keyof Settings)[];
+  return {...settings,...Object.fromEntries(keys.map(key=>[key,structuredClone(requested[key])]))};
+}
 export class Queue {
   jobs: Job[];
   private pumping = false;
@@ -42,10 +48,27 @@ export class Queue {
     this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
   }
   setTags(id:string,tags:string[]) {const job=this.get(id),normalized=tagsSchema.parse(tags),next=this.jobs.map(item=>item.id===id?{...item,tags:normalized}:item);this.store.saveJobs(next);job.tags=normalized;this.notify(this.jobs);}
-  enqueue(media: MediaFile[], settings: Settings, tags:string[]=[]) {
+  enqueue(media: MediaFile[], settings: Settings, tags:string[]=[], speakerOverrides:Record<string,number|null>={}) {
     const normalizedTags=tagsSchema.parse(tags);
-    const jobs:Job[] = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(settings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const};});
+    const jobSettings={...settings,notePrompts:[],recordingNotePreset:'',recordingNotesPrompt:''};
+    const jobs:Job[] = media.map(file => {const id=randomUUID();return {cacheKey:newTranscriptKey(),cacheOwnerId:id,cacheInputIdentity:mediaFingerprint(file.path),tags:[...normalizedTags], id, media: {...file}, settings: structuredClone(Object.hasOwn(speakerOverrides,file.path)?{...jobSettings,diarize:true,minSpeakers:null,maxSpeakers:null,exactSpeakers:speakerOverrides[file.path]}:jobSettings), state: 'Queued' as const, progress: 0, stage: 'queued', message: 'Waiting in queue', createdAt: Date.now(), outputs: [], action: 'start' as const};});
     const next=[...this.jobs,...jobs];this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);void this.pump();return jobs;
+  }
+  exportTranscripts(ids:string[], settings:Settings) {
+    if(!settings.outputFormats.length)throw new Error('Select at least one output format.');
+    const replacements=new Map(ids.map(id=>{
+      const job=this.get(id);
+      if(isBusy(job))throw new Error('Wait for '+(job.title||job.media.name)+' to finish.');
+      if(!job.cacheKey||!this.store.database.transcript(job.cacheKey))throw new Error('No saved transcript for '+(job.title||job.media.name)+'.');
+      const updated:Job={...job,settings:exportConfiguration(job.settings,{...settings,overwrite:ids.length===1&&settings.overwrite}),transcriptCompletedAt:job.transcriptCompletedAt??job.endedAt??job.createdAt,
+        action:'export',state:'Queued',progress:0,stage:'queued',error:undefined,startedAt:undefined,endedAt:undefined,message:'Waiting in queue'};
+      return [id,updated];
+    }));
+    const next=this.jobs.map(job=>replacements.get(job.id)??job);
+    this.store.saveJobs(next);
+    this.jobs=next;
+    this.notify(next);
+    void this.pump();
   }
   async action(id: string, action: string, settings?: Settings) {
     const job = this.get(id),before=structuredClone(job),previousJobs=[...this.jobs];
@@ -70,10 +93,7 @@ export class Queue {
       const previousSettings=job.settings;
       if (settings) {
         if (action === 'retryDiarization' || action === 'export') {
-          const keys = ['outputDirectory', 'outputFormats', 'namingTemplate', 'overwrite', 'txt', 'subtitles', 'json', 'columns', ...(action === 'retryDiarization' ? ['exportAfterTranscription','diarizationModel', 'minSpeakers', 'maxSpeakers', 'exactSpeakers'] : [])];
-          const merged = {...job.settings};
-          for (const key of keys) (merged as any)[key] = structuredClone((settings as any)[key]);
-          job.settings = merged;
+          job.settings=exportConfiguration(job.settings,settings,action==='retryDiarization');
         } else job.settings = structuredClone(settings);
       }
       if (action === 'retryDiarization') job.settings.diarize = true;

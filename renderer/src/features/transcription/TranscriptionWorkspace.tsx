@@ -2,7 +2,7 @@ import type {DesktopState} from '../../hooks/useDesktop';
 import {Transcribe} from './Transcribe';
 import {Jobs} from './Jobs';
 
-export function TranscriptionWorkspace({state,tab,onTab,openTranscript,visible}:{state:DesktopState;tab:'new'|'history';onTab:(tab:'new'|'history')=>void;openTranscript:(id:string)=>void;visible:boolean}) {
+export function TranscriptionWorkspace({state,tab,onTab,openTranscript,visible}:{state:DesktopState;tab:'new'|'history';onTab:(tab:'new'|'history')=>void;openTranscript:(id:string,assistant?:boolean)=>void;visible:boolean}) {
   const active=state.jobs.filter(job=>!['Completed','Failed','Cancelled'].includes(job.state)).length;
   return <div className="transcription-workspace">
     <div className="transcription-tabs" role="tablist" aria-label="Transcription workspace" onKeyDown={event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?'new':event.key==='End'?'history':tab==='new'?'history':'new';onTab(next);document.getElementById(`transcription-${next}-tab`)?.focus();}}>

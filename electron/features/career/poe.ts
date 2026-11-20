@@ -1,3 +1,4 @@
+import {careerModelSelection, noteProvider} from "../../../shared/noteProviders";
 import { annualThousandsToDollars } from "../../../shared/careerSalary";
 import { parseAiObject } from "./aiJson";
 import { aiRequestSettings, selectedAiInputs, buildCareerAIMessages } from "../../../shared/careerAIRequest";
@@ -23,6 +24,14 @@ import {
   type CareerApplication,
   type GeneratedCareer,
 } from "../../../shared/career";
+
+const completionEndpoints = {
+  poe: "https://api.poe.com/v1/chat/completions",
+  openai: "https://api.openai.com/v1/chat/completions",
+  openrouter: "https://openrouter.ai/api/v1/chat/completions",
+  claude: "https://api.anthropic.com/v1/messages",
+  local: "http://127.0.0.1:11434/api/chat",
+};
 
 async function googleErrorDetail(response: Response): Promise<string> {
   const reader = response.body?.getReader();
@@ -90,13 +99,13 @@ export async function apiJson(
   };
   const logReply = async (text: string, status: number) => {
     if (
-      url !== "https://api.poe.com/v1/chat/completions" ||
+      !Object.values(completionEndpoints).includes(url) ||
       !control?.logResponse
     )
       return;
     const token = new Headers(init.headers)
       .get("authorization")
-      ?.replace(/^Bearer\s+/i, "");
+      ?.replace(/^Bearer\s+/i, "") || new Headers(init.headers).get("x-api-key");
     if (token && token.length >= 8) text = text.split(token).join("[redacted]");
     await control.logResponse(text, status).catch(() => {});
   };
@@ -157,7 +166,7 @@ export async function apiJson(
   }
   if (!response.ok) {
     if (
-      url === "https://api.poe.com/v1/chat/completions" &&
+      Object.values(completionEndpoints).includes(url) &&
       control?.logResponse
     )
       await logReply(await response.clone().text(), response.status);
@@ -233,6 +242,29 @@ export async function poeModels(key: string) {
     .map((m: any) => String(m.id))
     .slice(0, 2000) as string[];
 }
+export async function textCompletion(key:string, model:string, messages:{role:string;content:string}[], maxTokens:number, temperature?:number, signal?:AbortSignal, json=false) {
+  if(!model)throw new Error("Select a text model first.");
+  const selection=careerModelSelection(model),provider=noteProvider(selection);
+  const name=selection.slice(selection.indexOf(":")+1);
+  if(provider!=="local"&&!key)throw new Error("Save the "+provider+" API key in Settings > AI.");
+  const headers:Record<string,string>={"Content-Type":"application/json"};
+  if(provider==="claude")Object.assign(headers,{"x-api-key":key,"anthropic-version":"2023-06-01"});
+  else if(provider!=="local")headers.Authorization="Bearer "+key;
+  const tuning=temperature===undefined?{}:{temperature};
+  let payload;
+  if(provider==="local")payload={model:name,messages,stream:false,...(json?{format:"json"}:{}),options:{num_predict:maxTokens,...tuning}};
+  else if(provider==="claude")payload={
+    model:name,max_tokens:maxTokens,system:messages.filter(message=>message.role==="system").map(message=>message.content).join("\n\n"),
+    messages:messages.filter(message=>message.role!=="system"),...tuning,
+  };
+  else payload={model:name,messages,stream:false,...(provider==="openai"?{max_completion_tokens:maxTokens}:{max_tokens:maxTokens}),
+    ...(provider==="openai"&&/^(o[1-9]|gpt-5)/i.test(name)?{}:tuning)};
+  const response=await apiJson(completionEndpoints[provider],{method:"POST",headers,body:JSON.stringify(payload),redirect:"error",signal});
+  if(provider==="claude")return {content:(response.content||[]).filter((part:any)=>part.type==="text").map((part:any)=>part.text).join("\n"),truncated:response.stop_reason==="max_tokens"};
+  if(provider==="local")return {content:response.message?.content,truncated:response.done_reason==="length"};
+  return {content:response.choices?.[0]?.message?.content,truncated:response.choices?.[0]?.finish_reason==="length"};
+}
+
 export async function generateSalary(
   key: string,
   model: string,
@@ -245,31 +277,12 @@ export async function generateSalary(
     throw new Error(
       "Job description could not be retrieved. Paste the posting text and retry.",
     );
-  if (!key || !model)
-    throw new Error(
-      "Save the shared Poe key in Settings and choose this profile's salary model.",
-    );
   const input=selectedAiInputs(p,a,"salary",privateData),settings=aiRequestSettings(p).salary;
 
-  const response = await apiJson("https://api.poe.com/v1/chat/completions", {
-    signal,
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + key,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      max_tokens: settings.maxTokens??1200,
-      temperature: settings.temperature??0,
-      messages: buildCareerAIMessages(p, "salary", input),
-    }),
-  });
-  const content = response.choices?.[0]?.message?.content;
+  const {content,truncated}=await textCompletion(key, model, buildCareerAIMessages(p, "salary", input), settings.maxTokens??1200, settings.temperature??0, signal, true);
   let raw: any;
   try {
-    if (response.choices?.[0]?.finish_reason === "length")
+    if (truncated)
       throw new Error("Truncated salary response");
     raw = parseAiObject(content);
   } catch {
@@ -409,35 +422,16 @@ export async function generateCareer(
   templates?: { resume?: string; cover?: string },
   privateData?: PrivateProfile,
 ): Promise<GeneratedCareer> {
-  if (!key || !model)
-    throw new Error(
-      "Save the shared Poe API key and select a model for this profile.",
-    );
   if (!templates?.resume?.trim() || !templates?.cover?.trim())
     throw new Error(
       "Import and select this profile's resume and cover letter HTML templates before generating.",
     );
   const contract = resumeJsonContract(templates.resume, templates.cover, p);
   const input=selectedAiInputs(p,a,"documents",privateData),settings=aiRequestSettings(p).documents;
-  const response = await apiJson("https://api.poe.com/v1/chat/completions", {
-    signal,
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + key,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      max_tokens: settings.maxTokens??7000,
-      ...(settings.temperature!==undefined?{temperature:settings.temperature}:{}),
-      messages: buildCareerAIMessages(p, "documents", input, templates),
-    }),
-  });
-  const content = response.choices?.[0]?.message?.content;
+  const {content,truncated}=await textCompletion(key, model, buildCareerAIMessages(p, "documents", input, templates), settings.maxTokens??7000, settings.temperature, signal, true);
   if (typeof content !== "string") throw new CareerModelOutputError();
   try {
-    if (response.choices?.[0]?.finish_reason === "length")
+    if (truncated)
       throw new CareerModelOutputError(
         "The resume response was truncated. Retry generation.",
       );

@@ -3,12 +3,14 @@ import path from 'node:path';
 import {isolateTranscriptHistory} from '../features/transcription/ownership';
 import {WorkspaceDatabase} from './database';
 import { safeStorage } from 'electron';
+import {noteModels} from '../../shared/noteModels';
+import {cloudNoteModel} from '../../shared/noteProviders';
 import { defaults, settingsSchema, type Job, type Settings } from '../../shared/schema';
 
 export class Storage {
   readonly database:WorkspaceDatabase;
   constructor(readonly root: string) { this.database=new WorkspaceDatabase(root); }
-  settings(): Settings { const value=this.database.settings() as Record<string,unknown>|undefined;const migrated=value&&value.recordSourceAudio===undefined?{...value,recordSourceAudio:value.recordSystemAudio??true,recordSystemAudio:false}:value;const parsed = settingsSchema.safeParse(migrated && !migrated.workspaceVersion ? {...migrated,workspaceVersion:2,theme:'light',transcriptView:'flow'} : migrated); return parsed.success ? {...parsed.data,liveModel:'nemotron-streaming',notesModel:/^(poe|openai|openrouter|claude):/.test(parsed.data.notesModel)?parsed.data.notesModel:'ollama:phi4-mini',diarizationModel:'pyannote/speaker-diarization-community-1',vadMethod:'silero'} : structuredClone(defaults); }
+  settings(): Settings { const value=this.database.settings() as Record<string,unknown>|undefined;const migrated=value&&value.recordSourceAudio===undefined?{...value,recordSourceAudio:value.recordSystemAudio??true,recordSystemAudio:false}:value;const parsed = settingsSchema.safeParse(migrated && !migrated.workspaceVersion ? {...migrated,workspaceVersion:2,theme:'light',transcriptView:'flow'} : migrated); return parsed.success ? {...parsed.data,liveModel:'nemotron-streaming',notesModel:cloudNoteModel(parsed.data.notesModel)||noteModels.some(model=>model.id===parsed.data.notesModel)?parsed.data.notesModel:'ollama:phi4-mini',diarizationModel:'pyannote/speaker-diarization-community-1',vadMethod:'silero'} : structuredClone(defaults); }
   saveSettings(value: unknown) { const settings = settingsSchema.parse(value); this.database.setSettings(settings); return settings; }
   jobs(): Job[] {
     const value = this.database.list<Job>('jobs');

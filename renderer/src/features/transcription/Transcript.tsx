@@ -1,3 +1,4 @@
+import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
 import { matchesSearch } from "../../../../shared/search";
 import {JobNameEditor} from './JobNameEditor';
@@ -15,11 +16,12 @@ import { transcriptParagraphs } from './transcriptFlow';
 import {TranscriptAssistant} from './TranscriptAssistant';
 
 const colors = ['#9ad0b3','#a7b9f3','#e5b188','#d5a7de','#e8ce83','#88cfdb'];
-export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision=0,visible=true}: {visible?:boolean;state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void;reviewRevision?:number}) {
+export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision=0,assistantOpen=false,visible=true}: {visible?:boolean;state: DesktopState; selectedId: string; onSelect: (id: string) => void; onDirty: (value: boolean) => void;reviewRevision?:number;assistantOpen?:boolean}) {
   const [deleting,setDeleting]=useState(false),[exporting,setExporting]=useState(false);
   const [data,setData] = useState<TranscriptData>();
   const [dirty,setDirty] = useState(false);
   const [query,setQuery] = useState('');
+  const search=useDebouncedValue(query);
   const [speakerFilter,setSpeakerFilter] = useState('');
   const [timestamps,setTimestamps] = useState(true);
   const [showSpeakers,setShowSpeakers] = useState(true);
@@ -43,12 +45,12 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
       input.style.height = '';
       if (view === 'conversation') {input.style.height='auto';input.style.height=input.scrollHeight+'px';}
     });
-  },[view,data,page,query,speakerFilter]);
+  },[view,data,page,search,speakerFilter]);
   useEffect(()=>{setDeleting(false);setExporting(false);},[selectedId]);
   const job = state.jobs.find(j => j.id === selectedId&&isCompletedTranscript(j));
   const processing=!!job&&!['Completed','Failed','Cancelled'].includes(job.state);
   useEffect(() => {onDirty(dirty);},[dirty,onDirty]);
-  useEffect(() => {setPage(0);},[query,speakerFilter,selectedId]);
+  useEffect(() => {setPage(0);},[search,speakerFilter,selectedId]);
   useEffect(() => {const guard = (event: BeforeUnloadEvent) => {if(dirty){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',guard);return () => window.removeEventListener('beforeunload',guard);},[dirty]);
   useEffect(() => {
     let alive = true; edits.current.clear(); setData(undefined); setDirty(false); setMediaError(false);setMissingMedia(''); setTime(0); setLoading(false);setManager(false);
@@ -65,7 +67,7 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   const speakers = Object.keys(data?.speakers || {});
   const rename = (raw: string,name: string) => {setData(previous => previous ? {...previous,speakers:{...previous.speakers,[raw]:name}} : previous);setDirty(true);};
   const seek = (value: number) => { if(player.current) {setFollow(true);player.current.currentTime=value;setTime(value);} };
-  const filtered=useMemo(() => data?.segments.map((segment,index) => ({segment,index})).filter(({segment}) => matchesSearch(query, [segment.text]) && (!speakerFilter || segment.speaker === speakerFilter)) || [],[data,query,speakerFilter]);
+  const filtered=useMemo(() => data?.segments.map((segment,index) => ({segment,index})).filter(({segment}) => matchesSearch(search, [segment.text]) && (!speakerFilter || segment.speaker === speakerFilter)) || [],[data,search,speakerFilter]);
   useEffect(()=>{
     if(!follow||!data||(segmentList.current?.contains(document.activeElement)&&document.activeElement?.matches('textarea,[contenteditable]')))return;
     const active=filtered.findIndex(({segment})=>time>=segment.start&&time<segment.end);if(active<0)return;
@@ -90,7 +92,10 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
         <div ref={segmentList} className={`transcript-segments ${view === 'flow'?'flow-transcript':view === 'conversation' ? 'conversation-view' : ''}`}>{view==='flow'?transcriptParagraphs(filtered.slice(page*100,(page+1)*100)).map((paragraph,i)=><p className="transcript-paragraph" key={i}>{paragraph.map(({segment,index},j)=><span data-segment={index} className={time>=segment.start&&time<segment.end?'playing-inline':''} key={index}>{timestamps&&<><button className="timestamp" title="Seek to segment" onClick={()=>seek(segment.start)}>({duration(segment.start)})</button>{' '}</>}{showSpeakers&&j===0&&segment.speaker&&<b className="flow-speaker">{data.speakers[segment.speaker]||segment.speaker}: </b>}<span role="textbox" aria-label={`Transcript segment ${index+1}`} contentEditable="plaintext-only" suppressContentEditableWarning ref={element=>{if(element && element!==document.activeElement)element.textContent=edits.current.get(index)??segment.text;}} onInput={e=>{edits.current.set(index,e.currentTarget.textContent||'');setDirty(true);}} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}>{segment.text}</span>{' '}</span>)}</p>):filtered.slice(page*100,(page+1)*100).map(({segment,index}) => {
           const color = colors[Math.max(0,speakers.indexOf(segment.speaker || '')) % colors.length];
           return <article data-segment={index} key={index} className={`segment ${view === 'conversation' ? 'conversation-segment' : ''} ${time >= segment.start && time < segment.end ? 'playing' : ''}`} style={{borderLeftColor:color}}><div className="segment-header"><button className="timestamp" title="Seek to segment" onClick={() => seek(segment.start)}>{timestamps ? view === 'conversation' ? `[${duration(segment.start)}]` : `${duration(segment.start)}.${String(Math.floor(segment.start%1*1000)).padStart(3,'0')} — ${duration(segment.end)}` : `Segment ${index+1}`}</button><span className="segment-speaker" hidden={!showSpeakers} style={{color}}>{segment.speaker ? (data.speakers[segment.speaker] || segment.speaker) : (view === 'cards' ? 'Unassigned' : '')}{view === 'conversation' && segment.speaker ? ':' : ''}</span></div><textarea aria-label={`Transcript segment ${index+1}`} value={segment.text} rows={Math.max(2,Math.ceil(segment.text.length/120))} onChange={e => {const text=e.target.value;setData(previous => previous ? {...previous,segments:previous.segments.map((s,i) => i === index ? {...s,text,words:undefined,confidence:undefined,avg_logprob:undefined} : s)} : previous);setDirty(true);}}/></article>;
-        })}</div><div className="button-row"><span className="muted">{filtered.length} matching segments · Page {page+1} of {Math.max(1,Math.ceil(filtered.length/100))}</span><button disabled={page===0} onClick={() => {setFollow(false);setPage(p => p-1);}}>Previous</button><button disabled={(page+1)*100>=filtered.length} onClick={() => {setFollow(false);setPage(p => p+1);}}>Next</button></div><TranscriptAssistant key={job.id} state={state} jobId={job.id} title={(job.title||job.media.name)} sourceText={()=>effective()?.segments.map(s=>`[${duration(s.start)}] ${s.text}`).join("\n")||""}/><div className="export-footer"><p>{dirty ? 'You have unsaved edits.' : 'Changes are stored locally.'} Export uses the formats selected in Transcribe or Settings.</p><button className="primary" disabled={processing} onClick={()=>setExporting(true)}><Download size={16}/>{processing?'Export in progress...':'Export files'}</button></div>
+        })}</div><div className="button-row"><span className="muted">{filtered.length} matching segments · Page {page+1} of {Math.max(1,Math.ceil(filtered.length/100))}</span><button disabled={page===0} onClick={() => {setFollow(false);setPage(p => p-1);}}>Previous</button><button disabled={(page+1)*100>=filtered.length} onClick={() => {setFollow(false);setPage(p => p+1);}}>Next</button></div><TranscriptAssistant key={job.id} openOnLoad={assistantOpen} state={state} jobId={job.id} title={(job.title||job.media.name)} sourceText={()=>{
+          const transcript=effective();
+          return transcript?.segments.map(segment=>`[${duration(segment.start)}] ${segment.speaker?(transcript.speakers[segment.speaker]||segment.speaker)+': ':''}${segment.text}`).join("\n")||"";
+        }}/><div className="export-footer"><p>{dirty ? 'You have unsaved edits.' : 'Changes are stored locally.'} Export uses the formats selected in Transcribe or Settings.</p><button className="primary" disabled={processing} onClick={()=>setExporting(true)}><Download size={16}/>{processing?'Export in progress...':'Export files'}</button></div>
       </>}
     </Card></div></div>
     {deleting&&job&&<DeleteTranscript job={job} state={state} onClose={()=>setDeleting(false)} onDeleted={()=>{edits.current.clear();setDirty(false);onSelect('');}}/>}
