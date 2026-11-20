@@ -89,17 +89,19 @@ app.whenReady().then(async () => {
       runningNotes.add(id);
       void Promise.resolve().then(async()=>{
         if(!currentJob()||shuttingDown)return;
-        const title=job.title||job.media.name;
+        let title=request.recordingTitle||job.title||path.parse(job.media.name).name;
         try{
           if(!workspace.hasNote(id)){
             const transcript=readTranscript(id);
             const text=transcript.segments.map(s=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n');
             if(!text.trim())throw new Error('The transcript contains no speech.');
-            const result=await notesBackend.request('makeNotes',{...request,text,model:job.settings.notesModel,device:job.settings.notesDevice});
+            const result=await notesBackend.request('makeNotes',{action:request.action,instruction:request.instruction,text,model:job.settings.notesModel,device:job.settings.notesDevice});
             const current=currentJob();
             if(!current||shuttingDown)return;
-            const note=parseGeneratedNote(result.text,title);
-            workspace.addTranscriptNote(id,note.title,note.body,current.tags,id);
+            const recording=workspace.findRecording(request.recordingId,current.media.path);
+            title=recording?.name||title;
+            const {body}=parseGeneratedNote(result.text,title);
+            workspace.addTranscriptNote(id,title,body,current.tags,id,recording?.id);
           }
           update({notice:`AI note saved for ${title}.`});
         }catch(error){
@@ -429,6 +431,8 @@ app.whenReady().then(async () => {
     const preset=settings.notePrompts.find(prompt=>prompt.id===settings.recordingNotePreset);
     const note:Job['noteAfterTranscription']=saveNote?{
       action:preset?'custom':'summary',
+      recordingId:recording.id,
+      recordingTitle:recording.name,
       instruction:[preset?.instruction,settings.recordingNotesPrompt,noteTitleInstruction].filter(Boolean).join('\n\n')
     }:undefined;
     directories.add(path.resolve(outputDirectory));
