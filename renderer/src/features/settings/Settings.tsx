@@ -18,7 +18,7 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
-import { defaults } from "../../../../shared/schema";
+import { atsModelSchema, defaults } from "../../../../shared/schema";
 import type { DesktopState } from "../../hooks/useDesktop";
 import { Card, Field, NumberField, Toggle } from "../../components/Controls";
 import {
@@ -197,6 +197,17 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
             </Field>
         </div></Card>
         <CareerModelSettings state={state}/>
+        <Card title="ATS evaluation model" description="Applies to individual assessments and the complete workflow.">
+          <Toggle label="Use a separate model for ATS" value={!!s.atsModel}
+            onChange={enabled=>state.setSettings(previous=>({
+              ...previous,
+              atsModel:enabled?(atsModelSchema.safeParse(previous.notesModel).data??defaults.notesModel):"",
+            }))}/>
+          {s.atsModel&&<div className="settings-model-fields">
+            <NoteModelPicker label="ATS evaluation" value={s.atsModel}
+              onChange={atsModel=>state.setSettings(previous=>({...previous,atsModel}))}/>
+          </div>}
+        </Card>
         <NoteProviderSettings state={state}/>
         <NotePromptSettings state={state}/>
       </div>}

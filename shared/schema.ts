@@ -5,6 +5,7 @@ import {audioRecordingFormats, videoRecordingFormats} from './recordingFormats';
 export const formats = ['txt', 'json', 'srt', 'vtt', 'tsv', 'csv'] as const;
 export const columns = ['start', 'end', 'speaker', 'speakerName', 'text', 'confidence', 'language'] as const;
 const nullableCount = z.number().int().min(1).max(100).nullable();
+export const atsModelSchema = noteModelSchema.refine(model=>!model.startsWith('qwen-')).or(z.literal(''));
 export const settingsSchema = z.object({
   workspaceVersion: z.number().int().default(2),
   model: z.string().min(1).max(200).default('large-v3'),
@@ -46,6 +47,7 @@ export const settingsSchema = z.object({
   liveDevice: z.enum(['auto', 'cpu', 'cuda']).default('auto'),
   autoNotes: z.boolean().default(true),
   notesModel: noteModelSchema.default('ollama:phi4-mini'),
+  atsModel: atsModelSchema.default(''),
   notesDevice: z.enum(['auto','cpu','cuda']).default('auto'),
   notePrompts: z.array(z.object({id: z.string().uuid(), name: z.string().trim().min(1).max(80), instruction: z.string().trim().min(1).max(4000)})).max(40).default([]),
   recordingNotePreset: z.string().uuid().or(z.literal('')).default(''),

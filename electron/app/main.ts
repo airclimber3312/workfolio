@@ -434,7 +434,10 @@ app.whenReady().then(async () => {
     directories.add(path.resolve(outputDirectory));
     queue.enqueue([media],{...settings,outputDirectory},recording.tags,{},note);
   },streamingBackend,notesBackend,{beforeMediaDelete:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
-  const career=await registerCareerWorker(handle,store.database,()=>window!,(message,level)=>log(message,level));
+  const career=await registerCareerWorker(handle,store.database,()=>window!,(message,level)=>log(message,level),async()=>{
+    if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
+    await noteRuntime.ensure();
+  });
   const interviewReminders=createInterviewReminders({db:store.database,main:()=>window,paused:()=>backupBusy||shuttingDown,snapshot:career.reminderSnapshot,payload:career.reminderPayload,register:handle,log:message=>log(message)});
   app.once('will-quit',()=>{interviewReminders.destroy();void career.close();});
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));

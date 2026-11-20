@@ -43,7 +43,10 @@ export function AtsAssessmentDialog({job,request,busy,evaluating,readOnly,onEval
           <h3>{label}</h3><ul>{items.map((item,index)=><li key={index}>{item}</li>)}</ul>
         </section>)}
       </>}
-      {!readOnly&&<div className="button-row"><button className="primary" disabled={busy} onClick={onEvaluate}>{assessment?"Re-evaluate":"Evaluate with AI"}</button></div>}
+      {!readOnly&&<div className="button-row">
+        <button className="primary" disabled={busy} onClick={onEvaluate}>{assessment?"Re-evaluate":"Evaluate with AI"}</button>
+        <small>Change the ATS model in Settings → AI.</small>
+      </div>}
     </div>
   </CallDialog>;
 }

@@ -89,9 +89,13 @@ it("scores a saved resume with the configured AI and keeps the last valid assess
     expect(request.model).toBe("fixture");
     expect(JSON.parse(request.messages[1].content)).toEqual({resume:"Built fault-tolerant services.",jobDescription:app.description});
     expect(f.handlers.get("career:generated-documents")!(f.profile.id,[app.id])).toMatchObject([{atsScore:87}]);
+    f.repo.db.setSettings({atsModel:"ollama:phi4-mini"});
+    result.score=91;
+    await expect(assess(f.profile.id,document.id,true)).resolves.toMatchObject({score:91,model:"ollama:phi4-mini"});
+    expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).model).toBe("phi4-mini");
     result.score=101;
     await expect(assess(f.profile.id,document.id,true)).rejects.toThrow("invalid ATS assessment");
-    expect(assess(f.profile.id,document.id)).toMatchObject({score:87});
+    expect(assess(f.profile.id,document.id)).toMatchObject({score:91});
   } finally {
     f.close();
   }

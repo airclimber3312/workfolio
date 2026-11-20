@@ -33,12 +33,15 @@ import type { BrowserWindow } from "electron";
 import {
   careerDialog as dialog,
   careerShell as shell,
+  hostCall,
   readCareerClipboard,
   writeCareerClipboard,
 } from "./workerHost";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { isMainThread } from "node:worker_threads";
+import { atsModelSchema, type Settings } from "../../../shared/schema";
 import { z } from "zod";
 import {
   profileSchema,
@@ -258,12 +261,15 @@ export function registerCareer(
     const application=repo.application(profileId,applicationId);
     const resume=pageText(document.resumeHtml),description=application.description.trim();
     if(!resume||!description)throw new Error("A saved resume and job description are required for ATS evaluation.");
-    const model=careerModelSelection(profile.generationModel||repo.config().model||document.model);
+    const atsModel=atsModelSchema.safeParse((db.settings() as Partial<Settings>|undefined)?.atsModel).data;
+    const model=atsModel||careerModelSelection(profile.generationModel||repo.config().model||document.model);
     const inputHash=createHash("sha256").update(JSON.stringify({resume,description,model})).digest("hex");
     if(reuse&&document.atsAssessment?.inputHash===inputHash)return document.atsAssessment;
     if(activeAssessments.has(id))throw new Error("This resume is already being evaluated.");
     activeAssessments.add(id);
     try{
+      if(!isMainThread&&model.startsWith("ollama:"))await hostCall("prepareLocalAts");
+      signal?.throwIfAborted();
       const result=await evaluateResume(careerKey(model),model,resume,description,signal);
       signal?.throwIfAborted();
       const current=repo.application(profileId,applicationId);

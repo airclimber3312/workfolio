@@ -17,6 +17,7 @@ export async function registerCareerWorker(
   db: WorkspaceDatabase,
   window: () => BrowserWindow,
   log: (message: string, level?: "normal" | "debug") => void = () => {},
+  prepareLocalAts?:()=>Promise<void>,
 ) {
   let worker: Worker,
     sequence = 0,
@@ -54,6 +55,8 @@ export async function registerCareerWorker(
   const printWaiters: (() => void)[] = [];
   async function host(method: string, value: any) {
     switch (method) {
+      case "prepareLocalAts":
+        return prepareLocalAts?.();
       case "careerLog":
         return typeof value === "string"
           ? log(value)
