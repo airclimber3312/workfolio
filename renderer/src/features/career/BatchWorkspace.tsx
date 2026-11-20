@@ -11,6 +11,7 @@ import { SheetJobs } from "./SheetJobs";
 import type { Perform } from "./SheetSetup";
 export function BatchWorkspace({
   profiles,
+  visible,
   applications,
   tasks,
   busy,
@@ -23,6 +24,7 @@ export function BatchWorkspace({
   protectDuringGeneration = false,
 }: {
   protectDuringGeneration?: boolean;
+  visible?: boolean;
   profiles: CareerProfile[];
   applications: CareerApplication[];
   tasks: CareerBatchTask[];
@@ -44,6 +46,7 @@ export function BatchWorkspace({
   return (
     <>
       <SheetJobs
+        visible={visible}
         protectDuringGeneration={protectDuringGeneration}
         readiness={readiness}
         profiles={profiles}

@@ -249,6 +249,7 @@ export function CareerWorkspace({
   }, [refresh, visible]);
   useEffect(() => {
     if (!visible) return;
+    let active = true;
     let polling = false,
       previousPoll = "";
     const timer = setInterval(() => {
@@ -257,7 +258,7 @@ export function CareerWorkspace({
       void window.desktop
         .careerBatchSnapshot(false)
         .then((queue) => {
-          if (!alive.current) return;
+          if (!alive.current || !active) return;
           const signature = JSON.stringify(queue);
           if (signature === previousPoll) return;
           previousPoll = signature;
@@ -294,13 +295,17 @@ export function CareerWorkspace({
           polling = false;
         });
     }, 1500);
-    return () => clearInterval(timer);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [refresh, visible]);
   useEffect(() => {
     if (visible && snapshot && mode === "profile" && section === "overview")
       freshOverview(currentRef.current);
   }, [visible, mode, current, section]);
-  if (!visible) return null;
+  const showingLinks = mode === "batch" || (mode === "profile" && section === "links");
+  if (!visible && !showingLinks) return null;
   if (!snapshot) return <section className="card">Loading profiles...</section>;
   const profile = snapshot.profiles.find((p) => p.id === current),
     disabled =
@@ -407,7 +412,7 @@ export function CareerWorkspace({
     );
   };
   return (
-    <div className="native-career">
+    <div className="native-career" hidden={!visible}>
       <header className="native-workspace-heading">
         <h2>Profiles & jobs</h2>
         <button
@@ -545,6 +550,7 @@ export function CareerWorkspace({
               </section>
               <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
 <BatchWorkspace
+                visible={visible}
                 protectDuringGeneration={snapshot.config.lockSheetsDuringGeneration}
                 syncOnDateChange={snapshot.config.syncOnDateChange}
                 readiness={snapshot.config.readiness}
@@ -716,6 +722,7 @@ export function CareerWorkspace({
               {contentReady && section === "links" && (
                 <RenderErrorBoundary key={viewKey + ":" + editorEpoch} name={viewName}>
 <SheetJobs
+                  visible={visible}
                   readiness={snapshot.config.readiness}
                   syncOnDateChange={snapshot.config.syncOnDateChange}
                   key={profile.id}

@@ -31,6 +31,7 @@ import type { Perform } from "./SheetSetup";
 const JOBS_PER_PAGE = 20;
 export function SheetJobs({
   profiles,
+  visible: workspaceVisible = true,
   applications,
   tasks,
   busy: externalBusy,
@@ -46,6 +47,7 @@ export function SheetJobs({
   protectDuringGeneration = false,
 }: {
   protectDuringGeneration?: boolean;
+  visible?: boolean;
   profiles: CareerProfile[];
   applications: CareerApplication[];
   tasks: CareerBatchTask[];
@@ -155,20 +157,21 @@ export function SheetJobs({
   const searchScope = [...visibleIds].sort().join("|") + "\n";
   const currentSearch =
     searchResult?.key.startsWith(searchScope) ? searchResult : undefined;
+  const activeSearch = searchAcrossDates ? currentSearch : undefined;
   const liveJobs=useMemo(()=>new Map(applications.map(job=>[job.id,job])),[applications]);
   const search=useDebouncedValue(query);
   const rows=useMemo(()=>{
     const scope=new Set(searchScope.trim().split("|"));
     const failed=new Set(tasks.filter(task=>task.state==="Error").map(task=>task.applicationId));
-    const searched=searchAcrossDates?(currentSearch?.applications||[]).map(job=>{
+    const searched=activeSearch?activeSearch.applications.map(job=>{
       const live=liveJobs.get(job.id);
       return live&&live.updatedAt>=job.updatedAt?live:job;
     }):applications;
     return searched.filter(job=>scope.has(job.profileId)&&
-      (searchAcrossDates||job.date===date)&&
+      (activeSearch||job.date===date)&&
       (!onlyFailed||job.processingStatus==="Failed"||failed.has(job.id))&&
       (searchAcrossDates||matchesSearch(search,[job.title,job.company,job.stack,job.url])));
-  },[applications,currentSearch,date,liveJobs,onlyFailed,search,searchAcrossDates,searchScope,tasks]);
+  },[applications,activeSearch,date,liveJobs,onlyFailed,search,searchAcrossDates,searchScope,tasks]);
   useEffect(()=>{
     if(!searchAcrossDates){setPage(0);setSelected(previous=>previous.length?[]:previous);}
   },[search,searchAcrossDates]);
@@ -883,7 +886,7 @@ export function SheetJobs({
               ? "Searching Links and Links - old in Google Sheets; loading matching jobs only..."
               : currentSearch
                 ? `${rows.length} matching jobs loaded${hasMoreSearch ? "; more matches available" : ""}. Check jobs to run actions across dates.`
-                : "Enter at least two characters and press Search Sheets. Only matching jobs are downloaded."}
+                : "Showing cached jobs for the selected date. Enter at least two characters and press Search Sheets to search across dates."}
           </p>
         )}
         {!!searchError && <p role="alert">{searchError}</p>}
@@ -1058,7 +1061,7 @@ export function SheetJobs({
             <h3>No jobs in this view</h3>
             <p>
               {searchAcrossDates
-                ? "Search Google Sheets to find matching jobs across dates."
+                ? activeSearch ? "No jobs match this search." : "Search Google Sheets to find matching jobs across dates."
                 : "Choose and sync a date, or copy clipboard rows for the selected day."}
             </p>
           </div>
@@ -1320,11 +1323,11 @@ export function SheetJobs({
           </button>
         )}
       </section>
-      {documentDialog&&<GeneratedDocumentDialog key={documentDialog.documentId} job={documentDialog.job} documentId={documentDialog.documentId} initialKind={documentDialog.kind} onClose={()=>setDocumentDialog(undefined)}/>}
-      {atsDialog&&<AtsAssessmentDialog key={atsDialog.documentId} job={atsDialog.job} request={atsDialog.request}
+      {workspaceVisible&&documentDialog&&<GeneratedDocumentDialog key={documentDialog.documentId} job={documentDialog.job} documentId={documentDialog.documentId} initialKind={documentDialog.kind} onClose={()=>setDocumentDialog(undefined)}/>}
+      {workspaceVisible&&atsDialog&&<AtsAssessmentDialog key={atsDialog.documentId} job={atsDialog.job} request={atsDialog.request}
         busy={!!atsPending} evaluating={atsPending==="evaluate"} readOnly={readOnly}
         onEvaluate={()=>openAts(atsDialog.job,atsDialog.documentId,true)} onClose={()=>setAtsDialog(undefined)}/>}
-      {callJob && <CallDialog title={callJob.company} subtitle={callJob.title} onClose={() => void closeCallHistory()} wide><div className="call-dialog-body"><CallCalendar profiles={profiles} job={callJob}/></div></CallDialog>}
+      {workspaceVisible && callJob && <CallDialog title={callJob.company} subtitle={callJob.title} onClose={() => void closeCallHistory()} wide><div className="call-dialog-body"><CallCalendar profiles={profiles} job={callJob}/></div></CallDialog>}
       {editing && (
         <div className="modal-backdrop">
           <form
