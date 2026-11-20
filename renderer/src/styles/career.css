@@ -260,6 +260,7 @@
 .native-table-scroll {
   overflow: auto;
   max-width: 100%;
+  container-type: inline-size;
 }
 .native-job-table {
   width: 100%;
@@ -283,7 +284,7 @@
 }
 .native-job-table th:nth-child(1) { width: 3%; }
 .native-job-table th:nth-child(2) { width: 7%; }
-.native-job-table th:nth-child(4) { width: 66px; }
+.native-job-table th:nth-child(4) { width: clamp(78px, 8.5cqi, 108px); }
 .native-job-table th:nth-child(5) { width: 12%; }
 .native-job-table th:nth-child(6) { width: 10%; }
 .native-job-table th:nth-child(7),
