@@ -3,7 +3,8 @@ import path from 'node:path';
 import {type Job} from '../../../shared/schema';
 import type {WorkspaceDatabase} from '../../infrastructure/database';
 
-export interface DeleteTranscriptOptions {deleteMedia:boolean;deleteTranscript:boolean}
+import type {TranscriptDeletionOptions} from "../../../shared/workspace";
+export type DeleteTranscriptOptions=TranscriptDeletionOptions;
 const identity=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
 function regular(file:string){
  if(!path.isAbsolute(file))throw new Error('Deletion requires an absolute path.');
@@ -26,16 +27,16 @@ function safeCache(root:string,key:string){
 export function planTranscriptDeletion(root:string,database:WorkspaceDatabase,job:Job,jobs:Job[],options:DeleteTranscriptOptions){
  const others=jobs.filter(other=>other.id!==job.id);
  const sharedCache=!!job.cacheKey&&others.some(other=>other.cacheKey===job.cacheKey);
- const referenced=(file:string)=>others.some(other=>identity(other.media.path)===identity(file)||other.outputs.some(output=>identity(output)===identity(file)));
- const deletesMedia=options.deleteMedia&&!referenced(job.media.path);
- const files:string[]=[];
- if(deletesMedia)files.push(job.media.path);
- const unique=[...new Set(files)];
+ const referenced=(file:string)=>others.some(other=>[other.media.path,...(other.audioFiles??[]).map(audio=>audio.path),...other.outputs]
+  .some(otherFile=>identity(otherFile)===identity(file)));
+ const original=options.deleteMedia||(job.media.mediaType==='audio'?options.deleteAudio:options.deleteVideo);
+ const files=[...(original?[job.media.path]:[]),...(options.deleteMedia||options.deleteAudio?(job.audioFiles??[]).map(audio=>audio.path):[])];
+ const unique=[...new Map(files.filter(file=>!referenced(file)).map(file=>[identity(file),file])).values()];
  for(const file of unique){
   regular(file);
  }
  const cache=options.deleteTranscript&&job.cacheKey&&!sharedCache?safeCache(root,job.cacheKey):undefined;
- return {deletesMedia,execute:()=>{
+ return {deletesMedia:unique.includes(job.media.path),files:unique,execute:()=>{
   for(const file of unique){regular(file);try{fs.unlinkSync(file);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}}
   if(cache&&fs.existsSync(cache))fs.rmSync(cache,{recursive:true});
   if(cache&&job.cacheKey)database.deleteTranscript(job.cacheKey);

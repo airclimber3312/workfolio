@@ -8,7 +8,7 @@ import {ExportTranscript} from './ExportTranscript';
 import {TagEditor} from '../../components/Tags';
 import {TranscriptJobs} from './TranscriptJobs';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Copy, Download, Save, Search, Users, FileText, Trash2 } from 'lucide-react';
+import { Copy, Download, Save, Search, Users, FileText, Trash2, FileAudio } from 'lucide-react';
 import type { Transcript as TranscriptData } from '../../../../shared/schema';
 import type { DesktopState } from '../../hooks/useDesktop';
 import { Card, duration, Toggle } from '../../components/Controls';
@@ -37,6 +37,10 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   const [manager,setManager] = useState(false);
   const [time,setTime] = useState(0);
   const [missingMedia,setMissingMedia]=useState('');
+  const [missingOriginal,setMissingOriginal]=useState(false);
+  const [audioPath,setAudioPath]=useState('');
+  const [audioFormat,setAudioFormat]=useState<'mp3'|'m4a'|'wav'|'flac'>('mp3');
+  const [extracting,setExtracting]=useState(false);
   const [mediaError,setMediaError] = useState(false);
   const [loading,setLoading] = useState(false);
   const [page,setPage] = useState(0);
@@ -62,15 +66,49 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
   useEffect(() => {setPage(0);},[search,speakerFilter,selectedId]);
   useEffect(() => {const guard = (event: BeforeUnloadEvent) => {if(dirty){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',guard);return () => window.removeEventListener('beforeunload',guard);},[dirty]);
   useEffect(() => {
-    let alive = true; edits.current.clear(); setData(undefined); setDirty(false); setMediaError(false);setMissingMedia(''); setTime(0); setLoading(false);setManager(false);
-    if (selectedId && job?.cacheKey) { setLoading(true); void state.run(async () => {const [result,availability] = await Promise.all([window.desktop.transcript(selectedId),window.desktop.mediaAvailability('job',selectedId)]); if(alive){setData(result);setMissingMedia(availability.message);}}).finally(() => {if(alive) setLoading(false);}); }
+    let alive = true; edits.current.clear(); setData(undefined); setDirty(false); setMediaError(false);setMissingMedia('');setMissingOriginal(false);setAudioPath(''); setTime(0); setLoading(false);setManager(false);
+    if (selectedId && job?.cacheKey) { setLoading(true); void state.run(async () => {const result=await window.desktop.transcript(selectedId); if(alive)setData(result);}).finally(() => {if(alive) setLoading(false);}); }
     return () => {alive=false;};
   },[selectedId, job?.cacheKey,job?.transcriptCompletedAt??job?.endedAt,reviewRevision]);
   useEffect(()=>{setExpandedVideo(false);},[selectedId]);
   useEffect(()=>{const changed=()=>setFullScreen(document.fullscreenElement===player.current);document.addEventListener('fullscreenchange',changed);return()=>document.removeEventListener('fullscreenchange',changed);},[]);
   useEffect(()=>{void window.desktop.transcriptPlayback(visible&&job?{id:job.id,time}:null).catch(()=>{});},[job?.id,time,visible]);
   useEffect(()=>()=>{void window.desktop.transcriptPlayback(null).catch(()=>{});},[]);
-  useEffect(()=>{let alive=true;if(job&&visible){setData(previous=>previous?{...previous,file:job.media.path}:previous);setMediaError(false);void window.desktop.mediaAvailability('job',selectedId).then(value=>{if(alive)setMissingMedia(value.message);}).catch(()=>{});}return()=>{alive=false;};},[job?.media.path,visible]);
+  const linkedAudio=job?.audioFiles??[];
+  const activeAudio=linkedAudio.find(file=>file.path===audioPath)??(missingOriginal?linkedAudio.at(-1):undefined);
+  const playbackMedia=activeAudio??job?.media;
+  const video=playbackMedia?.mediaType!=='audio';
+  useEffect(()=>{
+    if(!job||!visible)return;
+    let alive=true;
+    setData(previous=>previous?{...previous,file:job.media.path}:previous);
+    void window.desktop.mediaAvailability('job',job.id).then(value=>{
+      if(alive)setMissingOriginal(!value.available);
+    }).catch(()=>{});
+    return ()=>{alive=false;};
+  },[job?.id,job?.media.path,job?.mediaDeleted,visible]);
+  useEffect(()=>{
+    if(!job||!visible)return;
+    let alive=true;
+    setMediaError(false);
+    void window.desktop.mediaAvailability(activeAudio?'job-audio':'job',job.id,activeAudio?.path).then(value=>{
+      if(alive)setMissingMedia(value.message);
+    }).catch(()=>{});
+    return ()=>{alive=false;};
+  },[job?.id,job?.media.path,job?.mediaDeleted,activeAudio?.path,visible]);
+  const extractAudio=async()=>{
+    if(!job||extracting)return;
+    setExtracting(true);
+    try{
+      await state.run(async()=>{
+        const audio=await window.desktop.extractTranscriptAudio(job.id,audioFormat);
+        if(audio){
+          setAudioPath(audio.path);
+          state.setNotice('Extracted audio saved and linked to this transcript.');
+        }
+      });
+    }finally{setExtracting(false);}
+  };
   const beforeExport=async(ids:string[])=>{
     if(dirty&&ids.includes(selectedId))throw new Error('Save edits before exporting, or discard them by reopening this transcript.');
   };
@@ -111,8 +149,26 @@ export function Transcript({state, selectedId, onSelect, onDirty, reviewRevision
       {data && job && <>
         <div className="transcript-tools"><div className="search-box"><Search size={16}/><SearchInput aria-label="Search transcript" placeholder="Search transcript…" value={query} onChange={e => setQuery(e.target.value)}/></div><select aria-label="Transcript view" value={view} onChange={e => {const value=effective();if(value){setData(value);edits.current.clear();}state.setSettings(previous => ({...previous,transcriptView:e.target.value as typeof view}));}}><option value="flow">Flowing paragraphs</option><option value="cards">Cards</option><option value="conversation">Conversation</option></select><select aria-label="Filter speaker" value={speakerFilter} onChange={e => setSpeakerFilter(e.target.value)}><option value="">All speakers</option>{speakers.map(raw => <option key={raw} value={raw}>{data.speakers[raw]}</option>)}</select><button onClick={() => setManager(true)}><Users size={16}/>Speakers</button><button onClick={() => void copyAll()}><Copy size={16}/>Copy all</button><button onMouseDown={e => e.preventDefault()} onClick={() => void state.run(async () => { const active=document.activeElement; const selection=active instanceof HTMLTextAreaElement ? active.value.slice(active.selectionStart,active.selectionEnd) : window.getSelection()?.toString(); if(selection) {await window.desktop.copyText(selection);state.setNotice('Selected text copied.');} else state.setNotice('Select some transcript text first.'); })}>Copy selection</button><button className="primary" disabled={!dirty||processing} onClick={() => void state.run(save)}><Save size={16}/>Save edits</button></div>
         <div className="transcript-meta"><span>{data.segments.length} segments · {speakers.length} speakers · {data.language || 'Unknown language'} · {duration(data.duration)}</span><div className="jump-control">{(['hours','minutes','seconds'] as const).map((unit,index) => <label key={unit}><span>{['HH','MM','SS'][index]}</span><input type="number" aria-label={`Jump ${unit}`} min={0} max={unit==='hours' ? 99999 : 59} step={1} value={jump[unit]} onChange={e=>{const value=Math.max(0,Math.min(unit==='hours' ? 99999 : 59,Math.floor(Number(e.target.value)||0)));setJump(previous=>({...previous,[unit]:value}));}} onKeyDown={e=>{if(e.key==='Enter')jumpTo();}}/></label>)}<button onClick={jumpTo}>Jump</button></div><Toggle label="Follow playback" value={follow} onChange={setFollow}/><Toggle label="Show speakers" value={showSpeakers} onChange={setShowSpeakers}/><Toggle label="Timestamps" value={timestamps} onChange={setTimestamps}/></div>
-        <div className="media-source"><div><small>ORIGINAL MEDIA - played from this location</small><span title={job.media.path}>{job.media.path}</span></div><button disabled={processing||relinking} onClick={()=>{setRelinking(true);void state.run(async()=>{const media=await window.desktop.relinkTranscript(job.id);if(media){setMediaError(false);setMissingMedia('');state.setNotice('Source location updated. Transcript timings and text were retained.');}}).finally(()=>setRelinking(false));}}>{relinking?'Locating...':'Locate media'}</button><button onClick={() => void state.run(() => window.desktop.copyText(job.media.path))}>Copy source path</button>{!missingMedia&&!mediaError&&job.media.mediaType !== 'audio' && <button onClick={() => setExpandedVideo(value=>!value)}>{expandedVideo ? 'Small video' : 'Expand video'}</button>}{!missingMedia&&!mediaError&&job.media.mediaType!=='audio'&&<button disabled={!!missingMedia} onClick={()=>void state.run(async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await player.current?.requestFullscreen();})}>{fullScreen?'Exit fullscreen':'Fullscreen video'}</button>}</div>
-        {!missingMedia&&!mediaError&&<video ref={player} className={`media-player ${expandedVideo ? 'expanded-video' : ''} ${job.media.mediaType === 'audio' ? 'audio-player' : ''}`} src={`media://${job.id}/source?path=${encodeURIComponent(job.media.path)}`} controls onSeeking={()=>setTime(player.current?.currentTime||0)} onTimeUpdate={() => setTime(player.current?.currentTime || 0)} onError={() => setMediaError(true)}/> }
+        <div className="transcript-media-actions">
+          {job.media.mediaType==='video'&&<div className="transcript-extract">
+            <label>Audio format<select value={audioFormat} disabled={extracting} onChange={event=>setAudioFormat(event.target.value as typeof audioFormat)}>
+              {['mp3','m4a','wav','flac'].map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}
+            </select></label>
+            <button disabled={extracting||relinking||processing||missingOriginal||job.mediaDeleted} onClick={()=>void extractAudio()}><FileAudio size={15}/>{extracting?'Extracting audio...':'Extract audio'}</button>
+          </div>}
+          {!!linkedAudio.length&&<label>Playback source<select value={activeAudio?.path??''} onChange={event=>setAudioPath(event.target.value)}>
+            <option value="" disabled={missingOriginal||job.mediaDeleted}>Original {job.media.mediaType}</option>
+            {linkedAudio.map(audio=><option key={audio.path} value={audio.path}>{audio.name}</option>)}
+          </select></label>}
+        </div>
+        <div className="media-source"><div><small>{activeAudio?'EXTRACTED AUDIO':'ORIGINAL MEDIA'}</small><span title={playbackMedia?.path}>{playbackMedia?.path}</span></div>
+          <button disabled={processing||relinking||extracting} onClick={()=>{setRelinking(true);void state.run(async()=>{const media=await window.desktop.relinkTranscript(job.id);if(media){setAudioPath('');setMediaError(false);setMissingMedia('');state.setNotice('Source location updated. Transcript timings and text were retained.');}}).finally(()=>setRelinking(false));}}>{relinking?'Locating...':'Locate media'}</button>
+          <button onClick={()=>void state.run(()=>window.desktop.copyText(playbackMedia?.path??job.media.path))}>Copy source path</button>
+          {!missingMedia&&!mediaError&&video&&<><button onClick={()=>setExpandedVideo(value=>!value)}>{expandedVideo?'Small video':'Expand video'}</button><button onClick={()=>void state.run(async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await player.current?.requestFullscreen();})}>{fullScreen?'Exit fullscreen':'Fullscreen video'}</button></>}
+        </div>
+        {!missingMedia&&!mediaError&&playbackMedia&&<video ref={player} className={`media-player ${expandedVideo&&video?'expanded-video':''} ${video?'':'audio-player'}`}
+          src={`media://${job.id}/${activeAudio?'audio':'source'}?path=${encodeURIComponent(playbackMedia.path)}`}
+          controls onSeeking={()=>setTime(player.current?.currentTime||0)} onTimeUpdate={()=>setTime(player.current?.currentTime||0)} onError={()=>setMediaError(true)}/>}
         {(missingMedia||mediaError)&&<p role="alert" className="warning-text">{missingMedia||"The video/audio file could not be played. It may be unavailable or use an unsupported format. Your saved transcript and notes are still available."}</p>}
         <div ref={segmentList} className={`transcript-segments ${view === 'flow'?'flow-transcript':view === 'conversation' ? 'conversation-view' : ''}`}>{view==='flow'?transcriptParagraphs(filtered.slice(page*100,(page+1)*100)).map((paragraph,i)=><p className="transcript-paragraph" key={i}>{paragraph.map(({segment,index},j)=><span data-segment={index} className={time>=segment.start&&time<segment.end?'playing-inline':''} key={index}>{timestamps&&<><button className="timestamp" title="Seek to segment" onClick={()=>seek(segment.start)}>({duration(segment.start)})</button>{' '}</>}{showSpeakers&&j===0&&segment.speaker&&<b className="flow-speaker">{data.speakers[segment.speaker]||segment.speaker}: </b>}<span role="textbox" aria-label={`Transcript segment ${index+1}`} contentEditable="plaintext-only" suppressContentEditableWarning ref={element=>{if(element && element!==document.activeElement)element.textContent=edits.current.get(index)??segment.text;}} onInput={e=>{edits.current.set(index,e.currentTarget.textContent||'');setDirty(true);}} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}>{segment.text}</span>{' '}</span>)}</p>):filtered.slice(page*100,(page+1)*100).map(({segment,index}) => {
           const color = colors[Math.max(0,speakers.indexOf(segment.speaker || '')) % colors.length];

@@ -118,6 +118,7 @@ app.whenReady().then(async () => {
   handle('recording:toolbar',rows=>toolbar.update(rows,settings.floatingRecordingToolbar));
   handle('job:rename',(value,name)=>{
    const id=z.string().uuid().parse(value),title=z.string().trim().min(1).max(160).parse(name),job=queue.get(id),old=job.media.path;
+   checkFileExtraction(old);
    queue.assertMediaMovable(old);workspace.assertMediaRemovable(old);
    const target=renameTranscriptSource(old,title);
    try{store.database.transaction(()=>{queue.renameSource(id,title,old,target);workspace.relocateMedia(old,target,title);for(const item of queue.jobs)if(item.media.path===target&&item.cacheKey){const data=store.database.transcript(item.cacheKey);if(data)store.database.putTranscript(item.cacheKey,{...data as object,file:target});}});}
@@ -129,7 +130,7 @@ app.whenReady().then(async () => {
     const job=queue.get(idSchema.parse(value));if(!job.cacheKey)throw new Error('Transcribe the file first.');
     const transcript=readTranscript(job.id);
     const result=await notesBackend.request('makeNotes',{text:transcript.segments.map((s:any)=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:settings.notesModel,device:settings.notesDevice});
-    return workspace.addTranscriptNote(job.id,job.title||job.media.name,result.text);
+    return workspace.addTranscriptNote(job.id,job.title||job.media.name,result.text,job.tags);
   });
   let backupBusy=false,pendingIPC=0;
   function handle(channel: string, callback: (...args: any[]) => any) {
@@ -187,22 +188,50 @@ app.whenReady().then(async () => {
     return selection.canceled ? [] : addFiles(selection.filePaths);
   });
   handle('files:add', addFiles);
-  handle('files:extractAudio',async (file,value)=>{
-    const source=selected.get(z.string().parse(file));
-    if(!source||source.mediaType!=='video')throw new Error('Add a video before extracting audio.');
+  const extracting=new Set<string>();
+  const checkExtraction=(jobId:string)=>{
+    if(extracting.has(jobId))throw new Error('Wait for audio extraction to finish.');
+  };
+  const checkFileExtraction=(file:string)=>{
+    for(const id of extracting)if(path.relative(file,queue.get(id).media.path)==='')checkExtraction(id);
+  };
+  async function saveExtractedAudio(source:MediaFile,value:unknown,overwrite=true) {
     const format=z.enum(['mp3','m4a','wav','flac']).parse(value);
     const result=await dialog.showSaveDialog(window!,{
       title:'Save extracted audio',
-      defaultPath:path.basename(source.path,path.extname(source.path))+'.'+format,
+      defaultPath:path.join(path.dirname(source.path),path.basename(source.path,path.extname(source.path))+'.'+format),
       filters:[{name:format.toUpperCase()+' audio',extensions:[format]}]
     });
     if(result.canceled||!result.filePath)return null;
     const bundled=path.join(app.isPackaged?process.resourcesPath:path.join(app.getAppPath(),'resources'),'ffmpeg','ffmpeg.exe');
-    await extractAudio(source.path,result.filePath,format,settings.ffmpegPath||(fs.existsSync(bundled)?bundled:'ffmpeg'));
+    try {
+      await extractAudio(source.path,result.filePath,format,settings.ffmpegPath||(fs.existsSync(bundled)?bundled:'ffmpeg'),overwrite);
+    }catch(error){
+      if((error as NodeJS.ErrnoException).code==='EEXIST')throw new Error('Choose a new file name for the extracted audio.');
+      throw error;
+    }
     const [media]=await addFiles([result.filePath]);
-    if(!media)throw new Error('Audio was saved but could not be added to the transcription list.');
+    if(!media)throw new Error('The audio was saved but could not be opened by Workfolio.');
     log('Extracted '+format.toUpperCase()+' audio from '+source.name);
     return media;
+  }
+  handle('files:extractAudio',async(file,value)=>{
+    const source=selected.get(z.string().parse(file));
+    if(!source||source.mediaType!=='video')throw new Error('Add a video before extracting audio.');
+    return saveExtractedAudio(source,value);
+  });
+  handle('transcript:extractAudio',async(value,format)=>{
+    const id=idSchema.parse(value),job=queue.get(id);
+    if(!['Completed','Failed','Cancelled'].includes(job.state)||!job.cacheKey||!store.database.transcript(job.cacheKey))
+      throw new Error('Wait until the transcript is available.');
+    if(job.media.mediaType!=='video'||job.mediaDeleted)throw new Error('Locate the original video before extracting audio.');
+    checkExtraction(id);
+    extracting.add(id);
+    try{
+      const media=await saveExtractedAudio(job.media,format,false);
+      if(media)queue.addExtractedAudio(id,media);
+      return media;
+    }finally{extracting.delete(id);}
   });
   handle('directory:select', async () => {
     const selection = await dialog.showOpenDialog(window!, {title: 'Select output directory', properties: ['openDirectory', 'createDirectory']});
@@ -273,25 +302,29 @@ app.whenReady().then(async () => {
   });
   handle('jobs:action', (id, value, config) => {
     if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
-    idSchema.parse(id); const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
+    idSchema.parse(id); checkExtraction(id); const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
     const parsed = config ? settingsSchema.parse(config) : undefined;
     if (parsed && (action==='export'||parsed.exportAfterTranscription) && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
     return queue.action(id, action, parsed);
   });
   const deleteJobs=(jobs:Job[],value:unknown)=>{
-    const options=z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict().parse(value);
+    const options=z.union([
+      z.object({deleteVideo:z.boolean(),deleteAudio:z.boolean(),deleteTranscript:z.boolean()}).strict(),
+      z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict()
+    ]).parse(value);
+    jobs.forEach(job=>checkExtraction(job.id));
     if(jobs.some(job=>!['Completed','Failed','Cancelled'].includes(job.state)))throw new Error('Cancel jobs and wait for processing to stop before deleting.');
     const ids=new Set(jobs.map(job=>job.id)),outside=queue.jobs.filter(job=>!ids.has(job.id));
-    const plans=jobs.map(job=>{const plan=planTranscriptDeletion(store.root,store.database,job,[job,...outside],options);if(plan.deletesMedia)workspace.assertMediaRemovable(job.media.path);return plan;});
+    const plans=jobs.map(job=>{const plan=planTranscriptDeletion(store.root,store.database,job,[job,...outside],options);for(const file of plan.files){checkFileExtraction(file);queue.assertMediaMovable(file);workspace.assertMediaRemovable(file);}return plan;});
     for(let index=0;index<jobs.length;index++){
       const job=jobs[index],plan=plans[index];plan.execute();
       store.database.transaction(()=>{
-        if(plan.deletesMedia){workspace.forgetMedia(job.media.path);queue.markMediaDeleted(job.media.path);}
+        for(const file of plan.files){workspace.forgetMedia(file);queue.markMediaDeleted(file);}
         if(!retainTranscriptHistory(store.database,job,options)){workspace.detachTranscript(job.id);queue.remove(job.id);}
       });
-      if(plan.deletesMedia)selected.delete(job.media.path);
+      for(const file of plan.files)selected.delete(file);
     }
-    if(options.deleteMedia)update({recordingsChanged:true});
+    if(plans.some(plan=>plan.files.length))update({recordingsChanged:true});
   };
   handle('jobs:delete',(id,value)=>deleteJobs([queue.get(idSchema.parse(id))],value));
   handle('jobs:deleteMany',(ids,value)=>deleteJobs([...new Set(z.array(idSchema).min(1).max(10000).parse(ids))].map(id=>queue.get(id)),value));
@@ -325,14 +358,16 @@ app.whenReady().then(async () => {
     if (action === 'save') { const result = await dialog.showSaveDialog(window!, {defaultPath: 'workfolio-diagnostics.txt'}); if (result.filePath) fs.writeFileSync(result.filePath, text); }
   });
   protocol.handle('media', request => {
-    const id = new URL(request.url).hostname;
+    const url=new URL(request.url),id=url.hostname;
     const job = queue.jobs.find(j => j.id === id);
     if (!job) return new Response('Not found', {status: 404});
     if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405});
+    const file=url.pathname==='/audio'?job.audioFiles?.find(audio=>audio.path===url.searchParams.get('path'))?.path:job.mediaDeleted?undefined:job.media.path;
+    if(!file)return new Response('Source media is unavailable.',{status:404});
     let size: number;
-    try {size=fs.statSync(job.media.path).size;} catch {return new Response('Source media is unavailable.',{status:404});}
+    try {const stat=fs.statSync(file);if(!stat.isFile())return new Response(null,{status:404});size=stat.size;} catch {return new Response('Source media is unavailable.',{status:404});}
     const types: Record<string,string>={'.webm':'video/webm','.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.ogv':'video/ogg','.wav':'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac'};
-    const headers: Record<string,string>={'Content-Type':types[path.extname(job.media.path).toLowerCase()] || 'application/octet-stream','Accept-Ranges':'bytes','Cache-Control':'no-store'};
+    const headers: Record<string,string>={'Content-Type':types[path.extname(file).toLowerCase()] || 'application/octet-stream','Accept-Ranges':'bytes','Cache-Control':'no-store'};
     let start=0,end=size-1,status=200;
     const range=request.headers.get('range');
     if (range) {
@@ -344,24 +379,26 @@ app.whenReady().then(async () => {
       status=206;headers['Content-Range']=`bytes ${start}-${end}/${size}`;
     }
     headers['Content-Length']=String(Math.max(0,end-start+1));
-    const body=request.method==='HEAD' || !size ? null : Readable.toWeb(fs.createReadStream(job.media.path,{start,end})) as ReadableStream<Uint8Array>;
+    const body=request.method==='HEAD' || !size ? null : Readable.toWeb(fs.createReadStream(file,{start,end})) as ReadableStream<Uint8Array>;
     return new Response(body,{status,headers});
   });
   nativeTheme.themeSource = settings.theme;
   const workspace=registerWorkspace(handle,store.root,store.database,backend,()=>settings,()=>window,async (file,tags)=>{
     const media=await addFiles([file]);if(!media.length)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;directories.add(path.resolve(outputDirectory));queue.enqueue(media,{...settings,outputDirectory},tags);
-  },streamingBackend,notesBackend,{beforeMediaDelete:file=>queue.assertMediaMovable(file),mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>queue.assertMediaMovable(file),renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
+  },streamingBackend,notesBackend,{beforeMediaDelete:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const career=await registerCareerWorker(handle,store.database,()=>window!,(message,level)=>log(message,level));
   const interviewReminders=createInterviewReminders({db:store.database,main:()=>window,paused:()=>backupBusy||shuttingDown,snapshot:career.reminderSnapshot,payload:career.reminderPayload,register:handle,log:message=>log(message)});
   app.once('will-quit',()=>{interviewReminders.destroy();void career.close();});
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
   const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
-  registerTranscriptRelink(handle,queue,store.database,backend,()=>settings,()=>window!,selected);
-  handle('media:availability',(kind,value)=>{
-    const type=z.enum(['job','recording']).parse(kind),id=idSchema.parse(value);
-    const file=type==='job'?queue.get(id).media.path:store.database.list<import('../../shared/workspace').Recording>('recordings').find(r=>r.id===id)?.path;
+  registerTranscriptRelink(handle,queue,store.database,backend,()=>settings,()=>window!,selected,checkExtraction);
+  handle('media:availability',(kind,value,audioPath)=>{
+    const type=z.enum(['job','recording','job-audio']).parse(kind),id=idSchema.parse(value);
+    const job=type==='recording'?undefined:queue.get(id);
+    if(type==='job'&&job?.mediaDeleted)return {available:false,message:'The original media was deleted. Your saved transcript and notes are still available.'};
+    const file=type==='job-audio'?job?.audioFiles?.find(audio=>audio.path===audioPath)?.path:job?job.media.path:store.database.list<import('../../shared/workspace').Recording>('recordings').find(r=>r.id===id)?.path;
     if(!file)throw new Error('Media history entry not found.');
     try{const stat=fs.statSync(file);if(stat.isFile()){if(!stat.size)return {available:false,message:'The video/audio file is empty and cannot be played. Your saved transcript and notes are still available.'};return {available:true,message:''};}}catch{}
     return {available:false,message:'The original video/audio file could not be found. It may have been deleted, moved, or its drive may be disconnected. Your saved transcript and notes are still available.'};

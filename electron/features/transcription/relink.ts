@@ -7,10 +7,10 @@ import type {Backend} from '../../infrastructure/backend';
 import type {WorkspaceDatabase} from '../../infrastructure/database';
 import type {Queue} from './queue';
 
-export function registerTranscriptRelink(handle:(channel:string,callback:(...args:any[])=>any)=>void,queue:Queue,database:WorkspaceDatabase,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow,selected:Map<string,MediaFile>){
+export function registerTranscriptRelink(handle:(channel:string,callback:(...args:any[])=>any)=>void,queue:Queue,database:WorkspaceDatabase,backend:Backend,settings:()=>Settings,window:()=>BrowserWindow,selected:Map<string,MediaFile>,checkExtraction:(id:string)=>void=()=>{}){
  handle('transcript:relink',async value=>{
   const id=z.string().uuid().parse(value);
-  const idle=()=>{const job=queue.get(id);if(!['Completed','Failed','Cancelled'].includes(job.state))throw new Error('Wait for this job to finish before changing its source.');if(!job.cacheKey||!database.transcript(job.cacheKey))throw new Error('No saved transcript is available.');return job;};
+  const idle=()=>{checkExtraction(id);const job=queue.get(id);if(!['Completed','Failed','Cancelled'].includes(job.state))throw new Error('Wait for this job to finish before changing its source.');if(!job.cacheKey||!database.transcript(job.cacheKey))throw new Error('No saved transcript is available.');return job;};
   const job=idle(),result=await dialog.showOpenDialog(window(),{title:'Locate original video/audio',defaultPath:job.media.path,properties:['openFile'],filters:[{name:'Video and audio',extensions:['mp4','webm','mkv','mov','m4v','avi','ogv','wav','mp3','m4a','aac','ogg','opus','flac']}]});
   if(result.canceled||!result.filePaths.length)return null;
   const file=result.filePaths[0];if(!path.isAbsolute(file)||!fs.statSync(file).isFile())throw new Error('Choose an existing media file.');

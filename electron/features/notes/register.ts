@@ -30,11 +30,18 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
  handle('notes:sources',()=>availableNoteSources(getRecordings(),database.list('jobs'),key=>database.transcript(key)));
  handle('notes:modelStatus',value=>backend.request('noteModelStatus',{model:noteModelSchema.parse(value)}));
  handle('notes:modelPrepare',value=>backend.request('noteModelPrepare',{model:noteModelSchema.parse(value)}));
- handle('note:save',value=>{
+ handle('note:save',(value,inheritSourceTags)=>{
   const parsed=schema.parse(value);
-  if(parsed.recordingId&&!getRecordings().some(r=>r.id===parsed.recordingId))throw new Error('Recording not found.');
+  const recording=parsed.recordingId?getRecordings().find(item=>item.id===parsed.recordingId):undefined;
+  if(parsed.recordingId&&!recording)throw new Error('Recording not found.');
+  let tags=parsed.tags;
+  if(inheritSourceTags===true){
+   if(recording)tags=[...(recording.tags??[])];
+   else if(parsed.transcriptJobId)tags=database.connection.prepare('SELECT tag FROM jobs_tags WHERE owner_id=? ORDER BY position')
+    .all(parsed.transcriptJobId).map(row=>String(row.tag));
+  }
   const selected=(parsed.assets||[]).map(a=>{const stored=assets.find(s=>s.id===a.id&&s.noteId===parsed.id);if(!stored)throw new Error('Attachment does not belong to this note.');return publicAsset(stored);});
-  const note={...parsed,assets:selected,updatedAt:Date.now()};setNotes([note,...getNotes().filter(n=>n.id!==note.id)]);return note;
+  const note={...parsed,tags,assets:selected,updatedAt:Date.now()};setNotes([note,...getNotes().filter(n=>n.id!==note.id)]);return note;
  });
  const removeNotes=(ids:Set<string>)=>{
   const owned=assets.filter(a=>ids.has(a.noteId));

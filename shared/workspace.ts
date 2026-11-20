@@ -6,13 +6,14 @@ export interface CaptureSource {id:string;name:string;thumbnail:string;kind:'scr
 export interface LiveSegment {start:number;end:number;text:string}
 export interface LiveResult {segments:LiveSegment[];partial:string;provider:string}
 export interface Recording {id:string;name:string;path:string;mediaDeleted?:boolean;liveExports?:string[];tags?:string[];createdAt:number;endedAt?:number;pausedAt?:number;pausedDuration?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
+export type TranscriptDeletionOptions={deleteTranscript:boolean}&({deleteVideo:boolean;deleteAudio:boolean;deleteMedia?:never}|{deleteMedia:boolean;deleteVideo?:never;deleteAudio?:never});
 export interface DeletionOptions {deleteMedia:boolean;deleteTranscript:boolean}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
 export interface ModelDownload {id:string;name:string;received:number;total?:number;unit?:'bytes'|'percent';status:'downloading'|'completed'|'interrupted'}
 export type NoteAction='summary'|'tasks'|'decisions'|'followup'|'questions'|'custom';
 export interface Note {id:string;title:string;body:string;tags?:string[];html?:string;markdown?:string;assets?:NoteAsset[];updatedAt:number;recordingId?:string;transcriptJobId?:string}
 export interface WorkspaceAPI {
- mediaAvailability(kind:'job'|'recording',id:string):Promise<{available:boolean;message:string}>;
+ mediaAvailability(kind:'job'|'recording'|'job-audio',id:string,audioPath?:string):Promise<{available:boolean;message:string}>;
  backupWorkspace(options?:{scope:"all"|"career"|"calendar";includeMedia?:boolean}):Promise<{path:string;missing:number}|null>;
  restoreWorkspace():Promise<boolean>;
  captureSources():Promise<CaptureSource[]>;
@@ -43,7 +44,7 @@ export interface WorkspaceAPI {
  noteModelStatus(model:string):Promise<{installed:boolean;message:string}>;
  prepareNoteModel(model:string):Promise<{installed:boolean;message:string}>;
  notes():Promise<Note[]>;
- saveNote(note:Note):Promise<Note>;
+ saveNote(note:Note,inheritSourceTags?:boolean):Promise<Note>;
  deleteNote(id:string):Promise<void>;
  deleteNotes(ids:string[]):Promise<void>;
  deleteAllNotes():Promise<void>;

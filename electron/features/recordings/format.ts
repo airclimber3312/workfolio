@@ -42,7 +42,7 @@ function runConversion(source:string,target:string,screen:boolean,format:Recordi
   });
 }
 
-export async function extractAudio(source:string,target:string,format:'mp3'|'m4a'|'wav'|'flac',ffmpeg:string) {
+export async function extractAudio(source:string,target:string,format:'mp3'|'m4a'|'wav'|'flac',ffmpeg:string,overwrite=true) {
   if(path.extname(target).toLowerCase()!=='.'+format)throw new Error('Choose a filename ending in .'+format+'.');
   if(path.resolve(source).toLowerCase()===path.resolve(target).toLowerCase())throw new Error('Choose a different file for the audio.');
   const temp=path.join(path.dirname(target),'.workfolio-audio-'+randomUUID()+'.'+format);
@@ -50,7 +50,8 @@ export async function extractAudio(source:string,target:string,format:'mp3'|'m4a
   try {
     await runConversion(source,temp,false,format,ffmpeg);
     if(!fs.statSync(temp).size)throw new Error('Audio conversion produced an empty file.');
-    await fs.promises.rename(temp,target);
+    if(overwrite)await fs.promises.rename(temp,target);
+    else await fs.promises.copyFile(temp,target,fs.constants.COPYFILE_EXCL);
   } finally {
     await fs.promises.unlink(temp).catch(()=>{});
   }

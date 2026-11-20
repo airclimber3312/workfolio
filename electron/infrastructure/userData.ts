@@ -47,6 +47,7 @@ export function rebaseMovedWorkspace(db:WorkspaceDatabase,legacy:string) {
     const jobs=db.list<any>('jobs');
     for(const job of jobs){
       if(job.media)fields(job.media,['path']);
+      for(const audio of job.audioFiles??[])fields(audio,['path']);
       if(Array.isArray(job.outputs))job.outputs=job.outputs.map(rebase);
       settings(job.settings);
     }

@@ -48,3 +48,21 @@ it('deletes owned transcript while retaining media needed by an active job on th
  const active={...job,id:'two',cacheKey:undefined,outputs:[],state:'Transcribing'} as Job;
  deleteTranscriptFiles(root,db,job,[job,active],{deleteMedia:true,deleteTranscript:true});expect(db.transcript(job.cacheKey!)).toBeUndefined();expect(fs.existsSync(job.media.path)).toBe(true);
 }));
+
+it.each(["video","audio","transcript"] as const)('deletes %s independently after extraction', (kind)=>fixture((root,db,original)=>{
+ const audio=path.join(root,'extracted.wav');
+ fs.writeFileSync(audio,'audio');
+ const job={...original,media:{...original.media,mediaType:'video'},audioFiles:[{...original.media,path:audio,mediaType:'audio'}]};
+ deleteTranscriptFiles(root,db,job,[job],{deleteVideo:kind==='video',deleteAudio:kind==='audio',deleteTranscript:kind==='transcript'});
+ expect(fs.existsSync(job.media.path)).toBe(kind!=='video');
+ expect(fs.existsSync(audio)).toBe(kind!=='audio');
+ expect(!!db.transcript(job.cacheKey!)).toBe(kind!=='transcript');
+}));
+it('retains extracted audio that is the original source of another job',()=>fixture((root,db,original)=>{
+ const audio=path.join(root,'shared.wav');
+ fs.writeFileSync(audio,'audio');
+ const source={...original.media,path:audio,mediaType:'audio'};
+ const job={...original,audioFiles:[source]},other={...original,id:'two',media:source};
+ deleteTranscriptFiles(root,db,job,[job,other],{deleteVideo:false,deleteAudio:true,deleteTranscript:false});
+ expect(fs.existsSync(audio)).toBe(true);
+}));

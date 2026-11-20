@@ -124,8 +124,8 @@ const api: DesktopAPI = {
   relinkTranscript: (id) => ipcRenderer.invoke("transcript:relink", id),
   transcriptPlayback: (value) =>
     ipcRenderer.invoke("transcript:playback", value),
-  mediaAvailability: (kind, id) =>
-    ipcRenderer.invoke("media:availability", kind, id),
+  mediaAvailability: (kind, id, audioPath) =>
+    ipcRenderer.invoke("media:availability", kind, id, audioPath),
   backupWorkspace: (options) => ipcRenderer.invoke("workspace:backup", options),
   restoreWorkspace: () => ipcRenderer.invoke("workspace:restore"),
   captureSources: () => ipcRenderer.invoke("capture:sources"),
@@ -165,7 +165,7 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("recording:export", id, format),
   createTranscriptNote: (id) => ipcRenderer.invoke("note:transcript", id),
   notes: () => ipcRenderer.invoke("notes"),
-  saveNote: (note) => ipcRenderer.invoke("note:save", note),
+  saveNote: (note, inheritSourceTags) => ipcRenderer.invoke("note:save", note, inheritSourceTags),
   deleteNote: (id) => ipcRenderer.invoke("note:delete", id),
   deleteNotes: (ids) => ipcRenderer.invoke("notes:delete", ids),
   deleteAllNotes: () => ipcRenderer.invoke("notes:deleteAll"),
@@ -181,6 +181,7 @@ const api: DesktopAPI = {
   assistNote: (input) => ipcRenderer.invoke("note:assist", input),
   bootstrap: () => ipcRenderer.invoke("bootstrap"),
   selectFiles: () => ipcRenderer.invoke("files:select"),
+  extractTranscriptAudio: (id, format) => ipcRenderer.invoke("transcript:extractAudio", id, format),
   extractAudio: (file, format) => ipcRenderer.invoke("files:extractAudio", file, format),
   addFiles: (paths) => ipcRenderer.invoke("files:add", paths),
   droppedPath: (file) => webUtils.getPathForFile(file),

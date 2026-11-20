@@ -31,20 +31,34 @@ export class Queue {
   }
   assertMediaMovable(file:string) {if(this.jobs.some(j=>mediaIdentity(j.media.path)===mediaIdentity(file)&&(active.includes(j.state)||j.state==='Queued')))throw new Error('Wait for file transcription to finish or cancel its job before renaming.');}
   relocateMedia(oldPath:string,newPath:string) {
-    for(const job of this.jobs)if(path.resolve(job.media.path)===path.resolve(oldPath))job.media={...job.media,path:newPath,name:path.basename(newPath)};
+    for(const job of this.jobs){
+      if(mediaIdentity(job.media.path)===mediaIdentity(oldPath))job.media={...job.media,path:newPath,name:path.basename(newPath)};
+      if(job.audioFiles)job.audioFiles=job.audioFiles.map(audio=>mediaIdentity(audio.path)===mediaIdentity(oldPath)?{...audio,path:newPath,name:path.basename(newPath)}:audio);
+    }
     this.save();
   }
   relinkMedia(id:string,media:MediaFile){
     const next=this.jobs.map(job=>job.id===id?{...job,media:{...media},mediaDeleted:false}:job);
     this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
   }
-  markMediaDeleted(file:string){for(const job of this.jobs)if(path.resolve(job.media.path).toLowerCase()===path.resolve(file).toLowerCase())job.mediaDeleted=true;this.save();}
+  addExtractedAudio(id:string,audio:MediaFile){
+    const next=this.jobs.map(job=>job.id===id?{...job,audioFiles:[...(job.audioFiles??[]).filter(file=>mediaIdentity(file.path)!==mediaIdentity(audio.path)),audio]}:job);
+    this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
+  }
+  markMediaDeleted(file:string){
+    const key=mediaIdentity(file);
+    for(const job of this.jobs){
+      if(mediaIdentity(job.media.path)===key)job.mediaDeleted=true;
+      if(job.audioFiles)job.audioFiles=job.audioFiles.filter(audio=>mediaIdentity(audio.path)!==key);
+    }
+    this.save();
+  }
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
   save(strict=false) { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);if(strict)throw error;} this.notify(this.jobs); }
   renameSource(id:string,title:string,oldPath:string,newPath:string) {
     const identity=(value:string)=>process.platform==='win32'?path.resolve(value).toLowerCase():path.resolve(value);
-    const next=this.jobs.map(job=>({...job,...(job.id===id?{title}:{}),...(identity(job.media.path)===identity(oldPath)?{media:{...job.media,path:newPath,name:path.basename(newPath)}}:{})}));
+    const next=this.jobs.map(job=>({...job,...(job.id===id?{title}:{}),...(identity(job.media.path)===identity(oldPath)?{media:{...job.media,path:newPath,name:path.basename(newPath)}}:{}),...(job.audioFiles?{audioFiles:job.audioFiles.map(audio=>identity(audio.path)===identity(oldPath)?{...audio,path:newPath,name:path.basename(newPath)}:audio)}:{})}));
     this.store.saveJobs(next);this.jobs=next;this.notify(this.jobs);
   }
   setTags(id:string,tags:string[]) {const job=this.get(id),normalized=tagsSchema.parse(tags),next=this.jobs.map(item=>item.id===id?{...item,tags:normalized}:item);this.store.saveJobs(next);job.tags=normalized;this.notify(this.jobs);}

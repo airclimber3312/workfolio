@@ -6,6 +6,7 @@ export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   recordingToolbar(rows:{id:string;name:string;paused:boolean;busy:boolean}[]):Promise<void>;
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
   selectFiles(): Promise<MediaFile[]>;
+  extractTranscriptAudio(id: string, format: 'mp3' | 'm4a' | 'wav' | 'flac'): Promise<MediaFile | null>;
   extractAudio(path: string, format: 'mp3' | 'm4a' | 'wav' | 'flac'): Promise<MediaFile | null>;
   addFiles(paths: string[]): Promise<MediaFile[]>;
   droppedPath(file: File): string;
@@ -24,10 +25,10 @@ export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   enqueue(paths: string[], settings: Settings, speakerOverrides?: Record<string, number | null>): Promise<Job[]>;
   exportTranscripts(ids: string[], settings: Settings): Promise<void>;
   jobAction(id: string, action: 'cancel' | 'retry' | 'retryDiarization' | 'export' | 'remove', settings?: Settings): Promise<void>;
-  deleteJob(id:string,options:{deleteMedia:boolean;deleteTranscript:boolean}):Promise<void>;
-  deleteJobs(ids:string[],options:import('./workspace').DeletionOptions):Promise<void>;
+  deleteJob(id:string,options:import('./workspace').TranscriptDeletionOptions):Promise<void>;
+  deleteJobs(ids:string[],options:import('./workspace').TranscriptDeletionOptions):Promise<void>;
   setJobTags(id:string,tags:string[]): Promise<void>;
-  clearCompleted(options:import('./workspace').DeletionOptions,ids:string[]): Promise<void>;
+  clearCompleted(options:import('./workspace').TranscriptDeletionOptions,ids:string[]): Promise<void>;
   relinkTranscript(id:string):Promise<MediaFile|null>;
   transcriptPlayback(value:{id:string;time:number}|null):Promise<void>;
   transcript(id: string): Promise<Transcript>;

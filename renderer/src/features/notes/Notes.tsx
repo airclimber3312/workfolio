@@ -69,7 +69,7 @@ export function Notes({state,visible}:{state:DesktopState;visible:boolean}){
     const isBlankNewNote=!current.body.trim()&&!current.assets?.length&&!notes.some(note=>note.id===current.id);
     const label=preset?.name??noteActions.find(item=>item.id===action)?.label??'Meeting notes';
     const sourceTitle=sources.find(item=>item.id===source)?.title??(current.title==='Untitled note'?'':current.title);
-    const saved=await saveGeneratedNote(generated.text,sourceTitle?sourceTitle+' / '+label:label,links,isBlankNewNote?current:undefined);
+    const saved=await saveGeneratedNote(generated.text,sourceTitle?sourceTitle+' / '+label:label,links,isBlankNewNote?current:undefined,source?undefined:current.tags);
     if(!dirty||isBlankNewNote)loadNote(saved);
     await refresh();
     state.setNotice('Saved in Notes: '+saved.title);
