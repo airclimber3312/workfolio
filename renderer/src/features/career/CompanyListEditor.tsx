@@ -1,7 +1,7 @@
 import { SearchInput } from "../../components/SearchInput";
 import { matchesSearch } from "../../../../shared/search";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Download, Plus, Upload, X } from "lucide-react";
+import { Download, Plus, Trash2, Upload, X } from "lucide-react";
 import { uniqueCompanies } from "../../../../shared/careerCompanies";
 
 export function CompanyListEditor({
@@ -10,12 +10,14 @@ export function CompanyListEditor({
   value,
   onChange,
   disabled = false,
+  allowClearAll = false,
 }: {
   label: string;
   name: string;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  allowClearAll?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState("");
@@ -119,9 +121,24 @@ export function CompanyListEditor({
     <section className="career-company-list" aria-label={name + " list"}>
       <div className="career-company-list-heading">
         <label htmlFor={id}>{label}</label>
-        <span>
-          {query.trim() ? `${matches.length} of ${items.length}` : items.length}
-        </span>
+        <div className="career-company-list-actions">
+          <span>
+            {query.trim() ? `${matches.length} of ${items.length}` : items.length}
+          </span>
+          {allowClearAll && <button
+            type="button"
+            title="Clear all companies from this list. Save to apply."
+            disabled={locked || !items.length}
+            onClick={() => {
+              onChange("");
+              setQuery("");
+              setImportMessage("");
+              setImportError("");
+            }}
+          >
+            <Trash2 size={14} aria-hidden="true" /> Clear all
+          </button>}
+        </div>
       </div>
       <SearchInput
         type="search"
