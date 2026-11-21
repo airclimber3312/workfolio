@@ -10,14 +10,12 @@ export function CompanyListEditor({
   value,
   onChange,
   disabled = false,
-  allowClearAll = false,
 }: {
   label: string;
   name: string;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
-  allowClearAll?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState("");
@@ -125,7 +123,7 @@ export function CompanyListEditor({
           <span>
             {query.trim() ? `${matches.length} of ${items.length}` : items.length}
           </span>
-          {allowClearAll && <button
+          <button
             type="button"
             title="Clear all companies from this list. Save to apply."
             disabled={locked || !items.length}
@@ -137,7 +135,7 @@ export function CompanyListEditor({
             }}
           >
             <Trash2 size={14} aria-hidden="true" /> Clear all
-          </button>}
+          </button>
         </div>
       </div>
       <SearchInput

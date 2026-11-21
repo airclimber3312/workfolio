@@ -1027,7 +1027,6 @@ function SharedLists({
               <CompanyListEditor
                 label="Common blacklist (column A)"
                 name="Common blacklist companies"
-                allowClearAll
                 disabled={busy || !editingEnabled}
                 value={common}
                 onChange={(text) => {
