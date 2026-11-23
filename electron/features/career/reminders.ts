@@ -15,7 +15,7 @@ export function createInterviewReminders(options: {
   register: (name: string, callback: (...args: any[]) => any) => void; log?: (message: string) => void;
 }) {
   let popup: BrowserWindow | undefined, ready: Promise<void> | undefined, current: VisibleReminder | undefined;
-  let checking = false, destroyed = false, lastError = "";
+  let checking = false, checkAgain = false, destroyed = false, lastError = "";
   const readReceipts = () => receiptSchema.parse(JSON.parse(String(options.db.connection.prepare("SELECT data FROM career_settings WHERE key='call-reminder-deliveries'").get()?.data || "{}")));
   const putReceipt = (key: string, receipt: CallReminderReceipt) => options.db.transaction(() => {
     const entries = Object.entries({ ...readReceipts(), [key]: receipt }).sort((a, b) => b[1].shownAt - a[1].shownAt).slice(0, 10000);
@@ -61,7 +61,8 @@ export function createInterviewReminders(options: {
     void check();
   };
   const check = async () => {
-    if (checking || destroyed || options.paused() || current?.preview) return;
+    if (destroyed || options.paused() || current?.preview) return;
+    if (checking) { checkAgain = true; return; }
     checking = true;
     try {
       const snapshot = await options.snapshot();
@@ -73,15 +74,22 @@ export function createInterviewReminders(options: {
       const receipts = readReceipts(), now = Date.now();
       const due = snapshot.calls.filter(call => callReminderDue(call, snapshot.settings, now, receipts[callReminderKey(call, snapshot.settings)])).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
       if (due[0]) {
+        await ensureWindow();
         const payload = await options.payload(due[0].id);
-        if (!destroyed && !options.paused() && payload.call.startsAt === due[0].startsAt) await show({ payload, key: callReminderKey(payload.call, snapshot.settings), preview: false });
+        const key = callReminderKey(payload.call, snapshot.settings);
+        if (!destroyed && !options.paused() && !current && payload.call.startsAt === due[0].startsAt &&
+            callReminderDue(payload.call, snapshot.settings, Date.now(), receipts[key]))
+          await show({ payload, key, preview: false });
       }
       lastError = "";
     } catch (error) {
       const message = (error as Error).message;
       if (message !== lastError && !destroyed) options.log?.("Interview reminder: " + message);
       lastError = message;
-    } finally { checking = false; }
+    } finally {
+      checking = false;
+      if (checkAgain) { checkAgain = false; void check(); }
+    }
   };
   ipcMain.handle("interview:reminder:action", async (event, input) => {
     if (!popup || event.sender !== popup.webContents || event.senderFrame !== popup.webContents.mainFrame) throw new Error("Untrusted reminder sender.");

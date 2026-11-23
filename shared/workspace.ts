@@ -33,7 +33,7 @@ export interface WorkspaceAPI {
  recordings():Promise<Recording[]>;
  openRecording(id:string):Promise<void>;
  openRecordingFolder(id?:string):Promise<void>;
- transcribeRecording(id:string,saveNote?:boolean):Promise<void>;
+ transcribeRecording(id:string,saveNote?:boolean,notePreset?:string):Promise<void>;
  renameRecording(id:string,name:string):Promise<Recording>;
  setRecordingTags(id:string,tags:string[]):Promise<string[]>;
  deleteRecording(id:string):Promise<void>;

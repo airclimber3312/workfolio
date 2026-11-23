@@ -101,3 +101,9 @@ body:has(.capture-modal) .toast-card:not(.toast-error) { visibility: hidden; }
 .transcript-extract select { border-radius: 8px 0 0 8px; }
 .transcript-extract select:focus { z-index: 1; }
 .transcript-extract button { border-left: 0; border-radius: 0 8px 8px 0; }
+.saved-recording-note-prompt {
+  display: grid;
+  gap: 6px;
+  max-width: 340px;
+  margin-top: 10px;
+}

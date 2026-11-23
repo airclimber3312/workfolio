@@ -154,7 +154,7 @@ const api: DesktopAPI = {
   recordings: () => ipcRenderer.invoke("recordings"),
   openRecording: (id) => ipcRenderer.invoke("recording:open", id),
   openRecordingFolder: (id) => ipcRenderer.invoke("recording:folder", id),
-  transcribeRecording: (id, saveNote) => ipcRenderer.invoke("recording:transcribe", id, saveNote),
+  transcribeRecording: (id, saveNote, notePreset) => ipcRenderer.invoke("recording:transcribe", id, saveNote, notePreset),
   setRecordingTags: (id, tags) =>
     ipcRenderer.invoke("recording:tags", id, tags),
   renameRecording: (id, name) =>

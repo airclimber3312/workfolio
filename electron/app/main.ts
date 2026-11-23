@@ -180,6 +180,7 @@ app.whenReady().then(async () => {
       const jobId=/^jobs?:/.test(channel)&&typeof args[0]==='string'&&idSchema.safeParse(args[0]).success?args[0]:undefined;
       try {
         const result=await callback(...args);const notice=completedActionNotice(channel,args,result);
+        if(channel==='career:calls:save')void interviewReminders.check();
         if(notice)update({notice:notice.message,noticeKind:notice.kind});
         if(performance.now()-started>=750&&channel!=='live:feed')log('Completed in '+Math.round(performance.now()-started)+' ms','debug',jobId,channel);
         return result;
@@ -425,10 +426,11 @@ app.whenReady().then(async () => {
     return new Response(body,{status,headers});
   });
   nativeTheme.themeSource = settings.theme;
-  const workspace=registerWorkspace(handle,store.root,store.database,backend,()=>settings,()=>window,async (recording,saveNote)=>{
+  const workspace=registerWorkspace(handle,store.root,store.database,backend,()=>settings,()=>window,async (recording,saveNote,notePreset)=>{
+    const preset=settings.notePrompts.find(prompt=>prompt.id===(notePreset??settings.recordingNotePreset));
+    if(saveNote&&notePreset&&!preset)throw new Error('The selected note prompt is no longer available. Choose another prompt.');
     const [media]=await addFiles([recording.path]);if(!media?.audioCodec)throw new Error('Recording has no audio to transcribe.');
     const outputDirectory=settings.outputDirectory||settings.recordingDirectory;
-    const preset=settings.notePrompts.find(prompt=>prompt.id===settings.recordingNotePreset);
     const note:Job['noteAfterTranscription']=saveNote?{
       action:preset?'custom':'summary',
       recordingId:recording.id,
