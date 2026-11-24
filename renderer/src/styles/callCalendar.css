@@ -324,6 +324,7 @@
 .call-workspace .call-timed-event { padding: 3px 5px; gap: 1px; }
 .call-timed-event strong { line-height: 1.1; }
 .call-timed-stage { line-height: 1.1; }
+.call-workspace .call-timed-event.call-block-single-line { justify-content: center; padding-block: 0; }
 .call-drop-preview { position: absolute; left: 1px; right: 1px; min-height: 18px; z-index: 5; background: color-mix(in srgb, var(--accent) 18%, transparent); border-top: 2px solid var(--accent); pointer-events: none; border-radius: 3px; }
 .call-drop-preview > span { font-size: 10px; padding: 3px 5px; color: var(--accent); }
 .call-workspace .call-resize-handle { position: absolute; z-index: 3; padding: 0; border: 0; border-radius: 0 0 4px 4px; background: transparent; cursor: ns-resize; justify-content: center; }

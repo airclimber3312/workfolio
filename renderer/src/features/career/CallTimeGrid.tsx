@@ -149,7 +149,7 @@ export function CallTimeGrid({ days, referenceDay, zones, labels, calls, blocks,
             const occurrence = blocksById.get(place.id);
             const height = place.bottom - place.top;
             const placement = { top: place.top, height, left: `calc(${place.lane / place.lanes * 100}% + 2px)`, width: `calc(${100 / place.lanes}% - 4px)` };
-            if (occurrence) return <button type="button" key={place.id} className="call-timed-event call-calendar-block"
+            if (occurrence) return <button type="button" key={place.id} className={`call-timed-event call-calendar-block${height < 31 ? " call-block-single-line" : ""}`}
               aria-label={`Blocked: ${occurrence.block.title}`} title={`Blocked: ${occurrence.block.title}\n${callTimeLabel(occurrence.start, zone)} – ${callTimeLabel(occurrence.end, zone)}`}
               style={{ ...placement, "--call-profile-color": profileCallColor(occurrence.block.profileId, colors) } as CSSProperties}
               onClick={() => onOpenBlock(occurrence.block)}>
