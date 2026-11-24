@@ -557,6 +557,8 @@ export interface CareerFormattingUpdate {
 export interface CareerAPI {
   careerInterviewProfiles(): Promise<CareerProfile[]>;
   careerCallCalendar(): Promise<import("./careerCalls").CallCalendarData>;
+  careerSaveCalendarBlock(value: import("./careerCalendarBlocks").CalendarBlock): Promise<void>;
+  careerDeleteCalendarBlock(id: string): Promise<void>;
   careerSaveCall(value: import("./careerCalls").CareerCall, options?: import("./careerCalls").CallSaveOptions): Promise<void>;
   careerInterviewJobContext(profileId: string, applicationId: string): Promise<import("./careerCalls").InterviewJobContext>;
   careerDeleteCall(id: string): Promise<void>;

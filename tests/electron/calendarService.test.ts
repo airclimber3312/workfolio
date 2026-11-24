@@ -8,6 +8,51 @@ import { CareerRepository } from "../../electron/features/career/repository";
 import { createCalendarDispatcher, registerInterviewCalendar } from "../../electron/features/career/calendarService";
 import { profileSchema } from "../../shared/career";
 import { callCalendarSchema, callSchema } from "../../shared/careerCalls";
+import { calendarBlockOccurrences, calendarBlockSchema } from "../../shared/careerCalendarBlocks";
+import { calendarBackup, restoreCallCalendar } from "../../electron/features/career/backup";
+
+it("expands blocks in their original timezone across daylight saving and honors the repeat end date", () => {
+  const block = calendarBlockSchema.parse({
+    id: randomUUID(), profileId: randomUUID(), title: "Company call", startsAt: "2027-03-08T17:00:00Z",
+    duration: 60, timezone: "America/Los_Angeles", repeat: "weekly", until: "2027-03-15",
+  });
+  const occurrences = calendarBlockOccurrences([block], Date.parse("2027-03-08"), Date.parse("2027-03-23"));
+  expect(occurrences.map(item => new Date(item.start).toISOString())).toEqual([
+    "2027-03-08T17:00:00.000Z", "2027-03-15T16:00:00.000Z",
+  ]);
+  expect(calendarBlockOccurrences([{ ...block, repeat: "none" }], Date.parse("2027-03-08T18:00:00Z"), Date.parse("2027-03-08T19:00:00Z"))).toEqual([]);
+  const overnight = { ...block, startsAt: "2027-03-09T07:45:00Z" };
+  expect(calendarBlockOccurrences([overnight], Date.parse("2027-03-09T08:00:00Z"), Date.parse("2027-03-09T09:00:00Z"))).toHaveLength(1);
+});
+
+it("blocks new and moved interviews for the owning profile and backs up the block series", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "calendar-blocks-")), db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db), handlers = new Map<string, (...args: any[]) => any>();
+  try {
+    const profiles = ["Candidate", "Other"].map(name => repo.saveProfile(profileSchema.parse({ id: randomUUID(), name, createdAt: 1, updatedAt: 1 })));
+    registerInterviewCalendar((key, handler) => handlers.set(key, handler), db, repo);
+    const saveCall = handlers.get("career:calls:save")!;
+    const saveBlock = handlers.get("career:calls:block:save")!;
+    const time = Date.now() + 86400000;
+    const at = (minutes: number) => new Date(time + minutes * 60000).toISOString();
+    const block = { id: randomUUID(), profileId: profiles[0].id, title: "Company call", startsAt: at(0), duration: 60, repeat: "weekly", timezone: "UTC" };
+    saveBlock(block);
+    const call = { id: randomUUID(), profileId: profiles[0].id, company: "Example", stage: "HR", duration: 30, outcome: "Scheduled" };
+    expect(() => saveCall({ ...call, startsAt: at(-15) })).toThrow("Company call");
+    expect(() => saveCall({ ...call, startsAt: at(7 * 1440 + 5) })).toThrow("Company call");
+    saveCall({ ...call, startsAt: at(60) });
+    expect(() => saveCall({ ...call, startsAt: at(20) })).toThrow("Company call");
+    saveCall({ ...call, id: randomUUID(), profileId: profiles[1].id, startsAt: at(20) });
+    saveCall({ ...call, id: randomUUID(), startsAt: at(20), outcome: "Cancelled" });
+    const backup = calendarBackup(db);
+    expect(backup.blocks).toEqual([block]);
+    handlers.get("career:calls:block:delete")!(block.id);
+    expect(calendarBackup(db).blocks).toEqual([]);
+    restoreCallCalendar(db, backup);
+    expect(calendarBackup(db).blocks).toEqual([block]);
+    expect(handlers.get("career:calls:reminder-snapshot")!().calls.every((item: { id: string }) => item.id !== block.id)).toBe(true);
+  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 it("reads profiles and displays maintained calendar outcomes while a sheet transaction holds the SQLite writer lock", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "calendar-reader-")), db = new WorkspaceDatabase(root), sheet = new WorkspaceDatabase(root);

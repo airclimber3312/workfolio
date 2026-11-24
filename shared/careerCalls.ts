@@ -3,6 +3,7 @@ import { validCallTimezone } from "./careerCallTime";
 import { callReminderSettingsSchema } from "./careerCallReminders";
 import { callOutcomeRulesSchema } from "./careerCallOutcomes";
 import { isUntimedInterviewStage, normalizeInterviewStage } from "./careerInterviewTypes";
+import { calendarBlockSchema } from "./careerCalendarBlocks";
 export { interviewStages } from "./careerInterviewTypes";
 export const callTimezoneSchema = z.string().max(100).refine(validCallTimezone, "Choose a valid IANA timezone.");
 export const callCalendarPreferencesSchema = z.object({
@@ -60,6 +61,7 @@ export interface InterviewJobContext {
 }
 export const callCalendarSchema = z.object({
   calls: z.array(callSchema).max(50000).default([]),
+  blocks: z.array(calendarBlockSchema).max(5000).default([]),
   guestProfiles: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(500) })).max(5000).default([]),
   colors: z.record(z.string().uuid(), z.string().regex(/^#[0-9a-f]{6}$/i)).default({}),
   preferences: callCalendarPreferencesSchema.default({}),

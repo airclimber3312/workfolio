@@ -120,6 +120,15 @@
 .call-month-event time { font-weight: 600; flex-shrink: 0; }
 .call-month-event > span { font-size: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; }
 .call-month-event .call-status-dot { margin-left: auto; margin-right: 2px; }
+.call-workspace .call-calendar-block,
+.call-workspace .call-calendar-block:hover {
+  background: repeating-linear-gradient(135deg,
+    color-mix(in srgb, var(--call-profile-color) 27%, var(--card)) 0 5px,
+    color-mix(in srgb, var(--call-profile-color) 10%, var(--card)) 5px 10px);
+}
+.call-block-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.call-block-controls label { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; }
+.call-block-controls input { width: auto; margin: 0; accent-color: var(--accent); }
 .call-workspace .call-more-events { padding: 3px 4px; border: 0; font-size: 9px; color: var(--muted); }
 .call-status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #77aaff; flex: 0 0 auto; box-shadow: 0 0 0 1px #11182780; }
 .call-status-dot.passed { background: #58c88b; }

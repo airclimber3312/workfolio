@@ -2,6 +2,7 @@ import { isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import type { CareerCall } from "../../../../shared/careerCalls";
 import { profileCallColor } from "../../../../shared/careerCalls";
+import type { CalendarBlock, CalendarBlockOccurrence } from "../../../../shared/careerCalendarBlocks";
 import { callDayStart, callTimeCandidates, callTimeLabel, callZoneLabel, layoutCallOverlaps, shiftCallDate, zonedCallInput } from "../../../../shared/careerCallTime";
 
 // Keep a quarter-hour readable without inflating individual meeting durations.
@@ -11,8 +12,9 @@ const minutesIn = (instant: number | string, zone: string) => {
   return Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16));
 };
 
-export function CallTimeGrid({ days, referenceDay, zones, labels, calls, colors, now, busy, onAdd, onOpen, onDay, onMove }: {
+export function CallTimeGrid({ days, referenceDay, zones, labels, calls, blocks, colors, now, busy, onAdd, onOpen, onOpenBlock, onDay, onMove }: {
   days: string[]; referenceDay: string; zones: string[]; calls: CareerCall[]; colors: Record<string, string>; now: Date;
+  blocks: CalendarBlockOccurrence[]; onOpenBlock: (block: CalendarBlock) => void;
   labels: Record<string, string>; busy: boolean;
   onAdd: (date: string, minutes: number) => void; onOpen: (call: CareerCall) => void; onDay: (date: string) => void;
   onMove: (call: CareerCall, date: string, minutes: number) => void;
@@ -27,19 +29,24 @@ export function CallTimeGrid({ days, referenceDay, zones, labels, calls, colors,
     day, minutes: Math.max(0, Math.min(1425, Math.round(((event.clientY - event.currentTarget.getBoundingClientRect().top - dragOffset.current) / HOUR_HEIGHT * 60) / 15) * 15)),
   });
   const today = zonedCallInput(now, zone).slice(0, 10);
+  const blocksById = useMemo(() => new Map(blocks.map(block => [block.id, block])), [blocks]);
+  const callsById = useMemo(() => new Map(calls.map(call => [call.id, call])), [calls]);
   const columns = useMemo(() => days.map(day => {
     const start = callDayStart(day, zone), end = callDayStart(shiftCallDate(day, 1), zone);
-    const placements = calls.flatMap(call => {
-      if (isUntimedInterviewStage(call.stage)) return [];
-      const a = new Date(call.startsAt).getTime(), b = a + call.duration * 60000;
+    const bounds = (id: string, a: number, b: number) => {
       if (a >= end || b <= start) return [];
       const top = a < start ? 0 : minutesIn(a, zone) / 60 * HOUR_HEIGHT;
       const bottom = b >= end ? 24 * HOUR_HEIGHT : minutesIn(b, zone) / 60 * HOUR_HEIGHT;
       const visibleBottom = bottom > top ? bottom : top + (Math.min(b, end) - Math.max(a, start)) / 3600000 * HOUR_HEIGHT;
-      return [{ id: call.id, top, bottom: Math.min(24 * HOUR_HEIGHT, Math.max(top + 1, visibleBottom)) }];
-    });
+      return [{ id, top, bottom: Math.min(24 * HOUR_HEIGHT, Math.max(top + 1, visibleBottom)) }];
+    };
+    const placements = calls.flatMap(call => {
+      if (isUntimedInterviewStage(call.stage)) return [];
+      const time = Date.parse(call.startsAt);
+      return bounds(call.id, time, time + call.duration * 60000);
+    }).concat(blocks.flatMap(block => bounds(block.id, block.start, block.end)));
     return { day, placements: layoutCallOverlaps(placements), dst: end - start !== 86400000 };
-  }), [daySignature, calls, zone]);
+  }), [daySignature, calls, blocks, zone]);
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = HOUR_HEIGHT * 7;
   }, [daySignature, zone]);
@@ -80,13 +87,22 @@ export function CallTimeGrid({ days, referenceDay, zones, labels, calls, colors,
         }}>
           {Array.from({ length: 48 }, (_, slot) => <button type="button" key={slot} className={`call-time-slot ${slot % 2 ? "half-hour" : ""}`} style={{ top: slot * HOUR_HEIGHT / 2, height: HOUR_HEIGHT / 2 }} aria-label={`Schedule interview ${day} ${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"} ${zone}`} onClick={() => onAdd(day, slot * 30)}/>)}
           {placements.map(place => {
-            const call = calls.find(c => c.id === place.id)!;
-            const color = profileCallColor(call.profileId, colors);
+            const occurrence = blocksById.get(place.id);
             const height = place.bottom - place.top;
+            const placement = { top: place.top, height, left: `calc(${place.lane / place.lanes * 100}% + 2px)`, width: `calc(${100 / place.lanes}% - 4px)` };
+            if (occurrence) return <button type="button" key={place.id} className="call-timed-event call-calendar-block"
+              aria-label={`Blocked: ${occurrence.block.title}`} title={`Blocked: ${occurrence.block.title}\n${callTimeLabel(occurrence.start, zone)} – ${callTimeLabel(occurrence.end, zone)}`}
+              style={{ ...placement, "--call-profile-color": profileCallColor(occurrence.block.profileId, colors) } as CSSProperties}
+              onClick={() => onOpenBlock(occurrence.block)}>
+              <strong>{occurrence.block.title}</strong>
+              {height >= 31 && <span className="call-timed-stage">Blocked · {callTimeLabel(occurrence.start, zone)} – {callTimeLabel(occurrence.end, zone)}</span>}
+            </button>;
+            const call = callsById.get(place.id)!;
+            const color = profileCallColor(call.profileId, colors);
             return <button type="button" key={place.id} draggable={!busy && call.outcome === "Scheduled"} onDragStart={event => {
               dragOffset.current = event.clientY - event.currentTarget.getBoundingClientRect().top;
               event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", call.id); setDragId(call.id);
-            }} onDragEnd={() => { setDragId(undefined); setTarget(undefined); dragFinished.current = performance.now(); }} className={`call-timed-event ${height < 46 ? "compact" : ""} ${height < 26 ? "short" : ""} ${dragId === call.id ? "is-dragging" : ""}`} style={{ top: place.top, height, left: `calc(${place.lane / place.lanes * 100}% + 2px)`, width: `calc(${100 / place.lanes}% - 4px)`, "--call-profile-color": color } as CSSProperties} onClick={() => { if (performance.now() - dragFinished.current > 250) onOpen(call); }} title={`${call.company} · ${call.title}\n${call.stage} · ${call.outcome}\n${callTimeLabel(call.startsAt, zone, true)} – ${callTimeLabel(new Date(new Date(call.startsAt).getTime() + call.duration * 60000), zone, true)}\n${zones.slice(1).map(z => `${callTimeLabel(call.startsAt, z)} ${labels[z] || callZoneLabel(z)}`).join(" · ")}${call.outcome === "Scheduled" ? "\nDrag to reschedule (15-minute steps)" : ""}`}>
+            }} onDragEnd={() => { setDragId(undefined); setTarget(undefined); dragFinished.current = performance.now(); }} className={`call-timed-event ${height < 46 ? "compact" : ""} ${height < 26 ? "short" : ""} ${dragId === call.id ? "is-dragging" : ""}`} style={{ ...placement, "--call-profile-color": color } as CSSProperties} onClick={() => { if (performance.now() - dragFinished.current > 250) onOpen(call); }} title={`${call.company} · ${call.title}\n${call.stage} · ${call.outcome}\n${callTimeLabel(call.startsAt, zone, true)} – ${callTimeLabel(new Date(new Date(call.startsAt).getTime() + call.duration * 60000), zone, true)}\n${zones.slice(1).map(z => `${callTimeLabel(call.startsAt, z)} ${labels[z] || callZoneLabel(z)}`).join(" · ")}${call.outcome === "Scheduled" ? "\nDrag to reschedule (15-minute steps)" : ""}`}>
               <span className="call-timed-top"><time>{callTimeLabel(call.startsAt, zone)}</time><i className={`call-status-dot ${call.outcome.toLowerCase().replaceAll(" ", "-")}`} role="img" aria-label={call.outcome}/></span>
               <strong>{call.company}</strong><span className="call-timed-stage">{call.stage} · {call.outcome}</span>
             </button>;

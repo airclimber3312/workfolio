@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 import { CareerRepository } from "./repository";
 import { callCalendarSchema, callCalendarPreferencesSchema, callSaveOptionsSchema, callSchema } from "../../../shared/careerCalls";
+import { calendarBlockConflict, calendarBlockSchema } from "../../../shared/careerCalendarBlocks";
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
 import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
@@ -75,6 +76,15 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
     }
   };
   handle("career:calls:read", () => maintainCallCalendar());
+  handle("career:calls:block:save", input => db.transaction(() => {
+    const block = calendarBlockSchema.parse(input), data = readCallCalendar();
+    if (!data.guestProfiles.some(profile => profile.id === block.profileId)) repo.profile(block.profileId);
+    writeCallCalendar({ ...data, blocks: [...data.blocks.filter(item => item.id !== block.id), block] });
+  }));
+  handle("career:calls:block:delete", input => db.transaction(() => {
+    const id = uuid.parse(input), data = readCallCalendar();
+    writeCallCalendar({ ...data, blocks: data.blocks.filter(item => item.id !== id) });
+  }));
   handle("career:calls:job-context", (profile, application) => interviewJobContext(repo, uuid.parse(profile), uuid.parse(application)));
   handle("career:calls:settings", input => db.transaction(() => {
     const value = z.object({ reminders: callReminderSettingsSchema, outcomeRules: callOutcomeRulesSchema }).strict().parse(input);
@@ -127,6 +137,11 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
       call.profileId = guest.id; call.profileName = guest.name;
     } else delete call.profileName;
     call.outcome = callOutcomeAtTime(call);
+    if (call.outcome === "Scheduled" && (existing?.outcome !== "Scheduled" || existing.profileId !== call.profileId ||
+        Date.parse(existing.startsAt) !== Date.parse(call.startsAt) || existing.duration !== call.duration)) {
+      const conflict = calendarBlockConflict(data.blocks, call.profileId, call.startsAt, call.duration);
+      if (conflict) throw new Error(`This interview overlaps the calendar block “${conflict.block.title}”. Choose another time.`);
+    }
     if (call.outcome !== "Failed") delete call.autoFailed;
     if (call.applicationId && (!call.jobDescription || !call.jobUrl)) {
       try {
@@ -164,7 +179,7 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
     if (repo.profiles().some(profile => profile.id === id) || !data.guestProfiles.some(profile => profile.id === id)) throw new Error("Only calendar-only profiles can be deleted here.");
     const calls = data.calls.filter(call => call.profileId !== id);
     const colors = { ...data.colors }; delete colors[id];
-    writeCallCalendar({ ...data, calls, colors, guestProfiles: data.guestProfiles.filter(profile => profile.id !== id) });
+    writeCallCalendar({ ...data, calls, colors, blocks: data.blocks.filter(block => block.profileId !== id), guestProfiles: data.guestProfiles.filter(profile => profile.id !== id) });
     return data.calls.length - calls.length;
   }));
   handle("career:calls:color", (input, value) => db.transaction(() => {

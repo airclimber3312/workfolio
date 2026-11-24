@@ -2,13 +2,15 @@ import {useDebouncedValue} from '../../hooks/useDebouncedValue';
 import { SearchInput } from "../../components/SearchInput";
 import { usePageSize } from "../../hooks/usePageSize";
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { BarChart3, GitBranch, BellRing, BookOpen, Settings2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock3, Globe2, History, Plus, Search, Trash2, Undo2, UsersRound, X } from "lucide-react";
+import { BarChart3, GitBranch, BellRing, BookOpen, Settings2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock3, Globe2, History, Plus, Search, Trash2, Undo2, UsersRound, X, CalendarX2 } from "lucide-react";
 import { profileSchema, type CareerApplication, type CareerProfile } from "../../../../shared/career";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
 import { interviewRecordTime, isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
 import { callHasStarted } from "../../../../shared/careerCallOutcomes";
 import { calendarDays, callCalendarSchema, callDateKey, callOutcomes, interviewStages, profileCallColor, type CareerCall, type CallCalendarData } from "../../../../shared/careerCalls";
-import { callTimeLabel, callTimeToIso, callZoneLabel, shiftCallDate, zonedCallInput } from "../../../../shared/careerCallTime";
+import { callDayStart, callTimeLabel, callTimeToIso, callZoneLabel, shiftCallDate, zonedCallInput } from "../../../../shared/careerCallTime";
+import { calendarBlockOccurrences, type CalendarBlock, type CalendarBlockOccurrence } from "../../../../shared/careerCalendarBlocks";
+import { CalendarBlockDialog } from "./CalendarBlockDialog";
 import { CallDialog, CallEditor, CallTimezoneDialog } from "./CallDialogs";
 import { CallRemindersDialog, CallPromptLibraryDialog, CallOutcomeRulesDialog } from "./CallReminderSettings";
 import { callWithinPeriod, canScheduleNextRound, careerProfileCalls, interviewJourneys, interviewType, previousInterviewTime } from "../../../../shared/careerInterviewFlow";
@@ -18,6 +20,7 @@ import "../../styles/callCalendar.css";
 
 type CalendarView = "Day" | "Work week" | "Week" | "Month";
 type HistoryPeriod = "All" | "Past" | "Upcoming";
+const blockVisibilityKey = "workfolio.calendar.showBlocks";
 const profileName = (p: CareerProfile) => p.label || p.preferredName || p.name;
 const statusClass = (s: string) => s.toLowerCase().replaceAll(" ", "-");
 const dateLabel = (day: string, options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" }) =>
@@ -45,6 +48,14 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const [monthDrag, setMonthDrag] = useState<string>(), [dropDay, setDropDay] = useState<string>();
   const monthDragFinished = useRef(Number.NEGATIVE_INFINITY);
   const [draft, setDraft] = useState<CareerCall & { relativeToCallId?: string }>(), [zoneDialog, setZoneDialog] = useState(false);
+  const [blockDraft, setBlockDraft] = useState<CalendarBlock>();
+  const [showBlocks, setShowBlocks] = useState(() => {
+    try { return localStorage.getItem(blockVisibilityKey) !== "false"; } catch { return true; }
+  });
+  const changeBlockVisibility = (visible: boolean) => {
+    setShowBlocks(visible);
+    try { localStorage.setItem(blockVisibilityKey, String(visible)); } catch { /* Use the session setting. */ }
+  };
   const [profileDialog, setProfileDialog] = useState(false);
   const [reminderDialog, setReminderDialog] = useState(false);
   const [settingsDialog, setSettingsDialog] = useState<"menu" | "prompts" | "rules">();
@@ -156,6 +167,21 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const days = calendarView === "Day" ? [anchor] : calendarView === "Work week" ? Array.from({ length: 5 }, (_, i) => shiftCallDate(anchor, i - mondayOffset)) : week;
   const monthDays = calendarDays(new Date(anchor + "T12:00:00"), "Month").map(callDateKey);
   if (new Date(monthDays[35] + "T12:00:00Z").getUTCMonth() !== Number(anchor.slice(5, 7)) - 1) monthDays.splice(35);
+  const calendarDates = calendarView === "Month" ? monthDays : days;
+  const calendarRange = calendarDates.join(",");
+  const visibleBlocks = useMemo(() => {
+    if (job || history || analytics || !showBlocks || !data.blocks.length) return [];
+    const dates = calendarRange.split(",");
+    const ids = new Set([...careerProfiles, ...data.guestProfiles].map(profile => profile.id));
+    const blocks = data.blocks.filter(block => ids.has(block.profileId) && (profileId ? block.profileId === profileId : !hidden.includes(block.profileId)));
+    return calendarBlockOccurrences(blocks, callDayStart(dates[0], zone), callDayStart(shiftCallDate(dates.at(-1)!, 1), zone));
+  }, [job, history, analytics, showBlocks, data.blocks, data.guestProfiles, careerProfiles, profileId, hidden, calendarRange, zone]);
+  const addBlock = () => {
+    const profile = selectedProfile || profiles.find(p => !hidden.includes(p.id)) || profiles[0];
+    if (!profile) return;
+    const startsAt = callTimeToIso(anchor + "T09:00", zone);
+    setBlockDraft({ id: crypto.randomUUID(), profileId: profile.id, title: "", startsAt, duration: 60, timezone: zone, repeat: "none" });
+  };
   const move = (direction: number) => {
     if (calendarView === "Month") {
       const d = new Date(anchor + "T12:00:00Z"); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + direction); setAnchor(d.toISOString().slice(0, 10));
@@ -197,6 +223,11 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
   const monthTile = (call: CareerCall) => <button type="button" className={`call-month-event ${monthDrag === call.id ? "is-dragging" : ""}`} key={call.id} draggable={!busy && call.outcome === "Scheduled"} onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", call.id); setMonthDrag(call.id); }} onDragEnd={() => { setMonthDrag(undefined); setDropDay(undefined); monthDragFinished.current = performance.now(); }} style={{ "--call-profile-color": profileCallColor(call.profileId, data.colors) } as CSSProperties} onClick={() => { if (performance.now() - monthDragFinished.current > 250) setDraft(call); }} title={`${call.company} · ${call.stage} · ${call.outcome}\n${timeRange(call)} ${zoneLabel(zone)}${call.outcome === "Scheduled" ? "\nDrag to another date" : ""}`}>
     <time>{callTimeLabel(call.startsAt, zone)}</time><span>{call.company} · {call.stage}</span><i className={`call-status-dot ${statusClass(call.outcome)}`}/>
   </button>;
+  const monthBlock = (occurrence: CalendarBlockOccurrence) => <button type="button" className="call-month-event call-calendar-block"
+    key={occurrence.id} aria-label={`Blocked: ${occurrence.block.title}`} title={`Blocked: ${occurrence.block.title}\n${callTimeLabel(occurrence.start, zone)} – ${callTimeLabel(occurrence.end, zone)}`}
+    style={{ "--call-profile-color": profileCallColor(occurrence.block.profileId, data.colors) } as CSSProperties} onClick={() => setBlockDraft(occurrence.block)}>
+    <time>{callTimeLabel(occurrence.start, zone)}</time><span>{occurrence.block.title}</span>
+  </button>;
   const callsByDay = new Map<string, CareerCall[]>();
   if (!history && !analytics && calendarView === "Month") for (const call of calls) {
     const key = zonedCallInput(call.startsAt, zone).slice(0, 10);
@@ -226,6 +257,10 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
           <div className="call-navigation"><button type="button" aria-label="Previous period" onClick={() => move(-1)}><ChevronLeft size={16}/></button><button type="button" onClick={() => setAnchor(today)}>Today</button><button type="button" aria-label="Next period" onClick={() => move(1)}><ChevronRight size={16}/></button></div>
           <div className="call-date-jump"><button type="button" className="call-range-picker" aria-label="Choose calendar date" onClick={() => { const input = datePicker.current; if (input?.showPicker) input.showPicker(); else input?.focus(); }}><CalendarDays size={15}/>{rangeLabel}<ChevronDown size={14}/></button><input ref={datePicker} type="date" aria-label="Calendar date" value={anchor} onChange={e => { if (e.target.value) setAnchor(e.target.value); }}/></div>
           <div className="call-segmented call-calendar-views" aria-label="Calendar layout">{(["Day", "Work week", "Week", "Month"] as const).map(view => <button type="button" key={view} aria-pressed={calendarView === view} onClick={() => setCalendarView(view)}>{view}</button>)}</div>
+          <div className="call-block-controls">
+            <label className="native-check"><input type="checkbox" checked={showBlocks} onChange={event => changeBlockVisibility(event.target.checked)}/>Show blocked time</label>
+            <button type="button" disabled={busy || !profiles.length} onClick={addBlock}><CalendarX2 size={15}/>Block time</button>
+          </div>
         </div>}
         <div className="call-filters">
           <div className="call-search"><Search size={15}/><SearchInput aria-label="Search interviews" placeholder="Search company, type, contact..." value={query} onChange={e => setQuery(e.target.value)}/></div>
@@ -265,6 +300,13 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
           </div>}
         </div> : calendarView === "Month" ? <div className="call-month-scroll"><div className="call-month-weekdays">{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(d => <span key={d}>{d}</span>)}</div><div className="call-month-grid">{monthDays.map(day => {
           const events = callsByDay.get(day) || [];
+          const start = visibleBlocks.length ? callDayStart(day, zone) : 0;
+          const end = visibleBlocks.length ? callDayStart(shiftCallDate(day, 1), zone) : 0;
+          const tiles = [
+            ...events.map(call => ({ start: Date.parse(call.startsAt), render: () => monthTile(call) })),
+            ...visibleBlocks.filter(block => block.start < end && block.end > start)
+              .map(block => ({ start: block.start, render: () => monthBlock(block) })),
+          ].sort((a, b) => a.start - b.start);
           return <div className={`call-month-day ${day.slice(0, 7) !== anchor.slice(0, 7) ? "outside" : ""} ${day === today ? "is-today" : ""} ${dropDay === day ? "is-drop-target" : ""}`} key={day} onDragOver={event => { if (monthDrag && !busy) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropDay(day); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropDay(undefined); }} onDrop={event => {
             const call = calls.find(call => call.id === monthDrag);
             if (!call || busy) return;
@@ -273,15 +315,19 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
             void moveCall(call, day, Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16)));
             setMonthDrag(undefined); setDropDay(undefined); monthDragFinished.current = performance.now();
           }}>
-            <div className="call-month-date"><button type="button" title={`Open ${day}`} onClick={() => openDay(day)}>{Number(day.slice(8))}</button><button type="button" aria-label={`Add interview on ${day}`} onClick={() => add(day)}><Plus size={12}/></button></div>{events.slice(0, 4).map(monthTile)}{events.length > 4 && <button type="button" className="call-more-events" onClick={() => openDay(day)}>+{events.length - 4} more</button>}
+            <div className="call-month-date"><button type="button" title={`Open ${day}`} onClick={() => openDay(day)}>{Number(day.slice(8))}</button><button type="button" aria-label={`Add interview on ${day}`} onClick={() => add(day)}><Plus size={12}/></button></div>{tiles.slice(0, 4).map(tile => tile.render())}{tiles.length > 4 && <button type="button" className="call-more-events" onClick={() => openDay(day)}>+{tiles.length - 4} more</button>}
           </div>;
-        })}</div></div> : <CallTimeGrid days={days} referenceDay={anchor} zones={zones} labels={data.preferences.timezoneLabels} calls={calls} colors={data.colors} now={now} busy={busy} onAdd={add} onOpen={setDraft} onDay={openDay} onMove={(call, date, minutes) => void moveCall(call, date, minutes)}/>)}
+        })}</div></div> : <CallTimeGrid days={days} referenceDay={anchor} zones={zones} labels={data.preferences.timezoneLabels} calls={calls} blocks={visibleBlocks} colors={data.colors} now={now} busy={busy} onAdd={add} onOpen={setDraft} onOpenBlock={setBlockDraft} onDay={openDay} onMove={(call, date, minutes) => void moveCall(call, date, minutes)}/>)}
         {!history && !analytics && <footer className="call-calendar-footer"><span><Clock3 size={12}/>{callTimeLabel(now, zone)} {zoneLabel(zone)} now</span><span>{calendarView === "Month" ? "Click a date for the hourly view." : `Click a time slot to schedule. Time columns use ${dateLabel(anchor, { month: "short", day: "numeric" })}; offsets may change on DST dates.`}</span></footer>}
       </div>
     </div>}
     {flowId && flow.byCall.has(flowId) && <InterviewFlow calls={flow.byCall.get(flowId)!} selectedId={flowId} profileName={profiles.find(p => p.id === flow.byCall.get(flowId)![0].profileId)?.name || "Profile"} zone={zone} onClose={() => setFlowId(undefined)} onOpen={call => { setFlowId(undefined); setDraft(call); }} onAdd={call => { setFlowId(undefined); add(today, 9 * 60, call); }}/> }
     {draft && <CallEditor key={draft.id} initial={draft} relativeCall={data.calls.find(call => call.id === draft.relativeToCallId)} existing={data.calls.some(c => c.id === draft.id)} rounds={data.calls} onFlow={() => { setFlowId(draft.id); setDraft(undefined); }} profiles={profiles} defaultZone={zone} reminders={data.reminders} outcomeRules={data.outcomeRules} clipboardContext={{ companies: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.company))], jobTitles: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.title))] }} onClose={() => setDraft(undefined)} onAdd={call => add(today, 9 * 60, call)} onSave={async call => { await window.desktop.careerSaveCall(call, draft.relativeToCallId ? { relativeToCallId: draft.relativeToCallId } : undefined); await reload(); callCalendarChanged(); }} onDelete={async id => { await window.desktop.careerDeleteCall(id); await reload(); callCalendarChanged(); }}/>}
     {zoneDialog && <CallTimezoneDialog zones={zones} labels={data.preferences.timezoneLabels} busy={busy} error={error} onClose={() => { setZoneDialog(false); setError(""); }} onSave={next => { void run(() => window.desktop.careerSaveCalendarPreferences(next)).then(saved => { if (saved) { setZoneDialog(false); callCalendarChanged(); } }); }}/>}
+    {blockDraft && <CalendarBlockDialog key={blockDraft.id} initial={blockDraft} existing={data.blocks.some(block => block.id === blockDraft.id)}
+      profiles={profiles} onClose={() => setBlockDraft(undefined)}
+      onSave={async block => { await window.desktop.careerSaveCalendarBlock(block); await reload(); callCalendarChanged(); }}
+      onDelete={async id => { await window.desktop.careerDeleteCalendarBlock(id); await reload(); callCalendarChanged(); }}/>}
     {reminderDialog && <CallRemindersDialog initial={data.reminders} onClose={() => setReminderDialog(false)} onSave={async value => { await window.desktop.careerSaveCallReminderSettings(value); await reload(); callCalendarChanged(); }}/>}
     {settingsDialog === "menu" && <CallDialog title="Interview settings" subtitle="Choose what you want to manage." onClose={() => setSettingsDialog(undefined)}><div className="call-dialog-body call-settings-choices"><button type="button" aria-label="Prompt library" onClick={() => setSettingsDialog("prompts")}><BookOpen size={18}/><span><strong>Prompt library</strong><small>Templates, variables and default preparation prompt</small></span><ChevronRight size={16}/></button><button type="button" aria-label="Outcome rules" onClick={() => setSettingsDialog("rules")}><Settings2 size={18}/><span><strong>Outcome rules</strong><small>Awaiting feedback and automatic failure timing</small></span><ChevronRight size={16}/></button></div></CallDialog>}
     {settingsDialog === "prompts" && <CallPromptLibraryDialog initial={data.reminders} onClose={() => setSettingsDialog(undefined)} onSave={async value => { await window.desktop.careerSaveCallReminderSettings(value); await reload(); callCalendarChanged(); }}/>}
