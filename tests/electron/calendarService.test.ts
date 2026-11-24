@@ -25,6 +25,18 @@ it("expands blocks in their original timezone across daylight saving and honors 
   expect(calendarBlockOccurrences([overnight], Date.parse("2027-03-09T08:00:00Z"), Date.parse("2027-03-09T09:00:00Z"))).toHaveLength(1);
 });
 
+it("expands selected weekdays in alternating weeks from the series start", () => {
+  const block = calendarBlockSchema.parse({
+    id: randomUUID(), profileId: randomUUID(), title: "Company call", startsAt: "2027-03-08T17:00:00Z",
+    duration: 60, timezone: "America/Los_Angeles", repeat: "biweekly", repeatDays: [2, 4], until: "2027-03-24",
+  });
+  const occurrences = calendarBlockOccurrences([block], Date.parse("2027-03-08"), Date.parse("2027-03-31"));
+  expect(occurrences.map(item => new Date(item.start).toISOString())).toEqual([
+    "2027-03-09T17:00:00.000Z", "2027-03-11T17:00:00.000Z", "2027-03-23T16:00:00.000Z",
+  ]);
+  expect(calendarBlockSchema.safeParse({ ...block, repeatDays: [] }).success).toBe(false);
+});
+
 it("blocks new and moved interviews for the owning profile and backs up the block series", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "calendar-blocks-")), db = new WorkspaceDatabase(root);
   const repo = new CareerRepository(db), handlers = new Map<string, (...args: any[]) => any>();

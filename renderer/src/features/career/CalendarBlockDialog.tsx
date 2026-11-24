@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { calendarBlockRepeats, calendarBlockSchema, type CalendarBlock } from "../../../../shared/careerCalendarBlocks";
+import { calendarBlockRepeats, calendarBlockSchema, calendarBlockWeekday, calendarBlockWeekdays, type CalendarBlock } from "../../../../shared/careerCalendarBlocks";
 import { callTimeToIso, zonedCallInput } from "../../../../shared/careerCallTime";
 import type { CareerProfile } from "../../../../shared/career";
 import { CallDialog, CallTimezoneOptions } from "./CallDialogs";
@@ -28,13 +28,16 @@ export function CalendarBlockDialog({ initial, existing, profiles, onSave, onDel
     }
   };
   const repeated = existing && initial.repeat !== "none";
+  const weekly = draft.repeat === "weekly" || draft.repeat === "biweekly";
+  const weekdays = draft.repeatDays ?? [calendarBlockWeekday(time.slice(0, 10))];
   return <CallDialog title={existing ? "Edit calendar block" : "Block calendar time"}
     subtitle={repeated ? "Changes apply to the whole series." : undefined} busy={busy} onClose={onClose} wide>
     <form className="call-editor-form" onSubmit={event => {
       event.preventDefault();
       void apply(async () => {
         const startsAt = callTimeToIso(time, draft.timezone, initial.startsAt);
-        const result = calendarBlockSchema.safeParse({ ...draft, startsAt, until: draft.repeat === "none" ? undefined : draft.until });
+        if (weekly && !weekdays.length) throw new Error("Choose at least one weekday.");
+        const result = calendarBlockSchema.safeParse({ ...draft, startsAt, repeatDays: weekly ? weekdays : undefined, until: draft.repeat === "none" ? undefined : draft.until });
         if (!result.success) throw new Error(result.error.issues[0].message);
         await onSave(result.data);
       });
@@ -44,6 +47,14 @@ export function CalendarBlockDialog({ initial, existing, profiles, onSave, onDel
         <label>Profile<select aria-label="Block profile" value={draft.profileId} onChange={event => setDraft({ ...draft, profileId: event.target.value })}>
           {profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.label || profile.preferredName || profile.name}</option>)}
         </select></label>
+        {weekly && <fieldset className="call-full-field call-repeat-days">
+          <legend>Repeat on</legend>
+          {calendarBlockWeekdays.map(([day, label]) => <label key={day}>
+            <input type="checkbox" aria-label={label} checked={weekdays.includes(day)} onChange={event => {
+              setDraft({ ...draft, repeatDays: event.target.checked ? [...weekdays, day] : weekdays.filter(value => value !== day) });
+            }}/>{label.slice(0, 3)}
+          </label>)}
+        </fieldset>}
         <label>Starts at<input type="datetime-local" required value={time} onChange={event => setTime(event.target.value)}/></label>
         <label>Duration (min)<input type="number" required min={5} max={1440} value={draft.duration || ""} onChange={event => setDraft({ ...draft, duration: Number(event.target.value) })}/></label>
         <label>Timezone<select aria-label="Block timezone" value={draft.timezone} onChange={event => setDraft({ ...draft, timezone: event.target.value })}><CallTimezoneOptions/></select></label>

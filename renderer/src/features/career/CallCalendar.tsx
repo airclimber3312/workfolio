@@ -90,13 +90,13 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
     catch (e) { setError((e as Error).message); return false; }
     finally { setBusy(false); }
   };
-  const add = (day = today, minutes = 9 * 60, previous?: CareerCall) => {
+  const add = (day = today, minutes = 9 * 60, previous?: CareerCall, duration = 30) => {
     const id = previous?.profileId || job?.profileId || profileId || profiles.find(p => !hidden.includes(p.id))?.id || crypto.randomUUID();
     try {
       const wall = `${day}T${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
       const proposedTime = callTimeToIso(wall, zone);
       const startsAt = previous ? new Date(Math.max(Date.parse(proposedTime), (Date.parse(interviewRecordTime(previous)) || Date.now()) + previous.duration * 60000)).toISOString() : proposedTime;
-      const timing = previous && !canScheduleNextRound(previous) && !isUntimedInterviewStage(previous.stage) ? previousInterviewTime(data.calls, previous) : { startsAt, duration: 30 };
+      const timing = previous && !canScheduleNextRound(previous) && !isUntimedInterviewStage(previous.stage) ? previousInterviewTime(data.calls, previous) : { startsAt, duration };
       setDraft({ id: crypto.randomUUID(), profileId: id, relativeToCallId: previous?.id, profileName: previous?.profileName, previousCallId: previous?.id, applicationId: previous?.applicationId || job?.id,
         company: previous?.company || job?.company || "", title: previous?.title || job?.title || "", stage: previous ? "" : "Intro",
         ...timing, timezone: zone, outcome: "Scheduled",
@@ -157,6 +157,10 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
     if (!current || !lastMove) return;
     if (new Date(current.startsAt).getTime() !== new Date(lastMove.after).getTime()) { setLastMove(undefined); return; }
     if (await run(() => window.desktop.careerSaveCall({ ...current, startsAt: lastMove.before }))) { setLastMove(undefined); callCalendarChanged(); }
+  };
+  const resizeCall = async (call: CareerCall, duration: number) => {
+    if (busy || call.outcome !== "Scheduled" || duration === call.duration) return;
+    if (await run(() => window.desktop.careerSaveCall({ ...call, duration }))) callCalendarChanged();
   };
   const past = periodScoped.filter(c => callHasStarted(c, now.getTime()));
   const upcoming = periodScoped.filter(c => !callHasStarted(c, now.getTime()) && c.outcome === "Scheduled");
@@ -317,8 +321,8 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
           }}>
             <div className="call-month-date"><button type="button" title={`Open ${day}`} onClick={() => openDay(day)}>{Number(day.slice(8))}</button><button type="button" aria-label={`Add interview on ${day}`} onClick={() => add(day)}><Plus size={12}/></button></div>{tiles.slice(0, 4).map(tile => tile.render())}{tiles.length > 4 && <button type="button" className="call-more-events" onClick={() => openDay(day)}>+{tiles.length - 4} more</button>}
           </div>;
-        })}</div></div> : <CallTimeGrid days={days} referenceDay={anchor} zones={zones} labels={data.preferences.timezoneLabels} calls={calls} blocks={visibleBlocks} colors={data.colors} now={now} busy={busy} onAdd={add} onOpen={setDraft} onOpenBlock={setBlockDraft} onDay={openDay} onMove={(call, date, minutes) => void moveCall(call, date, minutes)}/>)}
-        {!history && !analytics && <footer className="call-calendar-footer"><span><Clock3 size={12}/>{callTimeLabel(now, zone)} {zoneLabel(zone)} now</span><span>{calendarView === "Month" ? "Click a date for the hourly view." : `Click a time slot to schedule. Time columns use ${dateLabel(anchor, { month: "short", day: "numeric" })}; offsets may change on DST dates.`}</span></footer>}
+        })}</div></div> : <CallTimeGrid days={days} referenceDay={anchor} zones={zones} labels={data.preferences.timezoneLabels} calls={calls} blocks={visibleBlocks} colors={data.colors} now={now} busy={busy} onAdd={(day, minutes, duration) => add(day, minutes, undefined, duration)} onOpen={setDraft} onOpenBlock={setBlockDraft} onDay={openDay} onMove={(call, date, minutes) => void moveCall(call, date, minutes)} onResize={(call, duration) => void resizeCall(call, duration)}/>)}
+        {!history && !analytics && <footer className="call-calendar-footer"><span><Clock3 size={12}/>{callTimeLabel(now, zone)} {zoneLabel(zone)} now</span><span>{calendarView === "Month" ? "Click a date for the hourly view." : `Drag across time slots to schedule. Resize interviews from the bottom edge. Time columns are for ${dateLabel(anchor, { month: "short", day: "numeric" })}.`}</span></footer>}
       </div>
     </div>}
     {flowId && flow.byCall.has(flowId) && <InterviewFlow calls={flow.byCall.get(flowId)!} selectedId={flowId} profileName={profiles.find(p => p.id === flow.byCall.get(flowId)![0].profileId)?.name || "Profile"} zone={zone} onClose={() => setFlowId(undefined)} onOpen={call => { setFlowId(undefined); setDraft(call); }} onAdd={call => { setFlowId(undefined); add(today, 9 * 60, call); }}/> }

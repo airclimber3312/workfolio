@@ -9,6 +9,10 @@ export const calendarBlockRepeats = {
   biweekly: "Every two weeks",
   monthly: "Every month",
 } as const;
+export const calendarBlockWeekdays = [
+  [1, "Monday"], [2, "Tuesday"], [3, "Wednesday"], [4, "Thursday"],
+  [5, "Friday"], [6, "Saturday"], [0, "Sunday"],
+] as const;
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(date => {
   const stamp = Date.parse(date);
@@ -23,6 +27,8 @@ export const calendarBlockSchema = z.object({
   duration: z.number().int().min(5).max(1440),
   timezone: z.string().max(100).refine(validCallTimezone),
   repeat: z.enum(["none", "daily", "weekdays", "weekly", "biweekly", "monthly"]).default("none"),
+  repeatDays: z.array(z.number().int().min(0).max(6)).min(1).max(7)
+    .refine(days => new Set(days).size === days.length, "Choose each weekday only once.").optional(),
   until: dateSchema.optional(),
 }).refine(block => block.repeat === "none" || !block.until || !validCallTimezone(block.timezone) || !Number.isFinite(Date.parse(block.startsAt)) ||
   block.until >= zonedCallInput(block.startsAt, block.timezone).slice(0, 10),
@@ -31,11 +37,16 @@ export const calendarBlockSchema = z.object({
 export type CalendarBlock = z.infer<typeof calendarBlockSchema>;
 export type CalendarBlockOccurrence = { id: string; block: CalendarBlock; start: number; end: number };
 const dayNumber = (date: string) => Date.parse(date + "T00:00:00Z") / 86400000;
+export const calendarBlockWeekday = (date: string) => new Date(date + "T00:00:00Z").getUTCDay();
 
-function repeatsOn(repeat: CalendarBlock["repeat"], first: string, day: string) {
+function repeatsOn({ repeat, repeatDays }: CalendarBlock, first: string, day: string) {
   const offset = dayNumber(day) - dayNumber(first);
-  if (repeat === "weekly") return offset % 7 === 0;
-  if (repeat === "biweekly") return offset % 14 === 0;
+  if (repeat === "weekly" || repeat === "biweekly") {
+    const firstWeekday = calendarBlockWeekday(first);
+    const selected = repeatDays ?? [firstWeekday];
+    return (repeat === "weekly" || Math.floor((offset + (firstWeekday + 6) % 7) / 7) % 2 === 0)
+      && selected.includes(calendarBlockWeekday(day));
+  }
   if (repeat === "monthly") return day.slice(8) === first.slice(8);
   if (repeat === "weekdays") return offset === 0 || [1, 2, 3, 4, 5].includes(new Date(day + "T00:00:00Z").getUTCDay());
   return true;
@@ -57,7 +68,7 @@ export function calendarBlockOccurrences(blocks: readonly CalendarBlock[], start
     const last = zonedCallInput(end, block.timezone).slice(0, 10);
     const finalDay = block.until && block.until < last ? block.until : last;
     for (let day = earliest > first ? earliest : first; day <= finalDay; day = shiftCallDate(day, 1)) {
-      if (repeatsOn(block.repeat, first, day)) {
+      if (repeatsOn(block, first, day)) {
         if (day === first) append(firstStart);
         else {
           const [instant] = callTimeCandidates(day + wall.slice(10), block.timezone);
