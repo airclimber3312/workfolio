@@ -18,7 +18,7 @@ export class Queue {
   jobs: Job[];
   private pumping = false;
   private shuttingDown = false;
-  constructor(private store: Storage, private backend: Backend, private settings: () => Settings, private notify: (jobs: Job[]) => void, private persistenceError: (message: string) => void = () => {}) {
+  constructor(private store: Storage, private backend: Backend, private settings: () => Settings, private notify: (jobs: Job[], progressJob?: Job) => void, private persistenceError: (message: string) => void = () => {}) {
     this.jobs = store.jobs().map(job=>{
       const saved=!!job.cacheKey&&!!store.database.transcript(job.cacheKey);
       return {...job,transcriptCompletedAt:saved?(job.transcriptCompletedAt??(job.state==='Completed'?job.endedAt??job.createdAt:job.action==='export'?job.createdAt:undefined)):undefined};
@@ -56,6 +56,11 @@ export class Queue {
   busy() { return this.jobs.some(j => active.includes(j.state)); }
   get(id: string) { const job = this.jobs.find(j => j.id === id); if (!job) throw new Error('Job was not found.'); return job; }
   save(strict=false) { try {this.store.saveJobs(this.jobs);} catch(error) {this.persistenceError(`Could not save job history: ${(error as Error).message}`);if(strict)throw error;} this.notify(this.jobs); }
+  private saveJob(job: Job, progress = false) {
+    try { this.store.saveJob(job); }
+    catch (error) { this.persistenceError(`Could not save job history: ${(error as Error).message}`); }
+    this.notify(this.jobs, progress ? job : undefined);
+  }
   renameSource(id:string,title:string,oldPath:string,newPath:string) {
     const identity=(value:string)=>process.platform==='win32'?path.resolve(value).toLowerCase():path.resolve(value);
     const next=this.jobs.map(job=>({...job,...(job.id===id?{title}:{}),...(identity(job.media.path)===identity(oldPath)?{media:{...job.media,path:newPath,name:path.basename(newPath)}}:{}),...(job.audioFiles?{audioFiles:job.audioFiles.map(audio=>identity(audio.path)===identity(oldPath)?{...audio,path:newPath,name:path.basename(newPath)}:audio)}:{})}));
@@ -139,28 +144,40 @@ export class Queue {
         const exporting = job.action === 'export';
         job.state = exporting ? 'Exporting' : 'Preparing';
         if (exporting) {job.stage = 'exporting'; job.message = 'Preparing export';}
-        job.startedAt = Date.now(); job.endedAt = undefined; this.save();
+        job.startedAt = Date.now(); job.endedAt = undefined; this.saveJob(job);
         try {
           await this.backend.send({type: job.action || 'start', jobId: job.id, inputFile: job.media.path, settings: job.settings, cacheKey: job.cacheKey, token: !exporting && job.settings.diarize ? this.store.token() : undefined});
-        } catch (error) { job.state = 'Failed'; job.error = (error as Error).message; job.message = job.error; job.endedAt = Date.now(); this.save(); }
+        } catch (error) {
+          const current = this.jobs.find(item => item.id === job.id && active.includes(item.state));
+          if (!current) continue;
+          current.state = 'Failed'; current.error = (error as Error).message;
+          current.message = current.error; current.endedAt = Date.now(); this.saveJob(current);
+        }
       }
     } finally { this.pumping = false; }
   }
   private event(event: BackendEvent) {
     const job = this.jobs.find(j => j.id === event.jobId);
     if (!job || !active.includes(job.state)) return;
-    if (event.cacheKey) job.cacheKey = event.cacheKey;
     if (event.type === 'progress') {
-      job.stage = event.stage || job.stage; job.progress = event.progress ?? job.progress; job.message = event.message || job.message;
-      job.state = job.action === 'export' ? 'Exporting' :
-        ({transcription: 'Transcribing', 'voice detection': 'Transcribing', 'language detection': 'Transcribing', alignment: 'Aligning', diarization: 'Diarizing', 'assigning speakers': 'Diarizing', exporting: 'Exporting'} as Record<string, Job['state']>)[job.stage] || 'Preparing';
+      const stage = event.stage || job.stage;
+      const progress = event.progress ?? job.progress;
+      const message = event.message || job.message;
+      const cacheKey = event.cacheKey || job.cacheKey;
+      const state = job.action === 'export' ? 'Exporting' :
+        ({transcription: 'Transcribing', 'voice detection': 'Transcribing', 'language detection': 'Transcribing', alignment: 'Aligning', diarization: 'Diarizing', 'assigning speakers': 'Diarizing', exporting: 'Exporting'} as Record<string, Job['state']>)[stage] || 'Preparing';
+      if (stage === job.stage && progress === job.progress && message === job.message && state === job.state && cacheKey === job.cacheKey) return;
+      Object.assign(job, {stage, progress, message, state, cacheKey});
+      this.saveJob(job, true);
+      return;
     } else if (['complete', 'error', 'cancelled'].includes(event.type)) {
+      if (event.cacheKey) job.cacheKey = event.cacheKey;
       job.state = event.type === 'complete' ? 'Completed' : event.type === 'error' ? 'Failed' : 'Cancelled';
       job.endedAt = Date.now();
       job.message = event.type === 'complete' && job.action === 'export' ? 'Files exported' : event.message || job.state;
       if (event.type === 'complete') { if(job.action!=='export')job.transcriptCompletedAt=job.endedAt; job.progress = 1; job.outputs = [...new Set([...job.outputs, ...(event.outputs || [])])]; }
       if (event.type === 'error') job.error = job.message;
     } else return;
-    this.save(); void this.pump();
+    this.saveJob(job); void this.pump();
   }
 }

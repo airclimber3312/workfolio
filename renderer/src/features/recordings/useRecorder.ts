@@ -30,7 +30,8 @@ export function useRecorder(state:DesktopState){
    session.streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));session.node?.disconnect();await session.context.close();
    await session.disk;await session.live;
    const result=await window.desktop.finishRecording(id);patch(id,result);setPartials(p=>({...p,[id]:''}));
-   if(result.error||session.failure)state.setError(result.error||session.failure!);else state.setNotice(result.options.notes?'Recording, live transcript and AI notes saved.':result.options.transcribe?'Recording and live transcript saved.':'Recording saved.');
+   if(result.error||session.failure)state.setError(result.error||session.failure!);else state.setNotice(result.notesPending?'Recording and live transcript saved. AI notes are generating.':result.options.transcribe?'Recording and live transcript saved.':'Recording saved.');
+   if(result.notesPending)await refresh();
   }finally{session.release?.();running.current.delete(id);setFinishing(ids=>ids.filter(v=>v!==id));}
  };
  const setPaused=async(id:string,paused:boolean)=>{

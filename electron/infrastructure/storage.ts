@@ -18,6 +18,10 @@ export class Storage {
     return isolateTranscriptHistory(this.root,this.database,value.filter((j): j is Job => !!j && typeof j.id === 'string' && typeof j.media?.path === 'string' && settingsSchema.safeParse(j.settings).success).map(j=>({...j,settings:settingsSchema.parse(j.settings)})).map(j => ['Queued', 'Completed', 'Failed', 'Cancelled'].includes(j.state) ? j : {...j, state: 'Cancelled', message: 'Interrupted when the application closed; retry to resume cached stages.', endedAt: Date.now()}));
   }
   saveJobs(jobs: Job[]) { this.database.replace('jobs',jobs); }
+  saveJob(job: Job) {
+    const {tags: _tags, ...data} = job;
+    this.database.connection.prepare('UPDATE jobs SET data=? WHERE id=?').run(JSON.stringify(data), job.id);
+  }
   tokenConfigured() { return fs.existsSync(path.join(this.root, 'token.enc')); }
   token() {
     if (!this.tokenConfigured()) return '';

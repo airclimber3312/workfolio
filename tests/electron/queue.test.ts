@@ -1,18 +1,33 @@
 import { EventEmitter } from 'node:events';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Queue } from '../../electron/features/transcription/queue';
 import { defaults } from '../../shared/schema';
 function setup(concurrency=1) {
   const sent: any[] = [];
   const backend = Object.assign(new EventEmitter(), {send: async (message: any) => {sent.push(message);}});
-  const store = {jobs: () => [], saveJobs: () => {}, token: () => 'secret', database:{transcript:()=>({segments:[]})}};
+  const store = {jobs: () => [], saveJobs: vi.fn(), saveJob: vi.fn(), token: () => 'secret', database:{transcript:()=>({segments:[]})}};
   const settings = {...defaults,concurrency,outputDirectory:'F:\\output'};
-  const queue = new Queue(store as any,backend as any,() => settings,() => {});
+  const notify = vi.fn();
+  const queue = new Queue(store as any,backend as any,() => settings,notify);
   const media = {path:'F:\\input.wav',name:'input.wav',size:1,duration:2,mediaType:'audio',audioCodec:'pcm'};
-  return {queue,backend,settings,media,sent,store};
+  return {queue,backend,settings,media,sent,store,notify};
 }
 const tick = () => new Promise(resolve => setTimeout(resolve,0));
 describe('job orchestration', () => {
+  it('persists and publishes only the changed job during progress', async () => {
+    const {queue,backend,settings,media,store,notify} = setup();
+    const [job] = queue.enqueue([media,media],settings);
+    await tick();
+    store.saveJobs.mockClear();
+    store.saveJob.mockClear();
+    notify.mockClear();
+    const progress = {type:'progress',jobId:job.id,stage:'transcription',progress:.3,message:'Transcribing audio'};
+    backend.emit('event',progress);
+    backend.emit('event',progress);
+    expect(store.saveJobs).not.toHaveBeenCalled();
+    expect(store.saveJob).toHaveBeenCalledExactlyOnceWith(job);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(queue.jobs,job);
+  });
   it('serializes heavy jobs and advances after a terminal event', async () => {
     const {queue,backend,settings,media,sent} = setup();
     const jobs=queue.enqueue([media,{...media,path:'F:\\second.wav'}],settings);
@@ -105,10 +120,10 @@ it('relinks one transcript source without changing other histories sharing the o
 });
 
 it('rejects admission on database failure without starting an unsaved job',async()=>{
- const {queue,store,backend,settings,media,sent}=setup();store.saveJobs=()=>{throw new Error('Disk full');};expect(()=>queue.enqueue([media],settings)).toThrow('Disk full');await tick();expect(queue.jobs).toHaveLength(0);expect(sent).toHaveLength(0);
+ const {queue,store,backend,settings,media,sent}=setup();store.saveJobs.mockImplementation(()=>{throw new Error('Disk full');});expect(()=>queue.enqueue([media],settings)).toThrow('Disk full');await tick();expect(queue.jobs).toHaveLength(0);expect(sent).toHaveLength(0);
 });
 it('rejects failed tag saves and restores failed export admission',async()=>{
- const {queue,store,backend,settings,media,sent}=setup();const [job]=queue.enqueue([media],settings,['work']);await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'f'.repeat(64),outputs:[]});store.saveJobs=()=>{throw new Error('Disk full');};expect(()=>queue.setTags(job.id,['new'])).toThrow('Disk full');expect(job.tags).toEqual(['work']);const count=sent.length;await expect(queue.action(job.id,'export',settings)).rejects.toThrow('Disk full');expect(job.state).toBe('Completed');expect(sent).toHaveLength(count);
+ const {queue,store,backend,settings,media,sent}=setup();const [job]=queue.enqueue([media],settings,['work']);await tick();backend.emit('event',{type:'complete',jobId:job.id,cacheKey:'f'.repeat(64),outputs:[]});store.saveJobs.mockImplementation(()=>{throw new Error('Disk full');});expect(()=>queue.setTags(job.id,['new'])).toThrow('Disk full');expect(job.tags).toEqual(['work']);const count=sent.length;await expect(queue.action(job.id,'export',settings)).rejects.toThrow('Disk full');expect(job.state).toBe('Completed');expect(sent).toHaveLength(count);
 });
 
 it('applies speaker counts to only their selected files and keeps bulk export admission atomic',async()=>{

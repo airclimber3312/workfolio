@@ -75,7 +75,17 @@ app.whenReady().then(async () => {
   const update = (value: unknown) => { const notice=(value as {notice?:string})?.notice;if(notice&&!shuttingDown&&window&&!window.isVisible()&&Notification.isSupported())new Notification({title:'Workfolio',body:notice}).show();if (window && !window.isDestroyed()) window.webContents.send('update', value); };
   const jobStates=new Map<string,string>();
   const runningNotes=new Set<string>();
-  const queue = new Queue(store, backend, () => settings, jobs => {update({jobs});for(const job of jobs){const previous=jobStates.get(job.id);if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase(),noticeKind:job.state==='Failed'?'error':job.state==='Cancelled'?'info':'success'});jobStates.set(job.id,job.state);}startQueuedNotes(jobs);}, message => log(message));
+  const queue = new Queue(store, backend, () => settings, (jobs, progressJob) => {
+    if (progressJob) {update({job:progressJob});return;}
+    update({jobs});
+    for(const job of jobs){
+      const previous=jobStates.get(job.id);
+      if(previous&&previous!==job.state&&['Completed','Failed','Cancelled'].includes(job.state))
+        update({notice:(job.title||job.media.name)+': '+job.state.toLowerCase(),noticeKind:job.state==='Failed'?'error':job.state==='Cancelled'?'info':'success'});
+      jobStates.set(job.id,job.state);
+    }
+    startQueuedNotes(jobs);
+  }, message => log(message));
   const readTranscript=(id:string)=>{
     const job=queue.get(id);if(!job.cacheKey)throw new Error('Transcript is not available yet.');
     const value=store.database.transcript(job.cacheKey);if(!value)throw new Error('Cached transcript is unavailable. Retry the job.');
@@ -105,7 +115,7 @@ app.whenReady().then(async () => {
             const {body}=parseGeneratedNote(result.text,title);
             workspace.addTranscriptNote(id,title,body,current.tags,id,recording?.id);
           }
-          update({notice:`AI note saved for ${title}.`});
+          update({notice:`AI note saved for ${title}.`,notesChanged:true});
         }catch(error){
           if(!currentJob()||shuttingDown)return;
           log((error as Error).message,'error',id,'AI notes');
@@ -140,13 +150,23 @@ app.whenReady().then(async () => {
     } catch {entry.message+=' (Diagnostics file could not be written.)';}
     update({log: entry});
   }
+  const jobProgressLogs = new Map<string, string>();
   backend.on('event', (event: BackendEvent) => {
     if(event.type==='download')update({download:event.data});
     if (event.type === 'debug') log(event.message || event.details || '', 'debug', event.jobId);
-    else if (event.message) log(event.message, event.type==='error'?'error':'normal', event.jobId,'Transcription');
+    else if (event.message) {
+      if (event.type === 'progress' && event.jobId) {
+        const message = (event.stage || '') + ': ' + event.message;
+        if (jobProgressLogs.get(event.jobId) !== message) {
+          jobProgressLogs.set(event.jobId, message);
+          log(event.message, 'normal', event.jobId, 'Transcription');
+        }
+      } else log(event.message, event.type==='error'?'error':'normal', event.jobId,'Transcription');
+    }
+    if (event.jobId && ['complete','error','cancelled'].includes(event.type)) jobProgressLogs.delete(event.jobId);
     if (event.details&&event.type!=='debug') log(event.details, 'debug', event.jobId,'Transcription');
   });
-  backend.on('exit', (error: Error) => { if (!shuttingDown) log(error.message); });
+  backend.on('exit', (error: Error) => { jobProgressLogs.clear(); if (!shuttingDown) log(error.message); });
   diagnosticsBackend.on('event', (event: BackendEvent) => { if (event.message) log(event.message, 'debug', undefined, 'System diagnostics'); });
   streamingBackend.on('event', (event: BackendEvent) => {
     if(event.type==='download')update({download:event.data});
@@ -444,7 +464,7 @@ app.whenReady().then(async () => {
     }:undefined;
     directories.add(path.resolve(outputDirectory));
     queue.enqueue([media],{...settings,outputDirectory},recording.tags,{},note);
-  },streamingBackend,notesBackend,{beforeMediaDelete:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},beforeRename:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
+  },streamingBackend,notesBackend,{beforeMediaDelete:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},mediaDeleted:file=>{queue.markMediaDeleted(file);selected.delete(file);update({recordingsChanged:true});},beforeRecording:()=>{if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');},recordingSaved:()=>update({recordingsChanged:true}),noteFinished:(notice,failed)=>update({notice,noticeKind:failed?'error':'success',recordingsChanged:true,notesChanged:!failed}),beforeRename:file=>{checkFileExtraction(file);queue.assertMediaMovable(file);},renamed:(oldPath,newPath)=>{const media=selected.get(oldPath);selected.delete(oldPath);if(media)selected.set(newPath,{...media,path:newPath,name:path.basename(newPath)});queue.relocateMedia(oldPath,newPath);}});
   const career=await registerCareerWorker(handle,store.database,()=>window!,(message,level)=>log(message,level),async()=>{
     if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
     await noteRuntime.ensure();

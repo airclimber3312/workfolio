@@ -5,7 +5,7 @@ export type CaptureOptions=z.infer<typeof captureOptions>;
 export interface CaptureSource {id:string;name:string;thumbnail:string;kind:'screen'|'window'|'tab';audioScope?:'tab'|'window'|'none'}
 export interface LiveSegment {start:number;end:number;text:string}
 export interface LiveResult {segments:LiveSegment[];partial:string;provider:string}
-export interface Recording {id:string;name:string;path:string;mediaDeleted?:boolean;liveExports?:string[];tags?:string[];createdAt:number;endedAt?:number;pausedAt?:number;pausedDuration?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
+export interface Recording {id:string;name:string;path:string;mediaDeleted?:boolean;liveExports?:string[];tags?:string[];createdAt:number;endedAt?:number;pausedAt?:number;pausedDuration?:number;status:'recording'|'completed'|'interrupted';options:CaptureOptions;segments:LiveSegment[];notes:string;notesPending?:boolean;error?:string;liveProvider?:string;warning?:string;renamePending?:boolean;managedPath?:string}
 export type TranscriptDeletionOptions={deleteTranscript:boolean}&({deleteVideo:boolean;deleteAudio:boolean;deleteMedia?:never}|{deleteMedia:boolean;deleteVideo?:never;deleteAudio?:never});
 export interface DeletionOptions {deleteMedia:boolean;deleteTranscript:boolean}
 export interface NoteAsset {id:string;name:string;kind:'image'|'audio';url:string}
