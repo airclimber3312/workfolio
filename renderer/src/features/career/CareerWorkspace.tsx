@@ -814,7 +814,7 @@ export function CareerWorkspace({
               )}
               {contentReady && section === "notifications" && (
                 <RenderErrorBoundary key={viewKey} name={viewName}>
-                  <ProfileNotifications key={profile.id} profile={profile} />
+                  <ProfileNotifications key={profile.id} profile={profile} templates={snapshot.templates} />
                 </RenderErrorBoundary>
               )}
               {contentReady && section === "profile" && (

@@ -4,6 +4,7 @@ import {
   careerNotificationsSchema,
   notificationEventLabels,
   notificationEvents,
+  notificationFieldValues,
   notificationProviderLabels,
   notificationProviders,
   renderCareerNotification,
@@ -113,6 +114,7 @@ export class CareerNotificationsService {
       const { jobs = [], variables, count = jobs.length } = details();
       const [first] = jobs;
       const values: NotificationVariables = {
+        ...notificationFieldValues(profile, {}, event),
         profile: profileLabel, profile_name: profile.name, event: notificationEventLabels[event], update,
         count: String(count), job: first?.title, company: first?.company, job_url: first?.url,
         jobs: [...jobs.slice(0, 20).map(job => job.title + (job.company ? " — " + job.company : "")), ...(jobs.length > 20 ? ["… and " + (jobs.length - 20) + " more"] : [])].join("\n"),

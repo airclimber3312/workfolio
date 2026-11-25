@@ -61,7 +61,7 @@ import {
 import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
 import { CareerRepository } from "./repository";
 import { CareerNotificationsService, notificationDocumentVariables, type NotificationJob } from "./notifications";
-import type { NotificationVariables } from "../../../shared/careerNotifications";
+import { notificationFieldValues, type NotificationVariables } from "../../../shared/careerNotifications";
 import { CareerGoogle } from "./google";
 import { NativeCareerSheets } from "./nativeSheets";
 import {careerModelSelection,cloudCredential,noteProvider,noteProviders} from "../../../shared/noteProviders";
@@ -146,9 +146,13 @@ export function registerCareer(
   registerHandle("career:notifications", value => notifications.read(uuid.parse(value)));
   registerHandle("career:notifications:save", (value, rules, credentials) => notifications.save(uuid.parse(value), rules, credentials));
   registerHandle("career:notifications:test", (value, provider) => notifications.test(uuid.parse(value), provider));
-  const documentVariables = (id: string) => {
+  const syncedDocumentVariables = (id: string, job: CareerApplication, document = repo.latestApplicationDocument(id, job.id)) => {
     const profile = repo.profile(id);
-    return notificationDocumentVariables(profile, repo.templates(id), profile.generationModel || repo.config().model);
+    const templates = repo.templates(id);
+    return {
+      ...notificationDocumentVariables(profile, templates, document?.model || profile.generationModel || repo.config().model),
+      ...notificationFieldValues(profile, selectedProfileTemplates(profile, templates), "sheet", job, document?.result.data),
+    };
   };
   const writeChannels = new Set([
     "career:profile:save", "career:profile:delete", "career:shared-lists:sync",
@@ -953,7 +957,9 @@ export function registerCareer(
       );
       const saved = repo.application(a.profileId, a.id);
       if ((changed ?? Array.from({ length: 14 }, (_, index) => index + 1)).some(column => String(desiredRow[column] ?? "") !== String(originalRow[column] ?? "")))
-        notifications.publish(a.profileId, "sheet", "Job details", () => ({ jobs: [saved] }));
+        notifications.publish(a.profileId, "sheet", "Job details", () => ({
+          jobs: [saved], variables: syncedDocumentVariables(a.profileId, saved),
+        }));
       if (!choice && updated.date !== baseline.date)
         await sheets.syncDate(a.profileId, a.date);
       return saved;
@@ -1099,9 +1105,10 @@ export function registerCareer(
     }
     const saved = repo.document(id);
     if (!deferSync)
-      notifications.publish(p.id, "sheet", "Resume and cover letter links", () => ({
-        jobs: [repo.application(p.id, d.applicationId)], variables: documentVariables(p.id),
-      }));
+      notifications.publish(p.id, "sheet", "Resume and cover letter links", () => {
+        const job = repo.application(p.id, d.applicationId);
+        return { jobs: [job], variables: syncedDocumentVariables(p.id, job, saved) };
+      });
     return {
       resumeUrl: saved.resumeDriveId
         ? "https://drive.google.com/file/d/" + saved.resumeDriveId + "/view"
@@ -1211,11 +1218,13 @@ export function registerCareer(
           resumeHtml: renderDocument(p, a, result, "resume", resume),
           coverHtml: renderDocument(p, a, result, "cover", cover),
         });
-        if (manageStatus) notifications.publish(id, "documents", "Generated documents saved in Workfolio", () => ({
-          jobs: [a], variables: notificationDocumentVariables(p, templates, model),
-        }));
+        const variables = () => ({
+          ...notificationDocumentVariables(p, templates, model),
+          ...notificationFieldValues(p, { resume, cover }, "documents", a, result.data),
+        });
+        if (manageStatus) notifications.publish(id, "documents", "Generated documents saved in Workfolio", () => ({ jobs: [a], variables: variables() }));
         else {
-          const group = batchedDocuments.get(id) ?? { jobs: new Map(), variables: notificationDocumentVariables(p, templates, model) };
+          const group = batchedDocuments.get(id) ?? { jobs: new Map(), variables: variables() };
           const { title, company, url, date, resumeUrl, coverUrl } = a;
           group.jobs.set(key, { title, company, url, date, resumeUrl, coverUrl });
           batchedDocuments.set(id, group);
@@ -1552,17 +1561,19 @@ export function registerCareer(
   const batch = registerCareerBatch(handle, repo, window, {
     fillDocumentContents: (id, keys) => locked(id, async () => {
       await sheets.fillDocumentContents(id, keys);
-      notifications.publish(id, "sheet", "Resume and cover letter contents", () => ({
-        jobs: keys.map(key => repo.application(id, key)), variables: documentVariables(id),
-      }));
+      notifications.publish(id, "sheet", "Resume and cover letter contents", () => {
+        const jobs = keys.map(key => repo.application(id, key));
+        return { jobs, variables: jobs.length ? syncedDocumentVariables(id, jobs[0]) : {} };
+      });
     }),
     documentsGenerated: (id, keys) => {
       const group = batchedDocuments.get(id);
       if (!group) return;
-      const generated = keys.flatMap(key => {
-        const result = group.jobs.get(key);
+      const selected = new Set(keys);
+      const generated = [...group.jobs].flatMap(([key, result]) => {
+        if (!selected.has(key)) return [];
         group.jobs.delete(key);
-        return result ? [result] : [];
+        return [result];
       });
       if (!group.jobs.size) batchedDocuments.delete(id);
       if (generated.length)
@@ -1619,10 +1630,14 @@ export function registerCareer(
         const synced = [...new Set([...changes.map(app => app.id), ...contentKeys])];
         if (synced.length) {
           const update = kind === "salary" ? "Salary results" : contentKeys.length ? "Resume and cover letter links and contents" : "Resume and cover letter links";
-          notifications.publish(id, "sheet", update, () => ({
-            jobs: synced.map(key => repo.application(id, key)),
-            variables: kind === "tailor" ? documentVariables(id) : {},
-          }));
+          notifications.publish(id, "sheet", update, () => {
+            const jobs = synced.map(key => repo.application(id, key));
+            return {
+              jobs,
+              variables: kind === "tailor" ? syncedDocumentVariables(id, jobs[0]) :
+                notificationFieldValues(repo.profile(id), {}, "sheet", jobs[0], undefined, "salary"),
+            };
+          });
         }
       }),
     generationStatuses: (id, apps) =>

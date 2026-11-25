@@ -2,8 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { blankProfile } from "../../shared/career";
-import { careerNotificationsSchema } from "../../shared/careerNotifications";
+import { applicationSchema, blankProfile } from "../../shared/career";
+import { aiRequestSettings } from "../../shared/careerAIRequest";
+import { careerNotificationsSchema, notificationFieldGroups, notificationFieldValues } from "../../shared/careerNotifications";
+import { randomUUID } from "node:crypto";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
 import { careerBackup, restoreCareer } from "../../electron/features/career/backup";
@@ -99,4 +101,45 @@ it("skips an automatic message if the destination is disconnected before it can 
   service.save(profile.id, {}, { pumble: null });
   await new Promise(resolve => setImmediate(resolve));
   expect(request).not.toHaveBeenCalled();
+});
+
+it("offers actual prompt inputs and template fields and resolves them in a delivered message", async () => {
+  const { repo, service, request } = fixture();
+  const base = { ...blankProfile(), name: "Example Candidate", city: "Portland", templateFields: [{ key: "tagline", value: "Data engineer" }] };
+  const settings = aiRequestSettings(base);
+  const profile = repo.saveProfile({
+    ...base,
+    aiRequests: { ...settings, documents: { ...settings.documents, inputs: ["job.title", "profile.ssn", "template.tagline"] } },
+  });
+  const templates = {
+    resume: "<h1>{{data.fullName}}</h1><p>{{data.tagline}}</p>{{#each data.highlights}}{{this}}{{/each}}",
+    cover: "<h1>{{data.fullName}}</h1><p>{{data.coverIntro}}</p>",
+  };
+  const fields = notificationFieldGroups(profile, templates, "documents").flatMap(group => group.fields.map(field => field.key));
+  expect(fields).toEqual(["profile.name", "job.title", "template.tagline", "data.fullName", "data.tagline", "data.highlights", "data.coverIntro"]);
+  expect(notificationFieldGroups(profile, templates, "profile").flatMap(group => group.fields.map(field => field.key))).toEqual(["profile.name"]);
+  const job = applicationSchema.parse({ id: randomUUID(), profileId: profile.id, title: "Platform Engineer", company: "Example", url: "https://example.com/job", date: "2026-11-25", createdAt: 1, updatedAt: 1 });
+  service.save(profile.id, { slack: { enabled: true, documents: {
+    enabled: true,
+    message: "{{job.title}} / {{data.fullName}} / {{template.tagline}} / {{data.highlights}} / {{data.coverIntro}} / {{profile.ssn}} / {{job.company}}",
+  } } }, { slack });
+  service.publish(profile.id, "documents", "Documents saved", () => ({
+    jobs: [job],
+    variables: notificationFieldValues(profile, templates, "documents", job, {
+      fullName: "Generated name ignored", highlights: ["Built a pipeline", "Improved uptime"], coverIntro: "Dear hiring team",
+    }),
+  }));
+  await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toBe(
+    "Platform Engineer / Example Candidate / Data engineer / Built a pipeline\nImproved uptime / Dear hiring team /  /",
+  );
+});
+
+it("updates the original default messages while preserving customized legacy messages", () => {
+  const rules = careerNotificationsSchema.parse({
+    slack: { sheet: { message: "{{profile}} updated Google Sheets ({{update}}).\n{{jobs}}\n{{sheet_url}}" } },
+    pumble: { sheet: { message: "My resume URL is {{resume_url}}" } },
+  });
+  expect(rules.slack.sheet.message).toBe("Google Sheets updated for {{profile.name}}.");
+  expect(rules.pumble.sheet.message).toBe("My resume URL is {{resume_url}}");
 });

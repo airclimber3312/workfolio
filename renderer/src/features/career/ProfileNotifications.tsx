@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import type { CareerProfile } from "../../../../shared/career";
+import { useEffect, useMemo, useState } from "react";
+import type { CareerProfile, CareerTemplate } from "../../../../shared/career";
+import { selectedProfileTemplates } from "../../../../shared/careerJson";
 import {
   notificationEvents, notificationEventLabels, notificationProviders, notificationProviderLabels,
-  notificationVariables, renderCareerNotification,
+  notificationFieldGroups, renderCareerNotification,
   type CareerNotifications, type CareerNotificationSettings, type NotificationEvent, type NotificationProvider,
 } from "../../../../shared/careerNotifications";
 import { useUnsavedSheet } from "./useUnsavedSheet";
@@ -13,7 +14,7 @@ const setupLinks = {
   pumble: "https://pumble.com/help/integrations/add-pumble-apps/incoming-webhooks-for-pumble/",
 };
 
-export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
+export function ProfileNotifications({ profile, templates }: { profile: CareerProfile; templates: CareerTemplate[] }) {
   const [saved, setSaved] = useState<CareerNotificationSettings>();
   const [rules, setRules] = useState<CareerNotifications>();
   const [credentials, setCredentials] = useState<CredentialEdits>({});
@@ -22,6 +23,9 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const fieldGroups = useMemo(() => expanded
+    ? notificationFieldGroups(profile, selectedProfileTemplates(profile, templates), expanded)
+    : [], [expanded, profile, templates]);
   const dirty = !!saved && (JSON.stringify(rules) !== JSON.stringify(saved.rules) || Object.values(credentials).some(value => value !== undefined));
   useUnsavedSheet(dirty, "Discard unsaved notification settings?");
 
@@ -51,7 +55,19 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const credential = credentials[provider];
   const label = notificationProviderLabels[provider];
   const hasUrl = credential === undefined ? connected : !!credential?.trim();
+  const jobExample: Record<string, string> = {
+    "job.title": "Software Engineer",
+    "job.company": "Example Company",
+    "job.date": "2026-11-25",
+    "job.url": "https://example.com/jobs/123",
+    "data.jobTitle": "Software Engineer",
+    "data.company": "Example Company",
+  };
   const sample = (event: NotificationEvent) => renderCareerNotification(destination[event].message, {
+    ...Object.fromEntries(fieldGroups.flatMap(group => group.fields.map(field => [
+      field.key, jobExample[field.key] ?? "Example value for " + field.label,
+    ]))),
+    "profile.name": profile.name,
     profile: profile.label || profile.name, profile_name: profile.name, event: notificationEventLabels[event],
     update: event === "profile" ? "Profile Info" : event === "sheet" ? "Resume and cover letter links" : "Generated documents saved in Workfolio",
     count: event === "profile" ? "3" : "1",
@@ -69,7 +85,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
 
   return <section className="card career-notifications">
     <h3>Notifications</h3>
-    <p className="muted">Send updates from this profile to Slack, Pumble, or both. Each incoming webhook points to a channel. Batch updates summarize the profile’s jobs.</p>
+    <p className="muted">Send this profile’s updates to Slack, Pumble, or both. Each incoming webhook points to a channel.</p>
     <nav className="career-notification-providers" aria-label="Messaging providers">
       {notificationProviders.map(item => <button key={item} type="button" aria-pressed={item === provider}
         className={item === provider ? "active" : ""} onClick={() => { selectProvider(item); setExpanded(null); }}>
@@ -124,9 +140,11 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
             changeRule(event, { message: (message + (message && !/\s$/.test(message) ? " " : "") + "{{" + change.target.value + "}}").slice(0, 10000) });
           }}>
             <option value="">Choose a variable…</option>
-            {Object.entries(notificationVariables).map(([key, description]) => <option key={key} value={key}>{description} ({"{{" + key + "}}"})</option>)}
+            {fieldGroups.map(group => <optgroup label={group.label} key={group.label}>
+              {group.fields.map(field => <option key={field.key} value={field.key}>{field.label} ({"{{" + field.key + "}}"})</option>)}
+            </optgroup>)}
           </select></label>
-          <p className="muted">Variables without a value are left blank. Include prompt text only if you want to share it with the channel.</p>
+          <p className="muted">{event === "profile" ? "Uses profile fields selected in AI & templates that sync to Info." : "Uses inputs selected in AI & templates and fields from this profile’s document templates. Job and document values use the first job in a batch."}</p>
           <strong>Example preview</strong>
           <pre>{sample(event) || "No message text"}</pre>
         </div>}
