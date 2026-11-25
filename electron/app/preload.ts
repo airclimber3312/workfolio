@@ -76,7 +76,7 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:profile:save", profile, privateData),
   careerDeleteProfile: (id) => ipcRenderer.invoke("career:profile:delete", id),
   careerConfig: (value) => ipcRenderer.invoke("career:config", value),
-  careerSaveGenerationLock: (enabled) => ipcRenderer.invoke("career:generation-lock:save", enabled),
+  careerSaveGenerationLock: (enabled, profileIds) => ipcRenderer.invoke("career:generation-lock:save", enabled, profileIds),
   careerTestPoe: () => ipcRenderer.invoke("career:poe:test"),
   careerAssignServiceAccount: (profile,email) => ipcRenderer.invoke("career:serviceAccount:assign",profile,email),
   careerServiceAccount: (action, email) =>

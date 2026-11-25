@@ -32,6 +32,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  const deleteRecordings=(values:unknown,value:unknown)=>{
   const ids=[...new Set(z.array(id).min(1).max(1000).parse(values))],options=z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict().parse(value),selected=ids.map(get);
   if(selected.some(r=>active.has(r.id)||finishing.has(r.id)))throw new Error('Stop selected recordings and wait for saving and AI notes before deleting.');
+  if(!options.deleteMedia&&!options.deleteTranscript)return;
   const paths=selected.map(r=>{
    if(options.deleteMedia)lifecycle.beforeMediaDelete?.(r.path);
    const files=options.deleteMedia?recordingFiles(r,'media'):[];
@@ -45,12 +46,11 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   for(let index=0;index<selected.length;index++){
     for(const file of paths[index])try{fs.unlinkSync(file);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
     const r=selected[index];if(options.deleteMedia){r.mediaDeleted=true;lifecycle.mediaDeleted?.(r.path);}
-    if(options.deleteTranscript){r.segments=[];r.liveExports=[];}
-    if(!r.segments.length){recordings=recordings.filter(item=>item.id!==r.id);notes=notes.map(note=>{if(note.recordingId!==r.id)return note;const {recordingId,...detached}=note;return detached;});}
+    if(options.deleteTranscript){recordings=recordings.filter(item=>item.id!==r.id);notes=notes.map(note=>{if(note.recordingId!==r.id)return note;const {recordingId,...detached}=note;return detached;});}
     save();saveNotes();
   }
  };
- handle('recording:delete',value=>deleteRecordings([value],{deleteMedia:false,deleteTranscript:false}));
+ handle('recording:delete',value=>deleteRecordings([value],{deleteMedia:false,deleteTranscript:!get(value).segments.length}));
  handle('recordings:delete',deleteRecordings);
  handle('recording:export',async(value,type)=>{
   const r=get(value),format=z.enum(['txt','srt','json']).parse(type);

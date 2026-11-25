@@ -511,6 +511,7 @@ export interface CareerConfig {
   workspace?: import("./careerWorkspacePreferences").CareerWorkspacePreferences;
   generationConcurrency?: number;
   lockSheetsDuringGeneration?: boolean;
+  generationProtectionByProfile?: Record<string, boolean>;
   syncOnDateChange?: boolean;
   batchAutoWorkflowAfterCopy?: boolean;
   choices?: CareerChoices;
@@ -662,7 +663,7 @@ export interface CareerAPI {
     poeKey?: string;
     removePoe?: boolean;
   }): Promise<CareerConfig>;
-  careerSaveGenerationLock(enabled: boolean): Promise<boolean>;
+  careerSaveGenerationLock(enabled: boolean, profileIds?: string[]): Promise<boolean>;
   careerTestPoe(): Promise<string[]>;
   careerAssignServiceAccount(profile:string,email:string):Promise<void>;
   careerServiceAccount(action: "import" | "remove" | "activate", email?: string): Promise<{ email: string }>;

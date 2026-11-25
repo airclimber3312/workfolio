@@ -6,8 +6,7 @@ import {
 
 export function useJobPreferences(profile?: string) {
   const scope = profile || "batch";
-  const currentScope = useRef(scope);
-  currentScope.current = scope;
+  const pending = useRef(new Set<keyof CareerJobPreferences>());
   const [record, setRecord] = useState({
     scope: "",
     values: defaultCareerJobPreferences,
@@ -15,6 +14,8 @@ export function useJobPreferences(profile?: string) {
     error: "",
   });
   useEffect(() => {
+    const requests = new Set<keyof CareerJobPreferences>();
+    pending.current = requests;
     let active = true;
     void window.desktop
       .careerReadJobPreferences(profile)
@@ -32,10 +33,14 @@ export function useJobPreferences(profile?: string) {
       });
     return () => {
       active = false;
+      requests.clear();
     };
   }, [profile, scope]);
   const update = (key: keyof CareerJobPreferences, value: boolean) => {
-    if (record.scope !== scope || !record.ready) return;
+    const requests = pending.current;
+    if (record.scope !== scope || !record.ready || requests.has(key)) return;
+    requests.add(key);
+    const saved = record.values[key];
     setRecord((previous) => ({
       ...previous,
       values: { ...previous.values, [key]: value },
@@ -44,12 +49,14 @@ export function useJobPreferences(profile?: string) {
     void window.desktop
       .careerSaveJobPreferences(profile, { [key]: value })
       .catch((error) => {
-        if (currentScope.current === scope)
+        if (requests.has(key))
           setRecord((previous) => ({
             ...previous,
+            values: { ...previous.values, [key]: saved },
             error: "Could not save job options: " + error.message,
           }));
-      });
+      })
+      .finally(() => requests.delete(key));
   };
   return {
     preferences:

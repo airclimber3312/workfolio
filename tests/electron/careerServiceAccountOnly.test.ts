@@ -23,6 +23,31 @@ import { profileSchema } from "../../shared/career";
 import { defaultProfileFields } from "../../shared/careerProfileFields";
 import { randomUUID } from "node:crypto";
 import { registerCareer } from "../../electron/features/career/register";
+it("saves generation protection per profile and retains its legacy default when editing AI settings", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "profile-protection-"));
+  const db = new WorkspaceDatabase(root), repo = new CareerRepository(db);
+  const handlers = new Map<string, Function>();
+  try {
+    const profiles = ["First", "Second", "Third"].map(name =>
+      repo.saveProfile(profileSchema.parse({ id: randomUUID(), name, createdAt: 1, updatedAt: 1 })),
+    );
+    registerCareer((key, fn) => handlers.set(key, fn), db, () => null as any);
+    const save = handlers.get("career:generation-lock:save")!;
+    await save(true);
+    await save(false, [profiles[0].id]);
+    expect(profiles.map(profile => repo.generationProtectionEnabled(profile.id))).toEqual([false, true, true]);
+    await save(false, [profiles[1].id, profiles[2].id]);
+    await save(true, [profiles[0].id, profiles[2].id]);
+    await expect(save(false, [profiles[0].id, randomUUID()])).rejects.toThrow();
+    handlers.get("career:config")!({ model: "test", generationConcurrency: 12 });
+    const reloaded = new CareerRepository(db);
+    expect(profiles.map(profile => reloaded.generationProtectionEnabled(profile.id))).toEqual([true, false, true]);
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("removes legacy Google-user configuration and credentials on startup while preserving service-account and AI keys", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "service-account-only-")),
     db = new WorkspaceDatabase(root),

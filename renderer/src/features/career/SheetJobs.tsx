@@ -45,8 +45,10 @@ export function SheetJobs({
   syncOnDateChange = true,
   readiness,
   protectDuringGeneration = false,
+  generationProtectionByProfile,
 }: {
   protectDuringGeneration?: boolean;
+  generationProtectionByProfile?: Record<string, boolean>;
   visible?: boolean;
   profiles: CareerProfile[];
   applications: CareerApplication[];
@@ -153,6 +155,8 @@ export function SheetJobs({
   const visibleProfiles = batchMode && linkProfileIds !== null ? profiles.filter((p) => linkProfileIds.includes(p.id)) : profiles;
   const visibleIds = visibleProfiles.map((p) => p.id);
   const ids = allIds;
+  const protectedProfileCount = ids.filter(id => generationProtectionByProfile?.[id] ?? protectDuringGeneration).length;
+  const allProfilesProtected = ids.length > 0 && protectedProfileCount === ids.length;
   const rules = useJobRules(profiles, applications);
   const searchScope = [...visibleIds].sort().join("|") + "\n";
   const currentSearch =
@@ -363,12 +367,12 @@ export function SheetJobs({
         {
           aggressive,
           removeNotValid,
-          fillDocumentContents,
           onlyMissingOrFailed: failed ? false : onlyMissingOrFailed,
           ...(action === "workflow" && !failed
             ? {
                 date: searchAcrossDates ? undefined : date || undefined,
                 allForDate: !searchAcrossDates && !selected.length && !!date,
+                fillDocumentContents,
                 evaluateAts,
               }
             : {}),
@@ -563,13 +567,15 @@ export function SheetJobs({
             </div>
           )}
           <label className="native-check">
-            <input type="checkbox" checked={protectDuringGeneration} disabled={busy}
+            <input type="checkbox" checked={allProfilesProtected} disabled={busy || !ids.length}
+              ref={node => { if (node) node.indeterminate = protectedProfileCount > 0 && !allProfilesProtected; }}
               onChange={e => { const enabled = e.target.checked; void perform("Google Sheet protection preference saved.", async () => {
-                await window.desktop.careerSaveGenerationLock(enabled); await refresh();
+                await window.desktop.careerSaveGenerationLock(enabled, ids);
+                await refresh();
               }); }} />
             Protect Google Sheets during generation
           </label>
-          <small>Temporarily protects only Links; the owner and service account can still edit. Content filling always locks Links until its batch write and verification finish.</small>
+          <small>{batchMode ? "Applies to the selected profiles. " : "Applies to this profile. "}Temporarily protects Links during generation. The sheet owner and service account can still edit. Document text syncing uses its own protection through verification.</small>
           <div className="button-row">
             <label className="native-check">
               <input

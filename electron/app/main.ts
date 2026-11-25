@@ -22,7 +22,7 @@ import {noteTitleInstruction,parseGeneratedNote} from '../../shared/generatedNot
 import { Backend } from '../infrastructure/backend';
 import {LocalNoteRuntime} from '../features/notes/localRuntime';
 import {registerModelLibrary} from '../features/models/register';
-import {planTranscriptDeletion,retainTranscriptHistory} from '../features/transcription/deletion';
+import {planTranscriptDeletion} from '../features/transcription/deletion';
 import { Queue } from '../features/transcription/queue';
 import {defaultWorkspacePaths,moveLegacyWorkspace,rebaseMovedWorkspace} from '../infrastructure/userData';
 import { Storage } from '../infrastructure/storage';
@@ -354,6 +354,7 @@ app.whenReady().then(async () => {
       z.object({deleteVideo:z.boolean(),deleteAudio:z.boolean(),deleteTranscript:z.boolean()}).strict(),
       z.object({deleteMedia:z.boolean(),deleteTranscript:z.boolean()}).strict()
     ]).parse(value);
+    if(!Object.values(options).some(Boolean))return;
     jobs.forEach(job=>checkExtraction(job.id));
     if(jobs.some(job=>!['Completed','Failed','Cancelled'].includes(job.state)))throw new Error('Cancel jobs and wait for processing to stop before deleting.');
     const ids=new Set(jobs.map(job=>job.id)),outside=queue.jobs.filter(job=>!ids.has(job.id));
@@ -362,7 +363,7 @@ app.whenReady().then(async () => {
       const job=jobs[index],plan=plans[index];plan.execute();
       store.database.transaction(()=>{
         for(const file of plan.files){workspace.forgetMedia(file);queue.markMediaDeleted(file);}
-        if(!retainTranscriptHistory(store.database,job,options)){workspace.detachTranscript(job.id);queue.remove(job.id);}
+        if(options.deleteTranscript){workspace.detachTranscript(job.id);queue.remove(job.id);}
       });
       for(const file of plan.files)selected.delete(file);
     }

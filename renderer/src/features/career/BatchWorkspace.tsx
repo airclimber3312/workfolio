@@ -22,8 +22,10 @@ export function BatchWorkspace({
   syncOnDateChange = true,
   readiness,
   protectDuringGeneration = false,
+  generationProtectionByProfile,
 }: {
   protectDuringGeneration?: boolean;
+  generationProtectionByProfile?: Record<string, boolean>;
   visible?: boolean;
   profiles: CareerProfile[];
   applications: CareerApplication[];
@@ -48,6 +50,7 @@ export function BatchWorkspace({
       <SheetJobs
         visible={visible}
         protectDuringGeneration={protectDuringGeneration}
+        generationProtectionByProfile={generationProtectionByProfile}
         readiness={readiness}
         profiles={profiles}
         applications={applications}

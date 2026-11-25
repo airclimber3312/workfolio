@@ -321,8 +321,9 @@ export function CareerWorkspace({
   };
   const readOnly = !!profile && profileReadOnly(profile);
   const activeProfiles = activeBatchProfiles(snapshot.profiles, snapshot.config.readiness);
-  const allActiveSelected = activeProfiles.length > 0 &&
-    activeProfiles.length === selected.length && activeProfiles.every(p => selected.includes(p.id));
+  const activeProfileIds = new Set(activeProfiles.map(profile => profile.id));
+  const activeSelectionCount = selected.filter(id => activeProfileIds.has(id)).length;
+  const allActiveSelected = activeProfiles.length > 0 && activeSelectionCount === activeProfiles.length;
   const viewName = (profile?.label || profile?.name || "Workspace") + " / " + (mode === "profile" ? section : mode);
   const go = (nextMode: string, id?: string) => {
     if (!leaveSheetEditor()) return;
@@ -512,14 +513,11 @@ export function CareerWorkspace({
                       disabled={busy || !activeProfiles.length}
                       checked={allActiveSelected}
                       title="Select Active profiles with complete workflow setup"
-                      ref={input => { if (input) input.indeterminate = activeProfiles.length > 0 && selected.length > 0 && !allActiveSelected; }}
-                      onChange={(e) =>
-                        chooseProfiles(
-                          e.target.checked
-                            ? activeProfiles.map((p) => p.id)
-                            : [],
-                        )
-                      }
+                      ref={input => { if (input) input.indeterminate = activeSelectionCount > 0 && !allActiveSelected; }}
+                      onChange={(e) => {
+                        const manuallySelected = selectedRef.current.filter(id => !activeProfileIds.has(id));
+                        chooseProfiles(e.target.checked ? [...manuallySelected, ...activeProfileIds] : manuallySelected);
+                      }}
                     />
                     All active profiles
                   </label>
@@ -552,6 +550,7 @@ export function CareerWorkspace({
 <BatchWorkspace
                 visible={visible}
                 protectDuringGeneration={snapshot.config.lockSheetsDuringGeneration}
+                generationProtectionByProfile={snapshot.config.generationProtectionByProfile}
                 syncOnDateChange={snapshot.config.syncOnDateChange}
                 readiness={snapshot.config.readiness}
                 profiles={targets}
@@ -728,6 +727,7 @@ export function CareerWorkspace({
                   key={profile.id}
                   batchMode={false}
                   protectDuringGeneration={snapshot.config.lockSheetsDuringGeneration}
+                  generationProtectionByProfile={snapshot.config.generationProtectionByProfile}
                   selectedDate={linksDate}
                   onDateChange={setLinksDate}
                   profiles={currentProfiles}

@@ -687,11 +687,16 @@ export function registerCareerBatch(
       while (true) {
         // Aggressive retries stay inside the same profile session. Keep its
         // protection until generation, writes, verification and cleanup finish.
-        const perProfile = repo.config().lockSheetsDuringGeneration || tasks.some(task => (task.aggressive || task.action === "contents" || task.fillDocumentContents) && ["Queued", "Running"].includes(task.state));
+        const config = repo.config();
+        const perProfile = tasks.some(task => ["Queued", "Running"].includes(task.state) && (
+          task.aggressive || task.action === "contents" ||
+          (task.action === "workflow" || task.action === "tailor") && task.fillDocumentContents ||
+          (config.generationProtectionByProfile?.[task.profileId] ?? config.lockSheetsDuringGeneration)
+        ));
         const profileScope = continuingProfile || (perProfile ? tasks.find(task => task.state === "Queued")?.profileId : undefined);
         await Promise.all(
           Array.from(
-            { length: repo.config().generationConcurrency },
+            { length: config.generationConcurrency },
             async () => {
               while (true) {
                 const t = tasks.find((item) => item.state === "Queued" && (!profileScope || item.profileId === profileScope));
@@ -733,14 +738,14 @@ export function registerCareerBatch(
                     persist();
                     try {
                       context.signal.throwIfAborted();
-                      if (ops.generationStatuses && t.applicationId && ["salary", "tailor", "contents"].includes(t.action))
-                        await flushProgress(t.profileId, t.applicationId);
-                      const contentLock = t.action === "contents" || !!t.fillDocumentContents;
+                      const contentLock = t.action === "contents" || (t.action === "tailor" && !!t.fillDocumentContents);
                       if (contentLock) contentProtectedProfiles.add(t.profileId);
-                      if (["salary", "tailor", "workflow", "contents"].includes(t.action) && ops.protectGeneration && (repo.config().lockSheetsDuringGeneration || contentLock)) {
+                      if (["salary", "tailor", "workflow", "contents"].includes(t.action) && ops.protectGeneration && (contentLock || repo.generationProtectionEnabled(t.profileId))) {
                         progress("Checking Google Sheet protection");
                         await ops.protectGeneration(t.profileId, contentLock);
                       }
+                      if (ops.generationStatuses && t.applicationId && ["salary", "tailor", "contents"].includes(t.action))
+                        await flushProgress(t.profileId, t.applicationId);
                       context.logResponse = (body, status) =>
                         ops.responseLogger?.(
                           t.profileId,
@@ -926,7 +931,7 @@ export function registerCareerBatch(
                               applicationId: app.id,
                               action,
                               aggressive: t.aggressive,
-                              fillDocumentContents: t.fillDocumentContents,
+                              fillDocumentContents: action === "tailor" && t.fillDocumentContents,
                               evaluateAts: action==="tailor"&&t.evaluateAts,
                               state: "Queued",
                               error: "",
@@ -1274,7 +1279,7 @@ export function registerCareerBatch(
       profileId: string,
       applicationId: string,
       mode: CareerBatchTask["action"],
-      evaluateAts?:boolean,
+      options?: Pick<CareerBatchTask, "evaluateAts" | "fillDocumentContents">,
     ) => {
       for (const operation of mode === "workflow"
         ? (["salary", "tailor"] as const)
@@ -1309,8 +1314,8 @@ export function registerCareerBatch(
           continue;
         pending.push({
           aggressive: scope?.aggressive,
-          fillDocumentContents: scope?.fillDocumentContents,
-          evaluateAts:operation==="tailor"&&evaluateAts,
+          fillDocumentContents: operation === "tailor" && (options?.fillDocumentContents ?? scope?.fillDocumentContents),
+          evaluateAts: operation === "tailor" && options?.evaluateAts,
           id: randomUUID(),
           profileId,
           applicationId,
@@ -1333,7 +1338,7 @@ export function registerCareerBatch(
           targets.includes(t.profileId) &&
           (!selected || selected.includes(t.applicationId)),
       ))
-        add(t.profileId, t.applicationId, t.action,t.evaluateAts);
+        add(t.profileId, t.applicationId, t.action, t);
       for (const id of targets)
         for (const app of applicationsFor(id, true)) {
           if (

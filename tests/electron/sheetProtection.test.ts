@@ -75,6 +75,23 @@ it("forces a content-job lock without changing the general generation preference
   await f.manager.releaseAll();
   expect(f.sheets[0].protectedRanges).toHaveLength(1);
 });
+it("uses a profile override for optional locks and still allows required content protection", async () => {
+  const f = fixture();
+  const other = f.repo.saveProfile(profileSchema.parse({ ...f.p, id: randomUUID(), sheetId: "sheet-two" }));
+  f.repo.saveConfig({
+    lockSheetsDuringGeneration: true,
+    generationProtectionByProfile: { [f.p.id]: false },
+  });
+  await f.manager.acquire(f.p.id);
+  expect(f.request).not.toHaveBeenCalled();
+  await f.manager.acquire(other.id);
+  expect(f.request.mock.calls.filter(call => call[2] === "POST").map(call => call[0])).toEqual([other.id]);
+  await f.manager.release(other.id);
+  await f.manager.acquire(f.p.id, true);
+  expect(f.request.mock.lastCall?.[0]).toBe(f.p.id);
+  expect(f.sheets[0].protectedRanges).toHaveLength(2);
+  await f.manager.release(f.p.id);
+});
 it("journals before sending and recovers only its own protections after an interrupted app", async () => {
   const f = fixture();
   f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });

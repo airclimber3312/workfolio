@@ -512,16 +512,25 @@ export class CareerRepository {
       .get();
     const value = r ? JSON.parse(String(r.data)) : {};
     const concurrency = Number(value.generationConcurrency);
+    const protection = value.generationProtectionByProfile;
+    const overrides = protection && typeof protection === "object"
+      ? Object.entries(protection).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean")
+      : [];
     return {
       model: String(value.model || ""),
       lockSheetsDuringGeneration: value.lockSheetsDuringGeneration === true,
+      ...(overrides.length ? { generationProtectionByProfile: Object.fromEntries(overrides) } : {}),
       generationConcurrency:
         Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 50
           ? concurrency
           : 30,
     };
   }
-  saveConfig(value: { model: string; generationConcurrency?: number; lockSheetsDuringGeneration?: boolean }) {
+  generationProtectionEnabled(profileId: string) {
+    const config = this.config();
+    return config.generationProtectionByProfile?.[profileId] ?? config.lockSheetsDuringGeneration;
+  }
+  saveConfig(value: Partial<ReturnType<CareerRepository["config"]>>) {
     this.db.connection
       .prepare(
         "INSERT INTO career_settings(key,data) VALUES('config',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",

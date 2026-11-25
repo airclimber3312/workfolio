@@ -3196,12 +3196,15 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await profileSections.getByRole("button",{name:"Links",exact:true}).click();
     const protectionToggle=page.getByRole("checkbox",{name:"Protect Google Sheets during generation",exact:true});
     await protectionToggle.click();
-    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.lockSheetsDuringGeneration)).toBe(true);
+    await expect.poll(()=>page.evaluate(async ids=>{
+      const config=(await window.desktop.careerSnapshot()).config;
+      return [config.generationProtectionByProfile?.[ids.alpha],config.generationProtectionByProfile?.[ids.beta]];
+    },scopeIds)).toEqual([undefined,true]);
     await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
     await expect(protectionToggle).toBeChecked();
     await page.screenshot({path:path.join(root,"google-sheet-protection.png"),fullPage:true});
     await protectionToggle.click();
-    await expect.poll(()=>page.evaluate(async()=>(await window.desktop.careerSnapshot()).config.lockSheetsDuringGeneration)).toBe(false);
+    await expect.poll(()=>page.evaluate(async id=>(await window.desktop.careerSnapshot()).config.generationProtectionByProfile?.[id],scopeIds.beta)).toBe(false);
     await expect(page.locator(".career-sheet-loading")).toHaveCount(0);
     expect(errors).toEqual([]);
     console.log(

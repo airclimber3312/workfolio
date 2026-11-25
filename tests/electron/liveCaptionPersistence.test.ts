@@ -75,6 +75,11 @@ it('preflights a recording batch and keeps unselected media when deleting captio
   expect(()=>handlers.get('recordings:delete')!([a.id,b.id],{deleteMedia:true,deleteTranscript:true})).toThrow('Stop selected');
   expect(fs.existsSync(a.path)).toBe(true);
   await handlers.get('recording:finish')!(b.id);
+  handlers.get('recordings:delete')!([b.id],{deleteMedia:false,deleteTranscript:false});
+  expect(handlers.get('recordings')!()).toHaveLength(2);
+  handlers.get('recordings:delete')!([b.id],{deleteMedia:true,deleteTranscript:false});
+  expect(fs.existsSync(b.path)).toBe(false);
+  expect(db.list<any>('recordings').find(recording=>recording.id===b.id)?.mediaDeleted).toBe(true);
   handlers.get('recordings:delete')!([a.id],{deleteMedia:false,deleteTranscript:true});
   expect(fs.existsSync(a.path)).toBe(true);expect(handlers.get('recordings')!()).toHaveLength(1);
  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}

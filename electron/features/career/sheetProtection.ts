@@ -124,7 +124,7 @@ export class GenerationSheetProtection {
   async acquire(profileId: string, force = false) {
     await this.recover().catch(() => {});
     return this.exclusive(async () => {
-      if (!force && !this.repo.config().lockSheetsDuringGeneration) return;
+      if (!force && !this.repo.generationProtectionEnabled(profileId)) return;
       const profile = this.repo.profile(profileId);
       if (!profile.sheetId)
         throw new Error(

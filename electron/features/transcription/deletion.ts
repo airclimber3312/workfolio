@@ -43,4 +43,3 @@ export function planTranscriptDeletion(root:string,database:WorkspaceDatabase,jo
  }};
 }
 export function deleteTranscriptFiles(root:string,database:WorkspaceDatabase,job:Job,jobs:Job[],options:DeleteTranscriptOptions){planTranscriptDeletion(root,database,job,jobs,options).execute();}
-export function retainTranscriptHistory(database:WorkspaceDatabase,job:Job,options:DeleteTranscriptOptions){return !options.deleteTranscript&&!!job.cacheKey&&!!database.transcript(job.cacheKey);}

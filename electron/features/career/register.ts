@@ -1375,18 +1375,42 @@ export function registerCareer(
       return next;
     });
   });
-  handle("career:generation-lock:save", async (value) => {
+  let protectionUpdate = Promise.resolve();
+  handle("career:generation-lock:save", async (value, selection) => {
     const enabled = z.boolean().parse(value);
-    if (!enabled && batch.running() && batch.contentProtectionProfiles().length)
-      throw new Error("Wait for document content syncing to finish before removing sheet protection.");
-    repo.saveConfig({ ...repo.config(), lockSheetsDuringGeneration: enabled });
-    if (enabled) { for (const id of new Set([...batch.protectionProfiles(), ...[...directGenerations].map(key => key.split(":")[0])])) await protections.acquire(id); }
-    else {
-      try { await protections.releaseAll(); } catch (error) {
-        repo.saveConfig({ ...repo.config(), lockSheetsDuringGeneration: true });
-        throw error;
+    const selectedIds = selection === undefined ? undefined : [...new Set(z.array(uuid).nonempty().parse(selection))];
+    const update = protectionUpdate.then(async () => {
+      const overrides = repo.config().generationProtectionByProfile ?? {};
+      const profiles = selectedIds?.map(id => repo.profile(id)) ??
+        repo.profiles().filter(profile => overrides[profile.id] === undefined);
+      if (selectedIds) {
+        for (const profile of profiles) overrides[profile.id] = enabled;
+        repo.saveConfig({ generationProtectionByProfile: overrides });
+      } else {
+        repo.saveConfig({ lockSheetsDuringGeneration: enabled });
       }
-    }
+      const errors: string[] = [];
+      for (const profile of profiles) {
+        const active = [...batch.protectionProfiles(), ...[...directGenerations].map(key => key.split(":")[0])];
+        try {
+          if (enabled && active.includes(profile.id)) {
+            await protections.acquire(profile.id);
+          } else if (!enabled && profile.sheetId) {
+            const retaining = [
+              ...batch.contentProtectionProfiles(),
+              ...active.filter(id => repo.generationProtectionEnabled(id)),
+            ];
+            if (!retaining.some(id => repo.profile(id).sheetId === profile.sheetId))
+              await protections.release(profile.id);
+          }
+        } catch (error) {
+          errors.push((error as Error).message);
+        }
+      }
+      if (errors.length) throw new Error("Preference saved. " + errors.join(" "));
+    });
+    protectionUpdate = update.catch(() => {});
+    await update;
     return enabled;
   });
   handle("career:config", (input) => {
