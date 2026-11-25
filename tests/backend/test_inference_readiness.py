@@ -7,6 +7,27 @@ from backend.runtime.inference_watchdog import InferenceWatchdog
 from backend.storage.library import inventory, prepare
 
 class InferenceReadinessTests(unittest.TestCase):
+    def test_inventory_finds_turbo_cache_without_importing_the_inference_runtime(self):
+        import builtins
+        original_import = builtins.__import__
+
+        def local_import(name, *args, **kwargs):
+            if name.split('.')[0] in {'faster_whisper', 'numpy', 'ctranslate2', 'torch'}:
+                self.fail(f'Inventory tried to load inference library {name}')
+            return original_import(name, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / 'models' / 'models--mobiuslabsgmbh--faster-whisper-large-v3-turbo' / 'snapshots' / 'fixture'
+            cache.mkdir(parents=True)
+            for file in ('model.bin', 'config.json', 'tokenizer.json'):
+                (cache / file).write_bytes(b'fixture')
+            with patch('builtins.__import__', side_effect=local_import), patch('backend.storage.support.silero_ready', return_value=True):
+                catalog = {model['id']: model for model in inventory(root, {'align': False})}
+            self.assertTrue(catalog['transcription:large-v3-turbo']['installed'])
+            self.assertTrue(catalog['transcription:turbo']['installed'])
+            self.assertFalse(catalog['transcription:large-v3']['installed'])
+
     def test_heartbeat_is_not_a_progress_checkpoint_and_auto_gpu_stall_retries_cpu(self):
         clock=[0]
         watch=InferenceWatchdog({'device':'auto'},now=lambda:clock[0])

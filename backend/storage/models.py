@@ -4,12 +4,32 @@ from pathlib import Path
 
 SIZES = {'tiny': '75 MB', 'base': '145 MB', 'small': '480 MB', 'medium': '1.5 GB', 'large-v2': '3.1 GB', 'large-v3': '3.1 GB', 'large-v3-turbo': '1.6 GB'}
 
+# Keep in sync with the pinned faster-whisper model catalog. Importing its
+# package just for these names initializes NumPy on the inventory thread.
+REPOSITORIES = {
+    'tiny.en': 'Systran/faster-whisper-tiny.en',
+    'tiny': 'Systran/faster-whisper-tiny',
+    'base.en': 'Systran/faster-whisper-base.en',
+    'base': 'Systran/faster-whisper-base',
+    'small.en': 'Systran/faster-whisper-small.en',
+    'small': 'Systran/faster-whisper-small',
+    'medium.en': 'Systran/faster-whisper-medium.en',
+    'medium': 'Systran/faster-whisper-medium',
+    'large-v1': 'Systran/faster-whisper-large-v1',
+    'large-v2': 'Systran/faster-whisper-large-v2',
+    'large-v3': 'Systran/faster-whisper-large-v3',
+    'large': 'Systran/faster-whisper-large-v3',
+    'distil-large-v2': 'Systran/faster-distil-whisper-large-v2',
+    'distil-medium.en': 'Systran/faster-distil-whisper-medium.en',
+    'distil-small.en': 'Systran/faster-distil-whisper-small.en',
+    'distil-large-v3': 'Systran/faster-distil-whisper-large-v3',
+    'distil-large-v3.5': 'distil-whisper/distil-large-v3.5-ct2',
+    'large-v3-turbo': 'mobiuslabsgmbh/faster-whisper-large-v3-turbo',
+    'turbo': 'mobiuslabsgmbh/faster-whisper-large-v3-turbo',
+}
+
 def repositories():
-    try:
-        from faster_whisper.utils import _MODELS
-        return _MODELS
-    except ImportError:
-        return {name: f'Systran/faster-whisper-{name}' for name in SIZES}
+    return REPOSITORIES
 
 def model_info(root):
     result = []
