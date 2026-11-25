@@ -19,10 +19,54 @@ import {
   osCipher,
 } from "../../electron/features/career/repository";
 import { NativeCareerSheets } from "../../electron/features/career/nativeSheets";
-import { profileSchema } from "../../shared/career";
+import { profileGenerationSettingsSchema, profileSchema } from "../../shared/career";
 import { defaultProfileFields } from "../../shared/careerProfileFields";
 import { randomUUID } from "node:crypto";
 import { registerCareer } from "../../electron/features/career/register";
+it("saves AI generation settings locally without fetching or writing profile Info", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "local-generation-settings-"));
+  const db = new WorkspaceDatabase(root), repo = new CareerRepository(db);
+  const handlers = new Map<string, Function>();
+  const readInfo = vi.spyOn(NativeCareerSheets.prototype, "readInfo");
+  const writeInfo = vi.spyOn(NativeCareerSheets.prototype, "writeInfo");
+  const syncInfo = vi.spyOn(NativeCareerSheets.prototype, "syncConfiguredInfo");
+  try {
+    const profile = repo.saveProfile(profileSchema.parse({
+      id: randomUUID(), name: "Example", email: "contact@example.com",
+      sheetId: "linked-sheet", fieldDefinitions: defaultProfileFields,
+      status: "Active", createdAt: 1, updatedAt: 1,
+    }));
+    const template = repo.saveTemplate({
+      id: randomUUID(), profileId: profile.id, name: "Example resume",
+      kind: "resume", html: "<p>{{data.summary}}</p>",
+    });
+    registerCareer((key, fn) => handlers.set(key, fn), db, () => null as any);
+    const save = handlers.get("career:profile:generation-settings")!;
+    const settings = profileGenerationSettingsSchema.parse({
+      tailoringPrompt: "Write a concise resume.", tailoringPromptName: "resume.txt",
+      salaryPrompt: "Use the posted salary.", salaryCurrencies: [],
+      defaultResumeTemplate: template.id,
+    });
+    expect(save(profile.id, settings)).toMatchObject(settings);
+    expect(repo.profile(profile.id)).toMatchObject({
+      ...settings, email: profile.email, sheetId: profile.sheetId,
+      fieldDefinitions: profile.fieldDefinitions,
+    });
+    expect(() => save(profile.id, { ...settings, sheetId: "other" })).toThrow();
+    repo.saveProfile({ ...repo.profile(profile.id), status: "Paused" });
+    expect(() => save(profile.id, settings)).toThrow("read-only");
+    expect(readInfo).not.toHaveBeenCalled();
+    expect(writeInfo).not.toHaveBeenCalled();
+    expect(syncInfo).not.toHaveBeenCalled();
+  } finally {
+    readInfo.mockRestore();
+    writeInfo.mockRestore();
+    syncInfo.mockRestore();
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("saves generation protection per profile and retains its legacy default when editing AI settings", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "profile-protection-"));
   const db = new WorkspaceDatabase(root), repo = new CareerRepository(db);

@@ -789,6 +789,9 @@
   gap: 8px;
   margin-top: 16px;
 }
+.career-ai-save-status {
+  margin-inline-start: 12px;
+}
 .career-ai-json {
   position: sticky;
   top: 88px;

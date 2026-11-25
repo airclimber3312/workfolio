@@ -72,6 +72,7 @@ const api: DesktopAPI = {
   careerRemoveProfileDocument: (id, document) =>
     ipcRenderer.invoke("career:profile-documents:remove", id, document),
   careerSaveProfileStatus: (profile, status) => ipcRenderer.invoke("career:profile:status", profile, status),
+  careerSaveProfileGenerationSettings: (profile, settings) => ipcRenderer.invoke("career:profile:generation-settings", profile, settings),
   careerSaveProfile: (profile, privateData) =>
     ipcRenderer.invoke("career:profile:save", profile, privateData),
   careerDeleteProfile: (id) => ipcRenderer.invoke("career:profile:delete", id),

@@ -45,6 +45,7 @@ import { atsModelSchema, type Settings } from "../../../shared/schema";
 import { z } from "zod";
 import {
   profileSchema,
+  profileGenerationSettingsSchema,
   profileStates,
   defaultResumeTypes,
   applyStatuses,
@@ -506,6 +507,12 @@ export function registerCareer(
     if (busy.has(id) || batch.active(id) || batch.generationProfiles().includes(id) || [...directGenerations].some(key => key.startsWith(id + ":")))
       throw new Error("Wait for this profile's operations and generation to finish before changing its status.");
     return repo.saveProfile({ ...repo.profile(id), status });
+  });
+  handle("career:profile:generation-settings", (value, input) => {
+    const id = uuid.parse(value);
+    const settings = profileGenerationSettingsSchema.strict().parse(input);
+    unlocked(id);
+    return repo.saveProfile({ ...repo.profile(id), ...settings });
   });
   handle("career:profile:save", async (value, privateValue) => {
     const secret =

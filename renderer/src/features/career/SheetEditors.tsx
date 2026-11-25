@@ -12,7 +12,7 @@ import {
 } from "../../../../shared/careerJson";
 import { useUnsavedSheet } from "./useUnsavedSheet";
 import { useEffect, useState } from "react";
-import type { CareerProfile, CareerTemplate } from "../../../../shared/career";
+import { profileGenerationSettingsSchema, type CareerProfile, type CareerTemplate } from "../../../../shared/career";
 import type { Perform } from "./SheetSetup";
 type EditorProps = {
   profile: CareerProfile;
@@ -205,12 +205,22 @@ export function SheetBlacklists({
 export function SheetAI({
   profile,
   templates,
-  busy,
+  busy: externalBusy,
   perform,
   refresh,
 }: EditorProps & { templates: CareerTemplate[] }) {
   const [draft, setDraft] = useState(profile),
     [dirty, setDirty] = useState(false);
+  const [workingLabel, setWorkingLabel] = useState("");
+  const busy = externalBusy || !!workingLabel;
+  const performLocal = async (label: string, notice: string, action: () => Promise<void>) => {
+    setWorkingLabel(label);
+    try {
+      await perform(notice, action, "profile:" + profile.id + ":ai:local");
+    } finally {
+      setWorkingLabel("");
+    }
+  };
   useUnsavedSheet(dirty);
   const edit = (next: CareerProfile) => {
     setDraft({...next,aiRequests:next.aiRequests??aiRequestSettings(next)});
@@ -227,7 +237,7 @@ export function SheetAI({
   );
   return (
     <div className="career-ai-layout">
-      <section className="card career-ai-settings">
+      <fieldset className="card career-ai-settings" disabled={busy}>
         <div className="native-section-heading">
           <div>
             <h2>Resume & cover letter generation</h2>
@@ -274,7 +284,8 @@ export function SheetAI({
               <button
                 disabled={busy}
                 onClick={() =>
-                  void perform(
+                  void performLocal(
+                    "Importing HTML template…",
                     "HTML template imported. Review its JSON format alongside and save generation settings.",
                     async () => {
                       const imported = await window.desktop.careerImportHtml(
@@ -340,7 +351,8 @@ export function SheetAI({
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (!file) return;
-                void perform(
+                void performLocal(
+                  "Loading prompt…",
                   "Prompt loaded. Save generation settings to apply it.",
                   async () => {
                     if (!/\.txt$/i.test(file.name) || file.size > 400000)
@@ -388,20 +400,24 @@ export function SheetAI({
           className="primary"
           disabled={busy}
           onClick={() =>
-            void perform("Profile AI settings saved.", async () => {
-              await window.desktop.careerSaveProfile({...draft,aiRequests:draft.aiRequests??aiRequestSettings(draft)});
-              setDirty(false);
+            void performLocal("Saving generation settings…", "Profile AI settings saved.", async () => {
+              const settings = profileGenerationSettingsSchema.parse({
+                ...draft,
+                aiRequests: draft.aiRequests ?? aiRequestSettings(draft),
+              });
+              await window.desktop.careerSaveProfileGenerationSettings(profile.id, settings);
               await refresh();
+              setDirty(false);
             })
           }
         >
           Save generation settings
         </button>
+        {workingLabel && <span className="career-ai-save-status muted" role="status">{workingLabel}</span>}
         <p className="muted">
-          Provider credentials are in Settings under AI. A failed save can be retried
-          using the saved generated version.
+          These settings are saved in Workfolio. Provider credentials are in Settings under AI.
         </p>
-      </section>
+      </fieldset>
       <aside
         className="card career-json-format career-ai-json"
         aria-label="Accepted AI response format"

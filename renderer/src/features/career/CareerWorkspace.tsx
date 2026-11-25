@@ -496,7 +496,11 @@ export function CareerWorkspace({
                   ? "Loading tab..."
                   : loading || "Saving changes..."}
               </strong>
-              <p>This sheet is busy. You can view another tab or profile.</p>
+              {mode === "profile" && section === "ai" ? (
+                <p>Opening this profile’s generation settings.</p>
+              ) : (
+                <p>This sheet is busy. You can view another tab or profile.</p>
+              )}
             </div>
           </div>
         )}

@@ -9,6 +9,19 @@ import { z } from "zod";
 const text = z.string().max(10000),
   short = z.string().trim().max(500),
   linkText = z.string().max(50000);
+const templateSelection = z.union([z.literal(""), z.string().uuid()]).default("");
+export const profileGenerationSettingsSchema = z.object({
+  aiRequests: aiRequestsSchema.optional(),
+  salaryCurrencies: z.array(z.string().regex(/^[A-Z]{3}$/)).max(100).optional(),
+  generationModel: short.default(""),
+  salaryModel: short.default(""),
+  tailoringPrompt: z.string().max(100000).default(""),
+  salaryPrompt: z.string().max(100000).default(defaultSalaryPrompt),
+  tailoringPromptName: short.default(""),
+  salaryPromptName: short.default(""),
+  defaultResumeTemplate: templateSelection,
+  defaultCoverTemplate: templateSelection,
+});
 const dateValue = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -159,8 +172,7 @@ export const profileSchema = z.preprocess((value)=>{
   identitySyncVersion: z.literal(1).default(1),
   fieldDefinitions: profileFieldsSchema.optional(),
   extraFields: extraFieldValuesSchema.default({}),
-  aiRequests: aiRequestsSchema.optional(),
-  salaryCurrencies: z.array(z.string().regex(/^[A-Z]{3}$/)).max(100).optional(),
+  ...profileGenerationSettingsSchema.shape,
   templateFields: z
     .array(templateFieldSchema)
     .max(200)
@@ -197,16 +209,10 @@ export const profileSchema = z.preprocess((value)=>{
     .array(short)
     .max(500)
     .default([...applyStatuses]),
-  generationModel: short.default(""),
-  salaryModel: short.default(""),
   bidPrompt: z.string().max(100000).default(""),
   bidProofFolder: z.string().max(4000).default(""),
   bidProofTemplate: z.string().trim().min(1).max(120).default("{month}-{date}"),
   autoWorkflowAfterCopy: z.boolean().default(false),
-  tailoringPrompt: z.string().max(100000).default(""),
-  salaryPrompt: z.string().max(100000).default(defaultSalaryPrompt),
-  tailoringPromptName: short.default(""),
-  salaryPromptName: short.default(""),
   id: z.string().uuid(),
   label: short.default(""),
   name: short.min(1),
@@ -294,10 +300,6 @@ export const profileSchema = z.preprocess((value)=>{
     .max(1000)
     .default([]),
   globalBlacklist: z.array(short.min(1)).max(5000).default([]),
-  defaultResumeTemplate: z
-    .union([z.literal(""), z.string().uuid()])
-    .default(""),
-  defaultCoverTemplate: z.union([z.literal(""), z.string().uuid()]).default(""),
   blacklist: z
     .array(
       z.object({
@@ -656,6 +658,7 @@ export interface CareerAPI {
     profile: CareerProfile,
     privateData?: PrivateProfile,
   ): Promise<CareerProfile>;
+  careerSaveProfileGenerationSettings(profile: string, settings: z.infer<typeof profileGenerationSettingsSchema>): Promise<CareerProfile>;
   careerDeleteProfile(profile: string): Promise<boolean>;
   careerConfig(value: {
     model: string;
