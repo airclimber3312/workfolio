@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { CareerProfile, CareerTemplate } from "../../../../shared/career";
-import { selectedProfileTemplates } from "../../../../shared/careerJson";
+import type { CareerProfile } from "../../../../shared/career";
 import {
   notificationEvents, notificationEventLabels, notificationProviders, notificationProviderLabels,
   notificationFieldGroups, renderCareerNotification,
@@ -14,7 +13,7 @@ const setupLinks = {
   pumble: "https://pumble.com/help/integrations/add-pumble-apps/incoming-webhooks-for-pumble/",
 };
 
-export function ProfileNotifications({ profile, templates }: { profile: CareerProfile; templates: CareerTemplate[] }) {
+export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const [saved, setSaved] = useState<CareerNotificationSettings>();
   const [rules, setRules] = useState<CareerNotifications>();
   const [credentials, setCredentials] = useState<CredentialEdits>({});
@@ -24,8 +23,8 @@ export function ProfileNotifications({ profile, templates }: { profile: CareerPr
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const fieldGroups = useMemo(() => expanded
-    ? notificationFieldGroups(profile, selectedProfileTemplates(profile, templates), expanded)
-    : [], [expanded, profile, templates]);
+    ? notificationFieldGroups(profile, expanded)
+    : [], [expanded, profile]);
   const dirty = !!saved && (JSON.stringify(rules) !== JSON.stringify(saved.rules) || Object.values(credentials).some(value => value !== undefined));
   useUnsavedSheet(dirty, "Discard unsaved notification settings?");
 
@@ -144,7 +143,7 @@ export function ProfileNotifications({ profile, templates }: { profile: CareerPr
               {group.fields.map(field => <option key={field.key} value={field.key}>{field.label} ({"{{" + field.key + "}}"})</option>)}
             </optgroup>)}
           </select></label>
-          <p className="muted">{event === "profile" ? "Uses profile fields selected in AI & templates that sync to Info." : "Uses inputs selected in AI & templates and fields from this profile’s document templates. Job and document values use the first job in a batch."}</p>
+          <p className="muted">{event === "profile" ? "Uses selected Info fields and this profile’s Template fields." : "Uses saved inputs and values from this profile’s Template fields. Job values use the first job in a batch."}</p>
           <strong>Example preview</strong>
           <pre>{sample(event) || "No message text"}</pre>
         </div>}

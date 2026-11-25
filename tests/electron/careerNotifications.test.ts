@@ -103,35 +103,35 @@ it("skips an automatic message if the destination is disconnected before it can 
   expect(request).not.toHaveBeenCalled();
 });
 
-it("offers actual prompt inputs and template fields and resolves them in a delivered message", async () => {
+it("offers and delivers static template fields and inputs without generated output", async () => {
   const { repo, service, request } = fixture();
   const base = { ...blankProfile(), name: "Example Candidate", city: "Portland", templateFields: [{ key: "tagline", value: "Data engineer" }] };
   const settings = aiRequestSettings(base);
   const profile = repo.saveProfile({
     ...base,
-    aiRequests: { ...settings, documents: { ...settings.documents, inputs: ["job.title", "profile.ssn", "template.tagline"] } },
+    aiRequests: { ...settings, documents: { ...settings.documents, inputs: ["job.title", "job.salaryMin", "profile.ssn", "template.tagline"] } },
   });
-  const templates = {
-    resume: "<h1>{{data.fullName}}</h1><p>{{data.tagline}}</p>{{#each data.highlights}}{{this}}{{/each}}",
-    cover: "<h1>{{data.fullName}}</h1><p>{{data.coverIntro}}</p>",
-  };
-  const fields = notificationFieldGroups(profile, templates, "documents").flatMap(group => group.fields.map(field => field.key));
-  expect(fields).toEqual(["profile.name", "job.title", "template.tagline", "data.fullName", "data.tagline", "data.highlights", "data.coverIntro"]);
-  expect(notificationFieldGroups(profile, templates, "profile").flatMap(group => group.fields.map(field => field.key))).toEqual(["profile.name"]);
-  const job = applicationSchema.parse({ id: randomUUID(), profileId: profile.id, title: "Platform Engineer", company: "Example", url: "https://example.com/job", date: "2026-11-25", createdAt: 1, updatedAt: 1 });
+  const groups = notificationFieldGroups(profile, "documents");
+  expect(groups.find(group => group.label === "Template fields")?.fields.map(field => field.key))
+    .toEqual(expect.arrayContaining(["data.fullName", "data.tagline", "data.jobTitle"]));
+  const fields = groups.flatMap(group => group.fields.map(field => field.key));
+  expect(fields).not.toContain("data.techStack");
+  expect(fields).not.toContain("job.salaryMin");
+  const info = notificationFieldValues(profile, "profile");
+  expect(info["data.tagline"]).toBe("Data engineer");
+  expect(info).not.toHaveProperty(["data.jobTitle"]);
+  const job = applicationSchema.parse({ id: randomUUID(), profileId: profile.id, title: "Platform Engineer", company: "Example", url: "https://example.com/job", date: "2026-11-25", salaryMin: 120000, createdAt: 1, updatedAt: 1 });
   service.save(profile.id, { slack: { enabled: true, documents: {
     enabled: true,
-    message: "{{job.title}} / {{data.fullName}} / {{template.tagline}} / {{data.highlights}} / {{data.coverIntro}} / {{profile.ssn}} / {{job.company}}",
+    message: "{{job.title}} / {{data.fullName}} / {{template.tagline}} / {{data.jobTitle}}\n{{data.techStack}}{{data.highlights}}{{data.coverIntro}}{{profile.ssn}}{{job.salaryMin}}{{job.company}}",
   } } }, { slack });
   service.publish(profile.id, "documents", "Documents saved", () => ({
     jobs: [job],
-    variables: notificationFieldValues(profile, templates, "documents", job, {
-      fullName: "Generated name ignored", highlights: ["Built a pipeline", "Improved uptime"], coverIntro: "Dear hiring team",
-    }),
+    variables: notificationFieldValues(profile, "documents", job),
   }));
   await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
   expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toBe(
-    "Platform Engineer / Example Candidate / Data engineer / Built a pipeline\nImproved uptime / Dear hiring team /  /",
+    "Platform Engineer / Example Candidate / Data engineer / Platform Engineer",
   );
 });
 

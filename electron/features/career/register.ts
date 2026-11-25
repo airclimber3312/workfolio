@@ -146,12 +146,12 @@ export function registerCareer(
   registerHandle("career:notifications", value => notifications.read(uuid.parse(value)));
   registerHandle("career:notifications:save", (value, rules, credentials) => notifications.save(uuid.parse(value), rules, credentials));
   registerHandle("career:notifications:test", (value, provider) => notifications.test(uuid.parse(value), provider));
-  const syncedDocumentVariables = (id: string, job: CareerApplication, document = repo.latestApplicationDocument(id, job.id)) => {
+  const syncedDocumentVariables = (id: string, job: CareerApplication, model?: string) => {
     const profile = repo.profile(id);
     const templates = repo.templates(id);
     return {
-      ...notificationDocumentVariables(profile, templates, document?.model || profile.generationModel || repo.config().model),
-      ...notificationFieldValues(profile, selectedProfileTemplates(profile, templates), "sheet", job, document?.result.data),
+      ...notificationDocumentVariables(profile, templates, model || profile.generationModel || repo.config().model),
+      ...notificationFieldValues(profile, "sheet", job),
     };
   };
   const writeChannels = new Set([
@@ -1107,7 +1107,7 @@ export function registerCareer(
     if (!deferSync)
       notifications.publish(p.id, "sheet", "Resume and cover letter links", () => {
         const job = repo.application(p.id, d.applicationId);
-        return { jobs: [job], variables: syncedDocumentVariables(p.id, job, saved) };
+        return { jobs: [job], variables: syncedDocumentVariables(p.id, job, saved.model) };
       });
     return {
       resumeUrl: saved.resumeDriveId
@@ -1220,7 +1220,7 @@ export function registerCareer(
         });
         const variables = () => ({
           ...notificationDocumentVariables(p, templates, model),
-          ...notificationFieldValues(p, { resume, cover }, "documents", a, result.data),
+          ...notificationFieldValues(p, "documents", a),
         });
         if (manageStatus) notifications.publish(id, "documents", "Generated documents saved in Workfolio", () => ({ jobs: [a], variables: variables() }));
         else {
@@ -1635,7 +1635,7 @@ export function registerCareer(
             return {
               jobs,
               variables: kind === "tailor" ? syncedDocumentVariables(id, jobs[0]) :
-                notificationFieldValues(repo.profile(id), {}, "sheet", jobs[0], undefined, "salary"),
+                notificationFieldValues(repo.profile(id), "sheet", jobs[0], "salary"),
             };
           });
         }

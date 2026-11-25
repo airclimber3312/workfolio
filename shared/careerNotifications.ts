@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { CareerApplication, CareerProfile, GeneratedCareer } from "./career";
+import type { CareerApplication, CareerProfile } from "./career";
 import { aiInputCatalog, aiRequestSettings, selectedAiInputs } from "./careerAIRequest";
 import { getProfileFields, profileFieldValue } from "./careerProfileFields";
-import { profileTemplateValues, templateDataKeys, validTemplateKey } from "./careerTemplateData";
+import { localTemplateKeys, profileTemplateValues, validTemplateKey } from "./careerTemplateData";
 
 export const notificationProviders = ["slack", "pumble"] as const;
 export type NotificationProvider = typeof notificationProviders[number];
@@ -42,58 +42,62 @@ export type CareerNotificationSettings = {
   connected: Record<NotificationProvider, boolean>;
 };
 export type NotificationVariables = Record<string, string | undefined>;
-type DocumentTemplates = { resume?: string; cover?: string };
 type RequestKind = "documents" | "salary";
 
 function promptFields(profile: CareerProfile, kinds: RequestKind[]) {
   const settings = aiRequestSettings(profile);
   const inputs = new Set(kinds.flatMap(kind => settings[kind].inputs));
-  return aiInputCatalog(profile).filter(field => !field.private && inputs.has(field.key));
+  return aiInputCatalog(profile).filter(field => !field.private &&
+    !field.key.startsWith("job.salary") && inputs.has(field.key));
 }
 
-export function notificationFieldGroups(profile: CareerProfile, templates: DocumentTemplates, event: NotificationEvent) {
-  const prompt = promptFields(profile, event === "sheet" ? ["documents", "salary"] : ["documents"]);
+function staticTemplateFields(profile: CareerProfile, event: NotificationEvent) {
+  return [...localTemplateKeys(profile)].filter(key => validTemplateKey(key) &&
+    (event !== "profile" || !["date", "company", "jobTitle"].includes(key) ||
+      profile.templateFields.some(field => field.key === key)));
+}
+
+function notificationInfoFields(profile: CareerProfile) {
+  const selected = new Set(promptFields(profile, ["documents"]).map(field => field.key));
+  return getProfileFields(profile).filter(field => field.key !== "name" && field.sync && selected.has("profile." + field.key));
+}
+
+export function notificationFieldGroups(profile: CareerProfile, event: NotificationEvent) {
+  const templateFields = {
+    label: "Template fields",
+    fields: staticTemplateFields(profile, event).map(key => ({ key: "data." + key, label: key })),
+  };
   if (event === "profile") {
-    const selected = new Set(prompt.map(field => field.key));
     return [{ label: "Profile Info", fields: [
       { key: "profile.name", label: "Full name" },
-      ...getProfileFields(profile).filter(field => field.key !== "name" && field.sync && !field.private &&
-        field.source !== "private" && selected.has("profile." + field.key))
+      ...notificationInfoFields(profile)
         .map(field => ({ key: "profile." + field.key, label: field.label })),
-    ] }];
+    ] }, templateFields];
   }
-  const resume = templateDataKeys(templates.resume || "").filter(validTemplateKey);
-  const cover = templateDataKeys(templates.cover || "").filter(validTemplateKey);
-  const shared = resume.filter(key => cover.includes(key));
-  const fields = (keys: string[]) => keys.map(key => ({ key: "data." + key, label: key }));
+  const prompt = promptFields(profile, event === "sheet" ? ["documents", "salary"] : ["documents"]);
   return [
     { label: "AI prompt inputs", fields: [
       { key: "profile.name", label: "Full name" },
       ...prompt.filter(field => field.key !== "profile.name"),
     ] },
-    { label: "Resume & cover letter", fields: fields(shared) },
-    { label: "Resume template", fields: fields(resume.filter(key => !shared.includes(key))) },
-    { label: "Cover letter template", fields: fields(cover.filter(key => !shared.includes(key))) },
-  ].filter(group => group.fields.length);
+    templateFields,
+  ];
 }
 
-function variableText(value: unknown, list = false) {
+function variableText(value: unknown) {
   if (typeof value === "string") return value;
   if (value == null) return "";
-  return list && Array.isArray(value) ? value.join("\n") : JSON.stringify(value);
+  return JSON.stringify(value);
 }
 
 export function notificationFieldValues(
-  profile: CareerProfile, templates: DocumentTemplates, event: NotificationEvent,
-  job?: CareerApplication, generated?: GeneratedCareer["data"], kind: RequestKind = "documents",
+  profile: CareerProfile, event: NotificationEvent,
+  job?: CareerApplication, kind: RequestKind = "documents",
 ): NotificationVariables {
   const values: NotificationVariables = { "profile.name": profile.name };
   if (event === "profile") {
-    const allowed = new Set(notificationFieldGroups(profile, {}, event).flatMap(group => group.fields.map(field => field.key)));
-    for (const field of getProfileFields(profile)) {
-      const key = "profile." + field.key;
-      if (key !== "profile.name" && allowed.has(key)) values[key] = variableText(profileFieldValue(profile, undefined, field));
-    }
+    for (const field of notificationInfoFields(profile))
+      values["profile." + field.key] = variableText(profileFieldValue(profile, undefined, field));
   }
   if (job) {
     const inputs = selectedAiInputs(profile, job, kind);
@@ -101,13 +105,10 @@ export function notificationFieldValues(
       const [group, key] = field.key.split(".");
       if (field.key !== "profile.name") values[field.key] = variableText(inputs[group]?.[key]);
     }
-    if (kind === "documents") {
-      const local = profileTemplateValues(profile, { date: job.date, company: job.company, jobTitle: job.title });
-      for (const key of templateDataKeys((templates.resume || "") + "\n" + (templates.cover || "")).filter(validTemplateKey)) {
-        const value = Object.hasOwn(local, key) ? local[key] : generated && Object.hasOwn(generated, key) ? generated[key] : undefined;
-        values["data." + key] = variableText(value, true);
-      }
-    }
+  }
+  if (job || event === "profile") {
+    const local = profileTemplateValues(profile, job && { date: job.date, company: job.company, jobTitle: job.title });
+    for (const key of staticTemplateFields(profile, event)) values["data." + key] = local[key] ?? "";
   }
   return values;
 }
