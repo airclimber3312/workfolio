@@ -3529,6 +3529,46 @@ export class NativeCareerSheets {
     await this.refreshBlacklistFormatting(id);
   }
 
+  async removeWorkflowRed(id: string, ids: string[], progress?: (stage: string) => void) {
+    const selected = new Set(ids);
+    const targets = this.applications(id, true).filter(app => selected.has(app.id));
+    if (!targets.length) return 0;
+    const remove = () => this.remove(id, ids, true, progress);
+    if (!this.contexts.has(id) || targets.some(app => app.excluded || !app.sheetTab || app.sheetRow < 2))
+      return remove();
+
+    // Workflow preparation just refreshed these jobs. Check their known rows
+    // after the formatting delay before building a tab-wide deletion index.
+    for (const title of new Set(targets.map(app => app.sheetTab))) {
+      const jobs = targets.filter(app => app.sheetTab === title).sort((a, b) => a.sheetRow - b.sheetRow);
+      const spans: { start: number; end: number }[] = [];
+      for (const { sheetRow } of jobs) {
+        const last = spans.at(-1);
+        if (last && sheetRow - last.end <= 32 && sheetRow - last.start < 128)
+          last.end = sheetRow;
+        else spans.push({ start: sheetRow, end: sheetRow });
+      }
+      const links = new Map<number, Map<number, string>>();
+      const identities = new Map<number, string[]>();
+      const red = new Set<number>();
+      for (let i = 0; i < spans.length; i += 16) {
+        const batch = spans.slice(i, i + 16);
+        const marked = await this.redBlock(id, title, batch[0].start, batch.at(-1)!.end, links, batch, identities);
+        for (const row of marked) red.add(row);
+      }
+      if (jobs.some(app => {
+        const values = identities.get(app.sheetRow) || [];
+        return red.has(app.sheetRow) ||
+          linkDate(values[0] || "") !== app.date ||
+          (values[1]?.trim() || "Untitled job") !== app.title.trim() ||
+          (values[2]?.trim() || "To review") !== app.company.trim() ||
+          normalizedJobUrl(links.get(app.sheetRow)?.get(4) || values[3] || "") !== normalizedJobUrl(app.url);
+      })) return remove();
+    }
+    this.trace(id, `workflow red cleanup: checked ${targets.length} scoped rows; no red markers or row changes; skipped tab-wide scan`);
+    return 0;
+  }
+
   async remove(
     id: string,
     ids: string[],

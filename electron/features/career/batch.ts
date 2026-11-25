@@ -898,12 +898,6 @@ export function registerCareerBatch(
                                 )
                                 .map((action) => ({ app, action })),
                             );
-                          if (t.fillDocumentContents) {
-                            for (const app of fresh.filter(app => app.processingStatus !== "Not Valid")) {
-                              if (!planned.some(item => item.app.id === app.id && item.action === "tailor"))
-                                tasks.push({ id: randomUUID(), profileId: t.profileId, applicationId: app.id, action: "contents", aggressive: t.aggressive, state: "Queued", error: "" });
-                            }
-                          }
                           if(t.evaluateAts) {
                             for(const app of fresh) {
                               if(app.processingStatus==="Not Valid"||planned.some(item=>item.app.id===app.id&&item.action==="tailor")||!ops.hasAtsCandidate?.(t.profileId,app.id))continue;

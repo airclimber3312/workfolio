@@ -47,7 +47,7 @@ it.each([
       generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); } });
     handlers.get("career:batch:start")!(action, [p.id], [app.id], { fillDocumentContents: fill, onlyMissingOrFailed: true });
     await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
-    expect(contents).toHaveBeenCalledTimes(action === "contents" || fill ? 1 : 0);
+    expect(contents).toHaveBeenCalledTimes(action === "contents" || (fill && !complete) ? 1 : 0);
     expect(generate).toHaveBeenCalledTimes(action === "workflow" && !complete ? 1 : 0);
     expect(handlers.get("career:batch:snapshot")!().tasks.every((t: any) => t.state === "Done")).toBe(true);
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
@@ -161,10 +161,11 @@ it.each([false, true])("leaves completed jobs' generation status and last run un
     const generate = vi.fn(async (_id: string, _key: string) => ({})), salary = vi.fn(async (_id: string, _key: string) => {});
     const statuses = vi.fn(async (_id: string, apps: typeof old[]) => { expect(apps.every(app => app.id !== old.id)).toBe(true); });
     const contents = vi.fn(async () => {});
+    const results = vi.fn(async (_id: string, _kind: string, _keys: string[], _contentKeys?: string[]) => {});
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
       unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary, sync: async () => {},
       generationStatuses: statuses, fillDocumentContents: contents,
-      generationResults: async () => {},
+      generationResults: results,
     });
     const imported = await handlers.get("career:batch:import")!([p.id], "Job Title\tCompany Name\tApplication Link\nAdditional job\tAdditional company\thttps://example.com/additional", "", old.date);
     expect(imported.applications).toHaveLength(1);
@@ -173,6 +174,8 @@ it.each([false, true])("leaves completed jobs' generation status and last run un
     await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
     expect(generate).toHaveBeenCalledTimes(1); expect(generate.mock.calls[0][1]).toBe(added);
     expect(salary).toHaveBeenCalledTimes(1); expect(salary.mock.calls[0][1]).toBe(added);
+    expect(results).toHaveBeenCalledWith(p.id, "tailor", [added], [added]);
+    expect(contents).not.toHaveBeenCalled();
     expect(repo.application(p.id, old.id)).toMatchObject({ processingStatus: "Done", lastRunAt: 1234 });
     expect(statuses).toHaveBeenCalled();
     expect(handlers.get("career:batch:snapshot")!().tasks.filter((task: any) => history.some(item => item.id === task.id))).toHaveLength(3);

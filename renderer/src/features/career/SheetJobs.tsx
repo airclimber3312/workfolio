@@ -613,7 +613,7 @@ export function SheetJobs({
             <label className="native-check">
               <input type="checkbox" disabled={!jobOptions.ready} checked={fillDocumentContents}
                 onChange={e => jobOptions.update("fillDocumentContents", e.target.checked)} />
-              Copy generated document text to Sheets during workflow
+              Copy newly generated document text to Sheets
             </label>
             <label className="native-check">
               <input type="checkbox" disabled={!jobOptions.ready} checked={evaluateAts}

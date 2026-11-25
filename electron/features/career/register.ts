@@ -1609,7 +1609,7 @@ export function registerCareer(
     remove: (id, apps) => sheets.remove(id, apps),
     sync: (id) => sheets.pull(id),
     syncDate: (id, date) => sheets.syncDate(id, date),
-    removeRed: (id, ids, progress) => sheets.remove(id, ids, true, progress),
+    removeRed: (id, ids, progress) => sheets.removeWorkflowRed(id, ids, progress),
     prepared: async (id, app) => {
       await sheets.updateApplications(id, [app], [2, 3, 5, 6, 7, 13, 14]);
     },

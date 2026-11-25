@@ -3011,6 +3011,45 @@ it("removes a selected row whose application-link cell turns red after the date 
   );
 });
 
+it("checks only the freshly synced workflow rows when none are red", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find(a => a.company === "Two")!;
+  expect(app.excluded).toBe(false);
+  f.request.mockClear();
+  await expect(f.service.removeWorkflowRed(f.p.id, [app.id])).resolves.toBe(0);
+  const tab = f.names[2].replaceAll("'", "''");
+  expect(f.request.mock.calls.map(([, url]) => new URL(url).searchParams.getAll("ranges"))).toEqual([
+    [`'${tab}'!A${app.sheetRow}:E${app.sheetRow}`, `'${tab}'!K${app.sheetRow}:L${app.sheetRow}`],
+  ]);
+});
+
+it("uses verified deletion if a workflow row becomes red after the date refresh", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const app = f.service.applications(f.p.id).find(a => a.company === "Two")!;
+  expect(app.excluded).toBe(false);
+  f.transport.files["native-sheet"].red[f.names[2]].add(app.sheetRow);
+  await expect(f.service.removeWorkflowRed(f.p.id, [app.id])).resolves.toBe(1);
+  expect(f.service.applications(f.p.id).some(a => a.id === app.id)).toBe(false);
+});
+
+it("locates a moved workflow job before acting on a red marker at its old position", async () => {
+  const f = fixture();
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const apps = f.service.applications(f.p.id);
+  const one = apps.find(a => a.company === "One")!;
+  const two = apps.find(a => a.company === "Two")!;
+  const rows = f.tables[f.names[2]];
+  [rows[one.sheetRow - 1], rows[two.sheetRow - 1]] = [rows[two.sheetRow - 1], rows[one.sheetRow - 1]];
+  const red = f.transport.files["native-sheet"].red[f.names[2]];
+  red.delete(one.sheetRow);
+  red.add(two.sheetRow);
+  await expect(f.service.removeWorkflowRed(f.p.id, [two.id])).resolves.toBe(0);
+  expect(f.repo.application(f.p.id, two.id).sheetRow).toBe(one.sheetRow);
+  expect(rows[two.sheetRow - 1][3]).toBe("One");
+});
+
 it("does not reject red cleanup for an unrelated revision change when current identities and formatting still match", async () => {
   const f = fixture();
   await f.service.syncDate(f.p.id, "2026-10-24");
