@@ -70,7 +70,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   return <section className="card career-notifications">
     <h3>Notifications</h3>
     <p className="muted">Send updates from this profile to Slack, Pumble, or both. Each incoming webhook points to a channel. Batch updates summarize the profile’s jobs.</p>
-    <nav className="native-profile-tabs" aria-label="Messaging providers">
+    <nav className="career-notification-providers" aria-label="Messaging providers">
       {notificationProviders.map(item => <button key={item} type="button" aria-pressed={item === provider}
         className={item === provider ? "active" : ""} onClick={() => { selectProvider(item); setExpanded(null); }}>
         {notificationProviderLabels[item]}
@@ -93,7 +93,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
           }} />
       </label>
       <div className="button-row">
-        <label className="career-notification-check"><input type="checkbox" checked={destination.enabled}
+        <label className="native-check"><input type="checkbox" checked={destination.enabled}
           disabled={busy || (!hasUrl && !destination.enabled)} onChange={event => editDestination({ enabled: event.target.checked })} />Enable {label} delivery</label>
         <button type="button" disabled={busy || !connected || credential !== undefined} onClick={() => void run(async () => {
           await window.desktop.careerTestNotification(profile.id, provider);
@@ -106,30 +106,32 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
         {credential === null && <span className="muted">Save to disconnect.</span>}
       </div>
     </div>
-    {notificationEvents.map(event => <div className="career-notification-event" key={event}>
-      <div className="career-notification-heading">
-        <label className="career-notification-check"><input type="checkbox" checked={destination[event].enabled}
-          disabled={busy} onChange={change => changeRule(event, { enabled: change.target.checked })} />{notificationEventLabels[event]}</label>
-        <button type="button" aria-expanded={expanded === event} onClick={() => setExpanded(expanded === event ? null : event)}>
-          {expanded === event ? "Close editor" : "Edit message"}
-        </button>
-      </div>
-      {expanded === event && <div className="career-notification-editor">
-        <label>Message<textarea aria-label="Message" rows={5} maxLength={10000} value={destination[event].message}
-          disabled={busy} onChange={change => changeRule(event, { message: change.target.value })} /></label>
-        <label>Insert variable<select aria-label="Insert variable" value="" disabled={busy} onChange={change => {
-          if (!change.target.value) return;
-          const message = destination[event].message;
-          changeRule(event, { message: (message + (message && !/\s$/.test(message) ? " " : "") + "{{" + change.target.value + "}}").slice(0, 10000) });
-        }}>
-          <option value="">Choose a variable…</option>
-          {Object.entries(notificationVariables).map(([key, description]) => <option key={key} value={key}>{description} ({"{{" + key + "}}"})</option>)}
-        </select></label>
-        <p className="muted">Variables without a value are left blank. Include prompt text only if you want to share it with the channel.</p>
-        <strong>Example preview</strong>
-        <pre>{sample(event) || "No message text"}</pre>
-      </div>}
-    </div>)}
+    <div className="career-notification-events">
+      {notificationEvents.map(event => <div className="career-notification-event" key={event}>
+        <div className="career-notification-heading">
+          <label className="native-check"><input type="checkbox" checked={destination[event].enabled}
+            disabled={busy} onChange={change => changeRule(event, { enabled: change.target.checked })} />{notificationEventLabels[event]}</label>
+          <button type="button" aria-expanded={expanded === event} onClick={() => setExpanded(expanded === event ? null : event)}>
+            {expanded === event ? "Close editor" : "Edit message"}
+          </button>
+        </div>
+        {expanded === event && <div className="career-notification-editor">
+          <label>Message<textarea aria-label="Message" rows={5} maxLength={10000} value={destination[event].message}
+            disabled={busy} onChange={change => changeRule(event, { message: change.target.value })} /></label>
+          <label>Insert variable<select aria-label="Insert variable" value="" disabled={busy} onChange={change => {
+            if (!change.target.value) return;
+            const message = destination[event].message;
+            changeRule(event, { message: (message + (message && !/\s$/.test(message) ? " " : "") + "{{" + change.target.value + "}}").slice(0, 10000) });
+          }}>
+            <option value="">Choose a variable…</option>
+            {Object.entries(notificationVariables).map(([key, description]) => <option key={key} value={key}>{description} ({"{{" + key + "}}"})</option>)}
+          </select></label>
+          <p className="muted">Variables without a value are left blank. Include prompt text only if you want to share it with the channel.</p>
+          <strong>Example preview</strong>
+          <pre>{sample(event) || "No message text"}</pre>
+        </div>}
+      </div>)}
+    </div>
     <div className="button-row">
       <button type="button" className="primary" disabled={busy || !dirty} onClick={() => void run(async () => {
         const value = await window.desktop.careerSaveNotifications(profile.id, rules, credentials);

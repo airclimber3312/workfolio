@@ -1183,37 +1183,60 @@
 .call-dialog[role=dialog].call-dialog-wide:has(.generated-document-dialog) { width: min(1560px, calc(100vw - 32px)); }
 .career-notifications {
   display: grid;
-  gap: 12px;
-  max-width: 960px;
+  gap: 14px;
+  min-width: 0;
+  max-width: 880px;
 }
-.career-notifications :is(h3, h4, p, pre) { margin: 0; }
+.native-career .career-notifications :is(h3, h4, p, pre) { margin: 0; }
+.career-notifications h3 { font-size: 16px; }
+.career-notifications h4 { font-size: 13px; }
+.career-notification-providers {
+  display: flex;
+  justify-self: start;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--input);
+}
+.career-notification-providers button {
+  border-color: transparent;
+  min-width: 72px;
+}
+.career-notification-providers button.active {
+  background: var(--accent-dark);
+  border-color: transparent;
+  color: var(--accent);
+}
+.career-notification-destination,
+.career-notification-events {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
 .career-notification-destination,
 .career-notification-event {
   display: grid;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: 10px;
+  padding: 10px 14px;
 }
+.career-notification-event + .career-notification-event { border-top: 1px solid var(--border); }
 .career-notification-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
+  gap: 6px 12px;
 }
-.career-notifications label:not(.career-notification-check),
+.career-notifications .button-row { margin-top: 0; }
+.career-notifications button { min-height: 34px; padding-block: 6px; }
+.career-notifications .native-check { color: var(--text); font-weight: 500; }
+.career-notifications .native-check:has(input:disabled) { color: var(--muted); }
 .career-notification-editor {
   display: grid;
-  gap: 6px;
-}
-.career-notification-check {
-  display: inline-flex;
-  align-items: center;
   gap: 8px;
-  color: var(--text);
+  padding: 4px 0 6px;
 }
-.career-notification-editor textarea { resize: vertical; }
+.career-notification-editor select { max-width: 360px; }
 .career-notification-editor pre {
   padding: 10px 12px;
   border: 1px solid var(--border);

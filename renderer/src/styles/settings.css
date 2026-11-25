@@ -1,17 +1,25 @@
+.settings-content,
 .settings-panel-stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
+.settings-content { max-width: 1200px; }
+.settings-panel-stack .card-heading { margin-bottom: 14px; }
+.settings-panel-stack .toggle-row { gap: 10px 18px; }
+.settings-panel-stack .toggle + .toggle,
+.settings-panel-stack .toggle + :is(.form-grid, .settings-model-fields),
+.settings-panel-stack .toggle-row + .form-grid,
+.settings-panel-stack .field + button { margin-top: 12px; }
 .provider-settings h2 {
   margin-bottom: 8px;
 }
 .provider-credential-row {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) auto;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
   align-items: end;
-  margin-top: 20px;
+  margin-top: 12px;
   max-width: 780px;
 }
 .provider-credential-row label {
@@ -22,7 +30,8 @@
 .provider-credential-row .button-row {
   margin: 0;
 }
-.workspace-navigation-settings h3 { margin: 20px 0 8px; }
+.workspace-navigation-settings h3 { margin: 16px 0 6px; }
+.workspace-navigation-settings .form-grid { margin-top: 8px; }
 
 .archive-period-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin: 16px 0 12px; }
 .archive-period-field { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 280px; }
@@ -38,20 +47,43 @@
   border-radius: 12px;
   background: var(--card);
 }
-.settings-sections button.active { background: var(--accent-dark); color: var(--accent); }
-.settings-panel-stack { gap: 14px; }
-.settings-panel-stack .card > label,
-.settings-panel-stack .form-grid > label { display: grid; align-content: start; gap: 7px; font-size: 12px; }
-.settings-panel-stack .card > label { margin-top: 14px; }
+.settings-sections button { border-color: transparent; min-height: 34px; padding-block: 6px; }
+.settings-sections button.active {
+  background: var(--accent-dark);
+  border-color: transparent;
+  color: var(--accent);
+}
+.settings-panel-stack :is(.card, .form-grid) > label:not(.toggle) {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+.settings-panel-stack .card > .field { max-width: 560px; }
+.settings-panel-stack .card > .field:has(> input[type=number]) { max-width: 220px; }
 .settings-panel-stack .card > p { margin: 4px 0 12px; }
 .account-list { max-width: 880px; }
 .account-list strong { overflow-wrap: anywhere; font-size: 13px; }
 .account-list .provider-credential-row { align-items: center; padding: 10px 12px; background: var(--input); border-radius: 9px; }
 
-.settings-panel-stack .form-grid { align-items: start; }
+.settings-panel-stack .form-grid {
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr));
+  gap: 12px 14px;
+}
+.settings-panel-stack .form-grid.two-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.settings-panel-stack .settings-general-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.settings-panel-stack .input-button { align-items: stretch; }
+.settings-panel-stack .input-button input { min-width: 0; }
+.settings-panel-stack :is(input:not([type=checkbox], [type=radio]), select) { min-height: 38px; }
 .settings-model-fields {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(170px, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(155px, 1fr);
   align-items: start;
   gap: 14px;
   max-width: 960px;
@@ -64,8 +96,14 @@
   min-width: 0;
 }
 .settings-model-fields .note-model-picker > small { grid-column: 1 / -1; }
-.settings-model-fields .field { align-self: start; }
-.settings-model-fields input, .settings-model-fields select { min-height: 40px; height: auto; }
-@media (max-width: 900px) {
+.settings-model-fields .field { align-self: start; gap: 6px; }
+.settings-model-fields .field > span { line-height: 1.4; }
+.settings-model-fields > .field:has(> input[type=number]) { max-width: 220px; }
+@media (max-width: 850px) {
   .settings-model-fields { grid-template-columns: 1fr; }
+}
+@media (max-width: 660px) {
+  .settings-panel-stack .form-grid.two-columns,
+  .settings-model-fields .note-model-picker,
+  .provider-credential-row { grid-template-columns: minmax(0, 1fr); }
 }

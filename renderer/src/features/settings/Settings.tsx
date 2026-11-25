@@ -39,7 +39,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
     system: state.system,
   };
   return (
-    <>
+    <div className="settings-content">
       <div className="button-row settings-actions">
         <span className="muted">{state.settingsStatus}</span>
         <button
@@ -88,7 +88,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           Reset defaults
         </button>
       </div>
-      <nav className="native-profile-tabs settings-sections" aria-label="Settings sections">
+      <nav className="settings-sections" aria-label="Settings sections">
         {[
           "General",
           "Recording",
@@ -113,7 +113,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
       <div className="settings-panel-stack" hidden={tab !== "General"}>
         <WorkspaceNavigationSettings pages={pages} shortcuts={shortcuts} onChange={onShortcutsChange}/>
         <Card title="General">
-          <div className="form-grid">
+          <div className="form-grid settings-general-fields">
             <Field label="When closing the window">
               <select
                 value={s.closeBehavior}
@@ -642,6 +642,6 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
           />
         </Card>
       </div>
-    </>
+    </div>
   );
 }
