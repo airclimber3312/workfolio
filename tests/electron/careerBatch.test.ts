@@ -76,18 +76,23 @@ it.each([
     repo.saveConfig({ generationProtectionByProfile: { [p.id]: enabled } });
     const apps = Array.from({ length: 3 }, (_, i) => repo.saveApplication(job(p.id, i)));
     const generated = new Set<string>();
+    const notified = vi.fn();
     const protect = vi.fn(async () => { held = true; });
     const release = vi.fn(async () => { held = false; });
     const contents = vi.fn(async (_id: string, keys: string[]) => {
       expect(held).toBe(enabled);
       expect(new Set(keys)).toEqual(new Set(apps.map(app => app.id)));
-      if (action === "workflow") expect(generated.size).toBe(3);
+      if (action === "workflow") {
+        expect(generated.size).toBe(3);
+        expect(notified).toHaveBeenCalledExactlyOnceWith(p.id, expect.arrayContaining(keys));
+      }
       await gate;
       expect(held).toBe(enabled);
     });
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
       unlocked: () => {}, locked: async (_, fn) => fn(), protectGeneration: protect, releaseProtection: release,
       generate: async (_id, key) => { generated.add(key); return {}; }, salary: async () => {}, sync: async () => {},
+      documentsGenerated: notified,
       fillDocumentContents: contents, reconcile: async () => { expect(held).toBe(enabled); },
       generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); },
     });

@@ -5,6 +5,7 @@ import { aiRequestsSchema } from "./careerAIRequest";
 import { normalizeProfileTimezone } from "./careerTimezones";
 import { normalizeWorkAuthorization } from "./careerIdentity";
 import { z } from "zod";
+import type { CareerNotifications, CareerNotificationSettings, NotificationProvider } from "./careerNotifications";
 
 const text = z.string().max(10000),
   short = z.string().trim().max(500),
@@ -559,6 +560,9 @@ export interface CareerFormattingUpdate {
   updatedAt: number;
 }
 export interface CareerAPI {
+  careerNotifications(profile: string): Promise<CareerNotificationSettings>;
+  careerSaveNotifications(profile: string, rules: CareerNotifications, credentials: Partial<Record<NotificationProvider, string | null>>): Promise<CareerNotificationSettings>;
+  careerTestNotification(profile: string, provider: NotificationProvider): Promise<void>;
   careerInterviewProfiles(): Promise<CareerProfile[]>;
   careerCallCalendar(): Promise<import("./careerCalls").CallCalendarData>;
   careerSaveCalendarBlock(value: import("./careerCalendarBlocks").CalendarBlock): Promise<void>;

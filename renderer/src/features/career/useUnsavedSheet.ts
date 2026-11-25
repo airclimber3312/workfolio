@@ -1,10 +1,10 @@
 import { useEffect } from "react";
 export const leaveSheetEditor = () =>
   window.dispatchEvent(new Event("native-sheet-leave", { cancelable: true }));
-export function useUnsavedSheet(dirty: boolean) {
+export function useUnsavedSheet(dirty: boolean, message = "Discard unsaved Google Sheet edits?") {
   useEffect(() => {
     const leave = (event: Event) => {
-      if (dirty && !window.confirm("Discard unsaved Google Sheet edits?"))
+      if (dirty && !window.confirm(message))
         event.preventDefault();
     };
     const close = (event: BeforeUnloadEvent) => {
@@ -19,5 +19,5 @@ export function useUnsavedSheet(dirty: boolean) {
       window.removeEventListener("native-sheet-leave", leave);
       window.removeEventListener("beforeunload", close);
     };
-  }, [dirty]);
+  }, [dirty, message]);
 }

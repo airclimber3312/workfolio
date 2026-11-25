@@ -157,6 +157,7 @@ export class NativeCareerSheets {
       chunkRows?: number;
       report?: (message: string) => void | Promise<void>;
       debug?: (message: string) => void;
+      infoSynced?: (profile: string, count: number) => void;
     } = {},
   ) {
     this.cache = new CareerSheetCache(repo);
@@ -3338,6 +3339,7 @@ export class NativeCareerSheets {
     }
     await this.write(id, data);
     await this.refreshProfileFields(id, "Info");
+    if (data.length) this.options.infoSynced?.(id, data.length);
   }
   async syncConfiguredInfo(id:string,profile:CareerProfile,secret:PrivateProfile,previous:CareerProfile){
     const context=await this.editorContext(id), title=context.names.Info;
@@ -3359,6 +3361,8 @@ export class NativeCareerSheets {
     await this.write(id,[{range:quotedTab(title)+"!A1:B"+length,values:padded}]);
     if(formulaRows.size)await this.google.request(id,this.url(id)+"/values:batchUpdate","POST",{valueInputOption:"USER_ENTERED",data:[...formulaRows].map(([index,formula])=>({range:quotedTab(title)+"!B"+(index+1),values:[[formula]]}))});
     this.cache.saveEditor(id,this.sheet(id),"Info",rows);
+    const changed = padded.filter((row, i) => !equal(row[0], current[i]?.[0]) || !equal(row[1], current[i]?.[1])).length;
+    if (changed) this.options.infoSynced?.(id, changed);
   }
   async readBlacklist(id: string) {
     const saved = this.cache.editor(id, this.sheet(id), "Blacklist");

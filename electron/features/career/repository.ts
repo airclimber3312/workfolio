@@ -225,9 +225,10 @@ export class CareerRepository {
         .prepare("DELETE FROM career_profiles WHERE id=?")
         .run(id);
       this.removeSecret("google:" + id);
+      for (const secret of this.secretKeys("career-notifications:" + id + ":")) this.removeSecret(secret);
       this.db.connection
-        .prepare("DELETE FROM career_settings WHERE key=?")
-        .run("deleted-jobs:" + id);
+        .prepare("DELETE FROM career_settings WHERE key IN (?,?)")
+        .run("deleted-jobs:" + id, "career-notifications:" + id);
     });
   }
   applications(

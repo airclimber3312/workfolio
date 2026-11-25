@@ -64,6 +64,7 @@ export function registerCareerBatch(
       keys: string[],
       contentKeys?: string[],
     ) => Promise<void>;
+    documentsGenerated?: (id: string, keys: string[]) => void;
     validateDocuments?: (id: string) => void;
     fillDocumentContents?: (id: string, apps: string[]) => Promise<void>;
     hasAtsCandidate?: (id:string,app:string) => boolean;
@@ -482,6 +483,7 @@ export function registerCareerBatch(
       );
       if (!completed.length) return;
       syncingGroups.add(key);
+      if (kind === "tailor") ops.documentsGenerated?.(id, [...new Set(completed.map(task => task.applicationId))]);
       const savedStages = new Map(completed.map((t) => [t.id, t.stage]));
       const savedStates = new Map(completed.map((t) => [t.id, t.state]));
       for (const t of completed) {

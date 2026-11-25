@@ -7,12 +7,14 @@ import {
   templateSchema,
 } from "../../../shared/career";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
+import { careerNotificationsSchema } from "../../../shared/careerNotifications";
 
 const preferenceKeys=['config','choice-catalog','workspace:preferences','common_temporary_blacklist','date-sync:on-change','copy-workflow:batch','url-cleaner:rules','bid-proof:config'] as const;
 export const careerBackupSchema = z.object({
   callCalendar: callCalendarSchema.default({}),
   preferences:z.record(z.string(),z.unknown()).optional(),
   deletedJobs:z.record(z.string().uuid(),z.array(z.string().max(3000)).max(50000)).default({}),
+  notifications: z.record(z.string().uuid(), careerNotificationsSchema).default({}),
   globalBlacklist: z.array(z.string().max(500)).max(5000).default([]),
   profiles: z
     .array(
@@ -47,6 +49,8 @@ export function careerBackup(db: WorkspaceDatabase) {
   return careerBackupSchema.parse({
     preferences,
     callCalendar: calendarBackup(db),
+    notifications: Object.fromEntries(db.connection.prepare("SELECT key,data FROM career_settings WHERE key LIKE 'career-notifications:%'").all()
+      .map(row => [String(row.key).slice("career-notifications:".length), JSON.parse(String(row.data))])),
     deletedJobs:Object.fromEntries(db.connection.prepare("SELECT key,data FROM career_settings WHERE key LIKE 'deleted-jobs:%'").all().filter(row=>db.connection.prepare('SELECT 1 FROM career_profiles WHERE id=?').get(String(row.key).slice('deleted-jobs:'.length))).map(row=>[String(row.key).slice('deleted-jobs:'.length),JSON.parse(String(row.data))])),
     globalBlacklist: JSON.parse(
       String(
@@ -82,7 +86,7 @@ export function restoreCareer(
   )
     throw new Error("Duplicate career IDs in backup.");
   if (
-    Object.keys(value.deletedJobs).some(id=>!profiles.has(id)) ||
+    [...Object.keys(value.deletedJobs), ...Object.keys(value.notifications)].some(id=>!profiles.has(id)) ||
     value.applications.some((a) => !profiles.has(a.profileId)) ||
     value.documents.some(
       (d) => applications.get(d.applicationId) !== d.profileId,
@@ -93,6 +97,9 @@ export function restoreCareer(
   db.connection.exec("DELETE FROM career_profiles;");
   db.connection.prepare("DELETE FROM career_settings WHERE key LIKE 'deleted-jobs:%'").run();
   for(const [id,urls] of Object.entries(value.deletedJobs))db.connection.prepare('INSERT INTO career_settings(key,data) VALUES(?,?)').run('deleted-jobs:'+id,JSON.stringify(urls));
+  db.connection.prepare("DELETE FROM career_settings WHERE key LIKE 'career-notifications:%'").run();
+  const saveNotifications = db.connection.prepare("INSERT INTO career_settings(key,data) VALUES(?,?)");
+  for (const [id, rules] of Object.entries(value.notifications)) saveNotifications.run("career-notifications:" + id, JSON.stringify(rules));
   db.connection
     .prepare(
       "INSERT INTO career_settings(key,data) VALUES('global_blacklist',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",

@@ -1181,3 +1181,44 @@
   justify-content: center;
 }
 .call-dialog[role=dialog].call-dialog-wide:has(.generated-document-dialog) { width: min(1560px, calc(100vw - 32px)); }
+.career-notifications {
+  display: grid;
+  gap: 12px;
+  max-width: 960px;
+}
+.career-notifications :is(h3, h4, p, pre) { margin: 0; }
+.career-notification-destination,
+.career-notification-event {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.career-notification-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.career-notifications label:not(.career-notification-check),
+.career-notification-editor {
+  display: grid;
+  gap: 6px;
+}
+.career-notification-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.career-notification-editor textarea { resize: vertical; }
+.career-notification-editor pre {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--input);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

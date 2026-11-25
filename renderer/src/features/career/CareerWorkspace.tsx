@@ -25,6 +25,7 @@ import { defaultResumeTypes, applyStatuses, profileStates } from "../../../../sh
 import type { DesktopState } from "../../hooks/useDesktop";
 import { SheetSetup, type Perform } from "./SheetSetup";
 import { ProfileEditor } from "./ProfileEditor";
+import { ProfileNotifications } from "./ProfileNotifications";
 import { BatchWorkspace } from "./BatchWorkspace";
 import { profileToday } from "../../../../shared/careerWorkbook";
 import { SheetJobs } from "./SheetJobs";
@@ -39,6 +40,7 @@ const sections = [
   ["profile", "Profile"],
   ["fields", "Template fields"],
   ["ai", "AI & templates"],
+  ["notifications", "Notifications"],
 ];
 export function CareerWorkspace({
   state,
@@ -601,7 +603,7 @@ export function CareerWorkspace({
                     </select>
                 </div>
                 <div className="button-row">
-                  <button
+                  {section !== "notifications" && <button
                     disabled={disabled || (section === "links" && !linksDate)}
                     onClick={syncTab}
                   >
@@ -617,7 +619,7 @@ export function CareerWorkspace({
                           : section === "fields"
                             ? "template fields"
                             : "Info"}
-                  </button>
+                  </button>}
                   <button
                     disabled={disabled || readOnly}
                     title="Write saved common and temporary company lists to this profile's Google Sheet"
@@ -809,6 +811,11 @@ export function CareerWorkspace({
                   refresh={refresh}
                 />
 </RenderErrorBoundary>
+              )}
+              {contentReady && section === "notifications" && (
+                <RenderErrorBoundary key={viewKey} name={viewName}>
+                  <ProfileNotifications key={profile.id} profile={profile} />
+                </RenderErrorBoundary>
               )}
               {contentReady && section === "profile" && (
                 <button
