@@ -699,11 +699,17 @@ it("cancels active requests without including cancelled tasks in Retry failed", 
   }
 });
 
-it.each([undefined, 5, 50])(
-  "uses configured generation concurrency %s (default 30) and drains queued tasks",
-  async (configured) => {
-    const limit = configured ?? 30;
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-fifty-"));
+it.each([
+  ["salary", undefined],
+  ["salary", 5],
+  ["salary", 55],
+  ["salary", Number.MAX_SAFE_INTEGER],
+  ["workflow", 55],
+] as const)(
+  "drains %s tasks using the configured concurrency %s",
+  async (action, configured) => {
+    const limit = Math.min(configured ?? 30, 60);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-concurrency-"));
     const db = new WorkspaceDatabase(root),
       repo = new CareerRepository(db, { seal: (s) => s, open: (s) => s });
     const handlers = new Map<string, Function>();
@@ -736,11 +742,11 @@ it.each([undefined, 5, 50])(
           sync: async () => {},
         },
       );
-      handlers.get("career:batch:start")!("salary", [p.id]);
-      expect(salary).toHaveBeenCalledTimes(limit);
+      handlers.get("career:batch:start")!(action, [p.id]);
+      await vi.waitFor(() => expect(salary).toHaveBeenCalledTimes(limit));
       expect(
         handlers.get("career:batch:snapshot")!().tasks.filter(
-          (t: any) => t.state === "Queued",
+          (t: any) => t.action === "salary" && t.state === "Queued",
         ),
       ).toHaveLength(60 - limit);
       release();

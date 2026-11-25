@@ -2850,17 +2850,18 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.getByRole("checkbox", {name: "Search across all dates", exact: true})).toBeChecked();
     await page.getByRole("navigation").getByRole("button", {name: "Settings", exact: true}).click();
     await page.getByRole("navigation", {name: "Settings sections"}).getByRole("button", {name: "AI", exact: true}).click();
-    const concurrency = page.getByRole("spinbutton", {name: "Concurrent career generation tasks", exact: true});
+    const concurrency = page.getByRole("spinbutton", {name: "Concurrent career tasks", exact: true});
+    const saveCareerAi = page.getByRole("button", {name: "Save career AI settings", exact: true});
     await expect(concurrency).toHaveValue("30");
-    await concurrency.fill("37");
-    await page.getByRole("button", {name: "Save Poe settings", exact: true}).click();
-    await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(37);
-    for (const invalid of ["", "0", "51", "2.5"]) {
+    await concurrency.fill("60");
+    await saveCareerAi.click();
+    await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(60);
+    for (const invalid of ["", "0", "-1", "2.5"]) {
       await concurrency.fill(invalid);
-      await expect(page.getByRole("button", {name: "Save Poe settings", exact: true})).toBeDisabled();
+      await expect(saveCareerAi).toBeDisabled();
     }
     await concurrency.fill("30");
-    await page.getByRole("button", {name: "Save Poe settings", exact: true}).click();
+    await saveCareerAi.click();
     await expect.poll(() => page.evaluate(async () => (await window.desktop.careerSnapshot()).config.generationConcurrency)).toBe(30);
     await page.getByRole("navigation").getByRole("button", {name:"Profiles & applications",exact:true}).click();
     await page.getByRole("button", {name:"Open profile Beta",exact:true}).click();

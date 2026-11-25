@@ -8,6 +8,7 @@ import { randomInt } from "node:crypto";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 import {
   profileSchema,
+  careerGenerationConcurrencySchema,
   privateSchema,
   applicationSchema,
   documentSchema,
@@ -511,7 +512,7 @@ export class CareerRepository {
       .prepare("SELECT data FROM career_settings WHERE key='config'")
       .get();
     const value = r ? JSON.parse(String(r.data)) : {};
-    const concurrency = Number(value.generationConcurrency);
+    const concurrency = careerGenerationConcurrencySchema.safeParse(Number(value.generationConcurrency));
     const protection = value.generationProtectionByProfile;
     const overrides = protection && typeof protection === "object"
       ? Object.entries(protection).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean")
@@ -520,10 +521,7 @@ export class CareerRepository {
       model: String(value.model || ""),
       lockSheetsDuringGeneration: value.lockSheetsDuringGeneration === true,
       ...(overrides.length ? { generationProtectionByProfile: Object.fromEntries(overrides) } : {}),
-      generationConcurrency:
-        Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 50
-          ? concurrency
-          : 30,
+      generationConcurrency: concurrency.success ? concurrency.data : 30,
     };
   }
   generationProtectionEnabled(profileId: string) {

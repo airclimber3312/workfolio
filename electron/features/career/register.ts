@@ -46,6 +46,7 @@ import { z } from "zod";
 import {
   profileSchema,
   profileGenerationSettingsSchema,
+  careerGenerationConcurrencySchema,
   profileStates,
   defaultResumeTypes,
   applyStatuses,
@@ -1426,7 +1427,7 @@ export function registerCareer(
     const v = z
       .object({
         model: z.string().trim().max(200),
-        generationConcurrency: z.number().int().min(1).max(50).optional(),
+        generationConcurrency: careerGenerationConcurrencySchema.optional(),
         poeKey: z.string().trim().min(10).max(3000).optional(),
         removePoe: z.boolean().optional(),
       })

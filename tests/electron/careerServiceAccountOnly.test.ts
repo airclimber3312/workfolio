@@ -175,15 +175,15 @@ it("removes legacy Google-user configuration and credentials on startup while pr
     expect(
       handlers.get("career:config")!({
         model: "new-model",
-        generationConcurrency: 10,
+        generationConcurrency: 60,
       }).generationConcurrency,
-    ).toBe(10);
+    ).toBe(60);
     expect(
       handlers.get("career:config")!({ model: "updated-model" })
         .generationConcurrency,
-    ).toBe(10);
-    expect(new CareerRepository(db).config().generationConcurrency).toBe(10);
-    for (const generationConcurrency of [0, 51, 1.5, "30"])
+    ).toBe(60);
+    expect(new CareerRepository(db).config().generationConcurrency).toBe(60);
+    for (const generationConcurrency of [0, -1, 1.5, "30", Number.MAX_SAFE_INTEGER + 1])
       expect(() =>
         handlers.get("career:config")!({
           model: "new-model",

@@ -138,6 +138,30 @@ export function registerCareerBatch(
   let controller = new AbortController();
   let stopReason = "";
   let wakeWorkers = () => {};
+  async function drainWorkers(limit: number, { queueSize, work }: {
+    queueSize: () => number;
+    work: () => Promise<void>;
+  }) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let workers = 0;
+        wakeWorkers = () => {
+          if (workers === limit) return;
+          const count = Math.min(limit - workers, queueSize());
+          for (let i = 0; i < count; i++) {
+            workers++;
+            void generationControl.exit(work).then(() => {
+              if (--workers === 0) resolve();
+            }, reject);
+          }
+        };
+        wakeWorkers();
+        if (workers === 0) resolve();
+      });
+    } finally {
+      wakeWorkers = () => {};
+    }
+  }
   const stored = repo.db.connection
     .prepare("SELECT data FROM career_settings WHERE key='batch_queue'")
     .get();
@@ -525,12 +549,6 @@ export function registerCareerBatch(
         await flushStatuses(id);
       }
     };
-    let active = 0;
-    const waiters = new Set<() => void>();
-    wakeWorkers = () => {
-      for (const wake of waiters) wake();
-      waiters.clear();
-    };
     const jobControllers = new Map<string, AbortController>();
     const contextFor = (
       id: string,
@@ -694,17 +712,16 @@ export function registerCareerBatch(
           (config.generationProtectionByProfile?.[task.profileId] ?? config.lockSheetsDuringGeneration)
         ));
         const profileScope = continuingProfile || (perProfile ? tasks.find(task => task.state === "Queued")?.profileId : undefined);
-        await Promise.all(
-          Array.from(
-            { length: config.generationConcurrency },
-            async () => {
+        const isQueuedHere = (task: CareerBatchTask) =>
+          task.state === "Queued" && (!profileScope || task.profileId === profileScope);
+        await drainWorkers(
+          config.generationConcurrency,
+          {
+            queueSize: () => tasks.filter(isQueuedHere).length,
+            work: async () => {
               while (true) {
-                const t = tasks.find((item) => item.state === "Queued" && (!profileScope || item.profileId === profileScope));
-                if (!t) {
-                  if (!active) return;
-                  await new Promise<void>((resolve) => waiters.add(resolve));
-                  continue;
-                }
+                const t = tasks.find(isQueuedHere);
+                if (!t) return;
                 if (cancelled) {
                   t.state = "Cancelled";
                   persist();
@@ -712,7 +729,6 @@ export function registerCareerBatch(
                 }
                 t.state = "Running";
                 touched.add(t);
-                active++;
                 const progress = (stage: string) => {
                   t.stage = stage;
                   persist();
@@ -1084,11 +1100,9 @@ export function registerCareerBatch(
                     t.profileId,
                     t.action as "salary" | "tailor",
                   );
-                active--;
-                wakeWorkers();
               }
             },
-          ),
+          },
         );
         for (const id of new Set([...touched].filter(t => !profileScope || t.profileId === profileScope).map(t => t.profileId)))
           await finishGenerationGroup(id, "contents");
@@ -1431,7 +1445,6 @@ export function registerCareerBatch(
   handle("career:batch:cancel", () => {
     cancelled = true;
     controller.abort();
-    wakeWorkers();
     for (const task of tasks)
       if (task.state === "Queued") {
         task.state = "Cancelled";
