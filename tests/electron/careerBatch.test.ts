@@ -63,7 +63,9 @@ const job = (p: string, i = 0) =>
     createdAt: i + 1,
     updatedAt: 1,
   });
-it.each(["contents", "workflow"] as const)("batches %s content per profile and holds its forced lock through verification", async action => {
+it.each([
+  ["contents", true], ["workflow", true], ["contents", false], ["workflow", false],
+] as const)("batches %s content with temporary protection enabled=%s", async (action, enabled) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-batched-content-")), db = new WorkspaceDatabase(root);
   const repo = new CareerRepository(db, { seal: s => s, open: s => s }), handlers = new Map<string, Function>();
   let finish!: () => void;
@@ -71,25 +73,29 @@ it.each(["contents", "workflow"] as const)("batches %s content per profile and h
   let held = false;
   try {
     const p = repo.saveProfile(profile());
+    repo.saveConfig({ generationProtectionByProfile: { [p.id]: enabled } });
     const apps = Array.from({ length: 3 }, (_, i) => repo.saveApplication(job(p.id, i)));
     const generated = new Set<string>();
-    const protect = vi.fn(async (_id: string, force?: boolean) => { expect(force).toBe(true); held = true; });
+    const protect = vi.fn(async () => { held = true; });
     const release = vi.fn(async () => { held = false; });
     const contents = vi.fn(async (_id: string, keys: string[]) => {
-      expect(held).toBe(true);
+      expect(held).toBe(enabled);
       expect(new Set(keys)).toEqual(new Set(apps.map(app => app.id)));
       if (action === "workflow") expect(generated.size).toBe(3);
       await gate;
-      expect(held).toBe(true);
+      expect(held).toBe(enabled);
     });
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
       unlocked: () => {}, locked: async (_, fn) => fn(), protectGeneration: protect, releaseProtection: release,
       generate: async (_id, key) => { generated.add(key); return {}; }, salary: async () => {}, sync: async () => {},
-      fillDocumentContents: contents, reconcile: async () => { expect(held).toBe(true); },
+      fillDocumentContents: contents, reconcile: async () => { expect(held).toBe(enabled); },
       generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); },
     });
     handlers.get("career:batch:start")!(action, [p.id], apps.map(app => app.id), { fillDocumentContents: true });
     await vi.waitFor(() => expect(contents).toHaveBeenCalledTimes(1));
+    expect(held).toBe(enabled);
+    if (enabled) expect(protect).toHaveBeenCalled();
+    else expect(protect).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
     expect(handlers.get("career:batch:snapshot")!().running).toBe(true);
     finish();
@@ -105,6 +111,7 @@ it("isolates a failed content row, syncs the remaining jobs and releases protect
   let held = false;
   try {
     const p = repo.saveProfile(profile()), bad = repo.saveApplication(job(p.id)), good = repo.saveApplication(job(p.id, 1));
+    repo.saveConfig({ generationProtectionByProfile: { [p.id]: true } });
     const contents = vi.fn(async (_id: string, keys: string[]) => {
       expect(held).toBe(true);
       if (keys.includes(bad.id)) throw Object.assign(new Error("Generate documents first"), { applicationId: bad.id });

@@ -121,10 +121,10 @@ export class GenerationSheetProtection {
       try { await this.releaseEntries(); } finally { this.recovered = true; }
     });
   }
-  async acquire(profileId: string, force = false) {
+  async acquire(profileId: string) {
     await this.recover().catch(() => {});
     return this.exclusive(async () => {
-      if (!force && !this.repo.generationProtectionEnabled(profileId)) return;
+      if (!this.repo.generationProtectionEnabled(profileId)) return;
       const profile = this.repo.profile(profileId);
       if (!profile.sheetId)
         throw new Error(

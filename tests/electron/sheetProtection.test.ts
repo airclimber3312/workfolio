@@ -5,9 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
-import { CareerRepository } from "../../electron/features/career/repository";
+import { CareerRepository, osCipher } from "../../electron/features/career/repository";
 import { GenerationSheetProtection } from "../../electron/features/career/sheetProtection";
-import { profileSchema } from "../../shared/career";
+import { CareerGoogle } from "../../electron/features/career/google";
+import { NativeCareerSheets } from "../../electron/features/career/nativeSheets";
+import { registerCareer } from "../../electron/features/career/register";
+import { applicationSchema, profileSchema } from "../../shared/career";
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0)) close(); });
 function fixture() {
@@ -66,16 +69,60 @@ it("is opt-in, protects only Links for the service account, and preserves existi
   expect(f.sheets[4].protectedRanges).toEqual([]);
   expect(f.sheets[5].protectedRanges).toEqual([]);
 });
-it("forces a content-job lock without changing the general generation preference", async () => {
+it("releases an existing temporary lock and does not reacquire it after opting out", async () => {
   const f = fixture();
-  expect(f.repo.config().lockSheetsDuringGeneration).toBe(false);
-  await f.manager.acquire(f.p.id, true);
+  f.repo.saveConfig({ generationProtectionByProfile: { [f.p.id]: true } });
+  await f.manager.acquire(f.p.id);
   expect(f.sheets[0].protectedRanges).toHaveLength(2);
-  expect(f.repo.config().lockSheetsDuringGeneration).toBe(false);
-  await f.manager.releaseAll();
+  f.repo.saveConfig({ generationProtectionByProfile: { [f.p.id]: false } });
+  await f.manager.release(f.p.id);
+  f.request.mockClear();
+  await f.manager.acquire(f.p.id);
+  expect(f.request).not.toHaveBeenCalled();
   expect(f.sheets[0].protectedRanges).toHaveLength(1);
 });
-it("uses a profile override for optional locks and still allows required content protection", async () => {
+it("toggles the actual temporary lock while document text is syncing", async () => {
+  const f = fixture();
+  const app = f.repo.saveApplication(applicationSchema.parse({
+    id: randomUUID(), profileId: f.p.id, title: "Engineer", company: "Example",
+    url: "https://example.com/job", date: "2026-10-24", sheetTab: "Links",
+    sheetRow: 2, createdAt: 1, updatedAt: 1,
+  }));
+  f.repo.db.connection.prepare("INSERT INTO career_settings(key,data) VALUES(?,?)")
+    .run("native-sheet:" + f.p.id, JSON.stringify({ sourceSheetId: f.p.sheetId, applicationIds: [app.id] }));
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const handlers = new Map<string, Function>();
+  const open = vi.spyOn(osCipher, "open").mockImplementation(value => value);
+  const request = vi.spyOn(CareerGoogle.prototype, "request").mockImplementation(f.request);
+  const update = vi.spyOn(NativeCareerSheets.prototype, "updateApplications").mockResolvedValue(undefined);
+  const fill = vi.spyOn(NativeCareerSheets.prototype, "fillDocumentContents").mockImplementation(() => gate);
+  try {
+    registerCareer((key, handler) => handlers.set(key, handler), f.repo.db, () => null as any);
+    handlers.get("career:batch:start")!("contents", [f.p.id], [app.id]);
+    await vi.waitFor(() => expect(fill).toHaveBeenCalledTimes(1));
+    expect(f.sheets[0].protectedRanges).toHaveLength(1);
+
+    const save = handlers.get("career:generation-lock:save")!;
+    await save(true, [f.p.id]);
+    expect(f.sheets[0].protectedRanges).toHaveLength(2);
+    await save(false, [f.p.id]);
+    expect(f.sheets[0].protectedRanges).toHaveLength(1);
+    expect(handlers.get("career:batch:snapshot")!().running).toBe(true);
+  } finally {
+    finish();
+    try {
+      await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")?.().running).not.toBe(true));
+    } finally {
+      open.mockRestore();
+      request.mockRestore();
+      update.mockRestore();
+      fill.mockRestore();
+    }
+  }
+});
+
+it("uses a profile override independently of the default for other profiles", async () => {
   const f = fixture();
   const other = f.repo.saveProfile(profileSchema.parse({ ...f.p, id: randomUUID(), sheetId: "sheet-two" }));
   f.repo.saveConfig({
@@ -87,10 +134,7 @@ it("uses a profile override for optional locks and still allows required content
   await f.manager.acquire(other.id);
   expect(f.request.mock.calls.filter(call => call[2] === "POST").map(call => call[0])).toEqual([other.id]);
   await f.manager.release(other.id);
-  await f.manager.acquire(f.p.id, true);
-  expect(f.request.mock.lastCall?.[0]).toBe(f.p.id);
-  expect(f.sheets[0].protectedRanges).toHaveLength(2);
-  await f.manager.release(f.p.id);
+  expect(f.sheets[0].protectedRanges).toHaveLength(1);
 });
 it("journals before sending and recovers only its own protections after an interrupted app", async () => {
   const f = fixture();

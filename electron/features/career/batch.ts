@@ -29,7 +29,7 @@ export function registerCareerBatch(
   window: () => BrowserWindow,
   ops: {
     debug?: (message: string) => void;
-    protectGeneration?: (profile: string, force?: boolean) => Promise<void>;
+    protectGeneration?: (profile: string) => Promise<void>;
     releaseProtection?: (profile: string) => Promise<void>;
     unlocked: (id: string) => void;
     locked: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
@@ -198,13 +198,13 @@ export function registerCareerBatch(
     if (task.state === "Error" && task.error.startsWith("Status sync failed:"))
       task.stage = "Status sync failed";
   const protectingProfiles = new Set<string>();
-  const contentProtectedProfiles = new Set<string>();
+  const contentProfiles = new Set<string>();
   const finalizingProfiles = new Set<string>();
   const currentJobs = new Set<string>();
   const syncingGroups = new Set<string>();
   const generationProfiles = () => [...new Set([
     ...tasks.filter(t => ["salary", "tailor", "workflow", "contents"].includes(t.action) && ["Queued", "Running"].includes(t.state)).map(t => t.profileId),
-    ...(running ? [...contentProtectedProfiles] : []),
+    ...(running ? [...contentProfiles] : []),
     ...(running ? [...currentJobs, ...syncingGroups].map(key => key.split(":")[0]) : []),
   ])];
   const pendingStatus = new Map<string, Set<string>>();
@@ -754,11 +754,11 @@ export function registerCareerBatch(
                     persist();
                     try {
                       context.signal.throwIfAborted();
-                      const contentLock = t.action === "contents" || (t.action === "tailor" && !!t.fillDocumentContents);
-                      if (contentLock) contentProtectedProfiles.add(t.profileId);
-                      if (["salary", "tailor", "workflow", "contents"].includes(t.action) && ops.protectGeneration && (contentLock || repo.generationProtectionEnabled(t.profileId))) {
+                      if (t.action === "contents" || (t.action === "tailor" && t.fillDocumentContents))
+                        contentProfiles.add(t.profileId);
+                      if (["salary", "tailor", "workflow", "contents"].includes(t.action) && ops.protectGeneration && repo.generationProtectionEnabled(t.profileId)) {
                         progress("Checking Google Sheet protection");
-                        await ops.protectGeneration(t.profileId, contentLock);
+                        await ops.protectGeneration(t.profileId);
                       }
                       if (ops.generationStatuses && t.applicationId && ["salary", "tailor", "contents"].includes(t.action))
                         await flushProgress(t.profileId, t.applicationId);
@@ -1159,7 +1159,7 @@ export function registerCareerBatch(
             }
             pendingStatus.delete(profileScope);
             protectingProfiles.delete(profileScope);
-            try { await ops.releaseProtection?.(profileScope); contentProtectedProfiles.delete(profileScope); }
+            try { await ops.releaseProtection?.(profileScope); contentProfiles.delete(profileScope); }
             catch (error) {
               protectingProfiles.add(profileScope);
               stopReason = (error as Error).message;
@@ -1224,7 +1224,7 @@ export function registerCareerBatch(
       try { await flushStatuses(); } catch (error) { stopReason = "Final status sync failed: " + (error as Error).message; }
       for (const id of [...protectingProfiles]) {
         protectingProfiles.delete(id);
-        try { await ops.releaseProtection?.(id); contentProtectedProfiles.delete(id); }
+        try { await ops.releaseProtection?.(id); contentProfiles.delete(id); }
         catch (error) { stopReason = (error as Error).message + ". Uncheck Protect Google Sheets during generation to retry unlocking."; }
       }
       running = false;
@@ -1543,7 +1543,6 @@ export function registerCareerBatch(
   });
   return {
     running: () => running,
-    contentProtectionProfiles: () => [...contentProtectedProfiles],
     generationProfiles,
     protectionProfiles: () => [...new Set([
       ...protectingProfiles,

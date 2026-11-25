@@ -1404,11 +1404,10 @@ export function registerCareer(
           if (enabled && active.includes(profile.id)) {
             await protections.acquire(profile.id);
           } else if (!enabled && profile.sheetId) {
-            const retaining = [
-              ...batch.contentProtectionProfiles(),
-              ...active.filter(id => repo.generationProtectionEnabled(id)),
-            ];
-            if (!retaining.some(id => repo.profile(id).sheetId === profile.sheetId))
+            const sharedProtection = active.some(id =>
+              repo.generationProtectionEnabled(id) && repo.profile(id).sheetId === profile.sheetId,
+            );
+            if (!sharedProtection)
               await protections.release(profile.id);
           }
         } catch (error) {
@@ -1527,7 +1526,7 @@ export function registerCareer(
       if(!document)throw new Error("Generate a resume before running an ATS evaluation.");
       return assessApplication(document,signal,true);
     },
-    protectGeneration: (id, force) => protections.acquire(id, force),
+    protectGeneration: id => protections.acquire(id),
     releaseProtection: releaseProfileProtection,
     debug,
     responseLogger,
