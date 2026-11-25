@@ -37,6 +37,28 @@ describe('job orchestration', () => {
     expect(two.state).toBe('Queued');expect(sent[1].type).toBe('cancel');
     backend.emit('event',{type:'cancelled',jobId:one.id});await tick();expect(sent[2].jobId).toBe(two.id);
   });
+  it('exports a saved transcript while every transcription slot is in use', async () => {
+    const {queue,backend,settings,media,sent} = setup();
+    const [saved] = queue.enqueue([media],{...settings,diarize:true});
+    await tick();
+    backend.emit('event',{type:'complete',jobId:saved.id,outputs:[]});
+    const [transcribing,waiting] = queue.enqueue([media,media],settings);
+    await tick();
+    backend.emit('event',{type:'progress',jobId:transcribing.id,stage:'transcription'});
+    queue.exportTranscripts([saved.id],settings);
+    await tick();
+    expect(sent[2]).toMatchObject({type:'export',jobId:saved.id,token:undefined});
+    expect(queue.get(saved.id).state).toBe('Exporting');
+    expect(transcribing.state).toBe('Transcribing');
+    expect(waiting.state).toBe('Queued');
+
+    backend.emit('event',{type:'complete',jobId:transcribing.id,outputs:[]});
+    await tick();
+    expect(sent[3]).toMatchObject({type:'start',jobId:waiting.id});
+    expect(queue.get(saved.id).state).toBe('Exporting');
+    backend.emit('event',{type:'complete',jobId:saved.id,outputs:['out.txt']});
+    expect(queue.get(saved.id)).toMatchObject({state:'Completed',message:'Files exported',outputs:['out.txt']});
+  });
 });
 
 it('guards in-use media and preserves cached jobs when a recording moves',async()=>{
@@ -101,6 +123,10 @@ it('applies speaker counts to only their selected files and keeps bulk export ad
  expect(queue.get(one.id).state).toBe('Completed');
  backend.emit('event',{type:'complete',jobId:two.id,outputs:[]});
  queue.exportTranscripts([one.id,two.id],{...settings,outputFormats:['json'],overwrite:true});
+ await tick();
+ expect(sent.slice(2).map(item=>item.jobId)).toEqual([one.id]);
+ expect(queue.get(two.id)).toMatchObject({state:'Queued',message:'Waiting to export'});
+ backend.emit('event',{type:'complete',jobId:one.id,outputs:[]});
  await tick();
  expect(sent.slice(2).map(item=>[item.jobId,item.type,item.settings.outputFormats,item.settings.overwrite])).toEqual([
   [one.id,'export',['json'],false],[two.id,'export',['json'],false]

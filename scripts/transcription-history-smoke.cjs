@@ -14,11 +14,13 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   await page.getByRole('button',{name:'Expand job Meeting 124.webm',exact:true}).click();await expect(page.locator('#job-00000000-0000-4000-8000-000000000124')).toBeVisible();await page.getByRole('button',{name:'Collapse job Meeting 124.webm',exact:true}).click();
   await page.getByRole('button',{name:'Next history page'}).click();await expect(page.locator('.history-pagination')).toContainText('21-40 of 125');
   await page.getByLabel('Search transcription history').fill('Meeting 12');await expect(page.locator('.compact-job')).toHaveCount(7);
-  await page.getByLabel('Filter transcription history').selectOption('Failed');await expect(page.locator('.compact-job')).toHaveCount(2);
+  await page.getByLabel('Filter transcription history',{exact:true}).selectOption('Failed');await expect(page.locator('.compact-job')).toHaveCount(2);
   await page.getByRole('tab',{name:'New transcription',exact:true}).click();await page.getByRole('tab',{name:/Queue & history/}).click();await expect(page.getByLabel('Search transcription history')).toHaveValue('Meeting 12');
   await page.getByLabel('Search transcription history').fill('missing file');await expect(page.getByRole('heading',{name:'No matching jobs'})).toBeVisible();await page.getByRole('button',{name:'Reset search & filter'}).click();
   await page.getByLabel('Jobs per page').selectOption('100');await expect(page.locator('.compact-job')).toHaveCount(100);await page.getByRole('button',{name:'Next history page'}).click();await expect(page.locator('.compact-job')).toHaveCount(25);
-  await page.getByLabel('Search transcription history').fill('Meeting 124');await page.getByRole('button',{name:'Expand job Meeting 124.webm',exact:true}).click();await page.getByRole('button',{name:'Remove job',exact:true}).click();await page.getByRole('dialog',{name:'Delete transcript'}).getByRole('button',{name:'Delete transcript',exact:true}).click();await expect(page.getByRole('heading',{name:'No matching jobs'})).toBeVisible();
+  await page.getByLabel('Search transcription history').fill('Meeting 124');await page.getByRole('button',{name:'Expand job Meeting 124.webm',exact:true}).click();await page.locator('#job-00000000-0000-4000-8000-000000000124').getByTitle('Remove job',{exact:true}).click();
+  const deletion=page.getByRole('dialog',{name:'Delete transcript',exact:true});
+  await deletion.getByLabel('Delete transcript data and history',{exact:true}).check();await deletion.getByRole('button',{name:'Confirm deletion',exact:true}).click();await expect(page.getByRole('heading',{name:'No matching jobs'})).toBeVisible();
   expect(errors).toEqual([]);await page.getByRole('button',{name:'Reset search & filter'}).click();await page.screenshot({path:path.join(root,'history.png')});console.log('PASS: compact rows, expansion, search, filters, pagination, persistent workspace and removal with 125 jobs.');
  }finally{await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(w=>w.destroy()));await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

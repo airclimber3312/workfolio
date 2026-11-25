@@ -38,8 +38,6 @@ def configure():
     ffmpeg = os.environ.get('TRANSCRIBER_FFMPEG_DIR')
     if ffmpeg:
         os.environ['PATH'] = ffmpeg + os.pathsep + os.environ.get('PATH', '')
-    from backend.runtime.download_progress import enable
-    enable()
     return root
 
 def command():
@@ -93,14 +91,18 @@ def start(message):
             emit({'type': 'debug', 'jobId': job_id, 'message': redact(line.strip(), [token])})
 
     def forward():
-        terminal = False
+        terminal = None
         try:
             for line in child.stdout:
                 event = decode(line)
                 watchdog.update(event)
                 if event.get('type') in ('complete', 'error'):
-                    terminal = True
-                emit(event)
+                    terminal = event
+                    stopped.set()
+                else:
+                    with _guard:
+                        if _children.get(job_id) is child:
+                            emit(event)
             stopped.set()
             code = child.wait()
             with _guard:
@@ -114,11 +116,16 @@ def start(message):
                     else:
                         emit({'type':'error','jobId':job_id,'message':'CUDA made no inference progress for 5 minutes. The worker was stopped. Choose Auto or CPU and retry; no model downloads occurred.'})
                     return
-            if owned and not terminal:
-                emit({'type': 'error', 'jobId': job_id, 'message': f'Backend worker stopped unexpectedly (exit {code}). Cached stages can be retried.'})
+            if owned:
+                # The queue can immediately reuse this ID for export or retry.
+                emit(terminal or {'type': 'error', 'jobId': job_id, 'message': f'Backend worker stopped unexpectedly (exit {code}). Cached stages can be retried.'})
         except Exception as error:
             stopped.set()
-            emit({'type': 'error', 'jobId': job_id, 'message': friendly_error(error)})
+            with _guard:
+                if _children.get(job_id) is child:
+                    _children.pop(job_id)
+                    terminate(child)
+                    emit({'type': 'error', 'jobId': job_id, 'message': friendly_error(error)})
 
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=forward_errors, daemon=True).start()
@@ -191,11 +198,15 @@ def main():
     root = configure()
     if '--worker' in sys.argv:
         from backend.transcription.worker import run
+        message = {}
         try:
-            run(decode(sys.stdin.readline()))
+            message = decode(sys.stdin.readline())
+            run(message)
         except Exception as error:
-            emit({'type': 'error', 'message': friendly_error(error), 'details': redact(traceback.format_exc())})
+            emit({'type': 'error', 'jobId': message.get('jobId'), 'message': friendly_error(error), 'details': redact(traceback.format_exc(), [message.get('token')])})
         return
+    from backend.runtime.download_progress import enable
+    enable()
     if '--streaming' in sys.argv:
         # Initialize native libraries on the main thread before waiting on IPC.
         from backend.runtime.environment import configure_libraries
@@ -210,6 +221,7 @@ def main():
     emit({'type': 'ready', 'protocol': 1})
     try:
         for line in sys.stdin:
+            message = {}
             try:
                 message = decode(line)
                 action = message['type']
@@ -231,7 +243,7 @@ def main():
                     executor = _live_executor if action in ('liveFeed', 'liveFinish', 'liveAbort') else _model_executor if action == 'liveStart' else _notes_executor if action in ('makeNotes','noteModelPrepare','modelDownload') else _executor
                     executor.submit(rpc, message, root)
             except Exception as error:
-                emit({'type': 'error', 'message': friendly_error(error), 'details': redact(traceback.format_exc())})
+                emit({'type': 'error', 'jobId': message.get('jobId'), 'message': friendly_error(error), 'details': redact(traceback.format_exc(), [message.get('token')])})
     finally:
         _shutdown.set()
         with _guard:

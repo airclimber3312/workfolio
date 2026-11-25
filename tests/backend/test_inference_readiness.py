@@ -59,6 +59,27 @@ class InferenceReadinessTests(unittest.TestCase):
             self.assertFalse(next(x for x in inventory(Path(temporary),{'align':True}) if x['id']=='transcription:large-v3')['installed'])
 
 class SupervisorRecoveryTests(unittest.TestCase):
+    def test_completed_worker_id_is_ready_for_immediate_export(self):
+        import subprocess, sys
+        worker = """import json,sys,time
+message=json.loads(sys.stdin.readline())
+print(json.dumps({'type':'complete','jobId':message['jobId']}),flush=True)
+time.sleep(.3)
+"""
+        harness = f"""import queue,sys
+from backend.app import supervisor as s
+events=queue.Queue()
+s.emit=events.put
+s.command=lambda:[sys.executable,'-u','-c',{worker!r}]
+job={{'type':'start','jobId':'reused','settings':{{}}}}
+s.start(job)
+assert events.get(timeout=5)['type']=='complete'
+s.start({{**job,'type':'export'}})
+assert events.get(timeout=5)['type']=='complete'
+"""
+        result = subprocess.run([sys.executable, '-u', '-c', harness], capture_output=True, text=True, timeout=12)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def exercise(self, cancel=False):
         import json, subprocess, sys
         worker = """import json,sys,time

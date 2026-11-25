@@ -63,6 +63,8 @@ app.whenReady().then(async () => {
   if (!settings.recordingDirectory || !settings.outputDirectory) settings = store.saveSettings({...settings, recordingDirectory: settings.recordingDirectory || path.join(app.getPath('videos'), 'Workfolio'), outputDirectory: settings.outputDirectory || path.join(app.getPath('documents'), 'Workfolio', 'Transcripts')});
   app.once('will-quit',()=>store.database.close());
   const backend = new Backend(store.root, () => settings);
+  // System diagnostics load native libraries on the Python main thread.
+  const diagnosticsBackend = new Backend(store.root, () => settings);
   // ONNX Runtime CUDA DLLs from diagnostics/file AI must not share a process
   // with sherpa's bundled runtime. Keep streaming recognition isolated.
   const streamingBackend = new Backend(store.root, () => settings, true);
@@ -145,6 +147,7 @@ app.whenReady().then(async () => {
     if (event.details&&event.type!=='debug') log(event.details, 'debug', event.jobId,'Transcription');
   });
   backend.on('exit', (error: Error) => { if (!shuttingDown) log(error.message); });
+  diagnosticsBackend.on('event', (event: BackendEvent) => { if (event.message) log(event.message, 'debug', undefined, 'System diagnostics'); });
   streamingBackend.on('event', (event: BackendEvent) => {
     if(event.type==='download')update({download:event.data});
     if (event.message || event.details) log(event.message || event.details || '', event.type === 'debug' ? 'debug' : 'normal');
@@ -217,7 +220,7 @@ app.whenReady().then(async () => {
     const restart = next.pythonPath !== settings.pythonPath;
     const captionsChanged=next.fullscreenCaptions!==settings.fullscreenCaptions||next.captionPosition!==settings.captionPosition||next.captionFontSize!==settings.captionFontSize||next.theme!==settings.theme;
     settings = store.saveSettings(next); nativeTheme.themeSource = settings.theme;if(captionsChanged)playback.settingsChanged();
-    if (restart) { backend.restart(); streamingBackend.restart(); notesBackend.restart(); }
+    if (restart) { backend.restart(); diagnosticsBackend.restart(); streamingBackend.restart(); notesBackend.restart(); }
     void queue.pump(); return settings;
   }
   handle('bootstrap', () => ({settings, jobs: queue.jobs, logs: entries, tokenConfigured: store.tokenConfigured(), storagePath: store.root}));
@@ -308,7 +311,7 @@ app.whenReady().then(async () => {
     if (action === 'test') return backend.request('testToken', {token: store.token(), model: settings.diarizationModel});
     return {configured: store.tokenConfigured(), message: action === 'save' ? 'Token saved securely.' : 'Token removed.'};
   });
-  handle('system', () => backend.request('system', {settings}));
+  handle('system', () => diagnosticsBackend.request('system', {settings}));
   const modelLibrary=registerModelLibrary(handle,backend,notesBackend,noteRuntime,()=>store.token(),{settings:()=>settings,
     beforeRemove:()=>{if(queue.busy()||queue.jobs.some(job=>job.state==='Queued')||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||career.busy())throw new Error('Finish or cancel recordings, jobs and AI operations before deleting models.');},
     confirmRemove:async model=>(await dialog.showMessageBox(window!,{type:'warning',buttons:['Cancel','Delete model'],defaultId:0,cancelId:0,message:`Delete ${model.name}?`,detail:'This removes downloaded model files. You can download them again from Models. Transcript and note content is kept. Shared speech components are kept when another downloaded model needs them.'+(model.name.startsWith('ollama:')?' This also removes the model from the local Ollama engine, which may be shared with other apps.':'')})).response===1,
@@ -336,15 +339,16 @@ app.whenReady().then(async () => {
     return queue.enqueue(media, parsed, [], counts);
   });
   handle('jobs:export',(value,config)=>{
-    if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
     const ids=[...new Set(z.array(idSchema).min(1).max(5000).parse(value))];
     const parsed=settingsSchema.parse(config);
     if(!parsed.outputDirectory||!directories.has(path.resolve(parsed.outputDirectory)))throw new Error('Select an output directory.');
     return queue.exportTranscripts(ids,parsed);
   });
   handle('jobs:action', (id, value, config) => {
-    if(modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');
-    idSchema.parse(id); checkExtraction(id); const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
+    idSchema.parse(id);
+    const action = z.enum(['cancel', 'retry', 'retryDiarization', 'export', 'remove']).parse(value);
+    if ((action === 'retry' || action === 'retryDiarization') && modelLibrary.isRemoving()) throw new Error('Wait for model deletion to finish.');
+    if (action !== 'cancel' && action !== 'export') checkExtraction(id);
     const parsed = config ? settingsSchema.parse(config) : undefined;
     if (parsed && (action==='export'||parsed.exportAfterTranscription) && (!parsed.outputDirectory || !directories.has(path.resolve(parsed.outputDirectory)))) throw new Error('Select an output directory.');
     return queue.action(id, action, parsed);
@@ -376,7 +380,7 @@ app.whenReady().then(async () => {
   handle('transcript:get',id=>readTranscript(idSchema.parse(id)));
   handle('transcript:save', async (id, value) => {
     const job = queue.get(idSchema.parse(id)); const transcript = transcriptSchema.parse(value);
-    if (queue.busy() && ['Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'].includes(job.state)) throw new Error('Wait for this job to finish before saving edits.');
+    if (['Queued', 'Preparing', 'Transcribing', 'Aligning', 'Diarizing', 'Exporting'].includes(job.state)) throw new Error('Wait for this job to finish before saving edits.');
     if (!job.cacheKey || transcript.file !== job.media.path) throw new Error('Transcript does not match the job.');
     store.database.putTranscript(job.cacheKey,transcript); playback.transcriptChanged(job.id); log('Transcript edits saved. Re-export to update generated files.', 'normal', job.id);
   });
@@ -465,7 +469,7 @@ app.whenReady().then(async () => {
     settings=next;nativeTheme.themeSource=settings.theme;
     directories.add(path.resolve(settings.recordingDirectory));directories.add(path.resolve(settings.outputDirectory));
     queue.jobs=store.jobs();workspace.reload();selected.clear();for(const job of queue.jobs)selected.set(job.media.path,job.media);
-    backend.restart();streamingBackend.restart();notesBackend.restart();
+    backend.restart();diagnosticsBackend.restart();streamingBackend.restart();notesBackend.restart();
     window!.webContents.once('will-prevent-unload',event=>event.preventDefault());window!.webContents.reload();
   }});
   const createWindow = () => {
@@ -498,7 +502,7 @@ app.whenReady().then(async () => {
     if (shuttingDown) return;
     event.preventDefault(); shuttingDown = true; toolbar.destroy(); queue.shutdown();
     workspace.shutdown();
-    const children = new Set([backend.stop(), streamingBackend.stop(),notesBackend.stop(),noteRuntime.stop()].filter(child => child !== undefined));
+    const children = new Set([backend.stop(), diagnosticsBackend.stop(), streamingBackend.stop(),notesBackend.stop(),noteRuntime.stop()].filter(child => child !== undefined));
     if (!children.size) { app.quit(); return; }
     const timer = setTimeout(() => {
       for (const child of children) {

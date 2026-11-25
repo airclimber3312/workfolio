@@ -75,7 +75,7 @@ export class Queue {
       if(isBusy(job))throw new Error('Wait for '+(job.title||job.media.name)+' to finish.');
       if(!job.cacheKey||!this.store.database.transcript(job.cacheKey))throw new Error('No saved transcript for '+(job.title||job.media.name)+'.');
       const updated:Job={...job,settings:exportConfiguration(job.settings,{...settings,overwrite:ids.length===1&&settings.overwrite}),transcriptCompletedAt:job.transcriptCompletedAt??job.endedAt??job.createdAt,
-        action:'export',state:'Queued',progress:0,stage:'queued',error:undefined,startedAt:undefined,endedAt:undefined,message:'Waiting in queue'};
+        action:'export',state:'Queued',progress:0,stage:'queued',error:undefined,startedAt:undefined,endedAt:undefined,message:'Waiting to export'};
       return [id,updated];
     }));
     const next=this.jobs.map(job=>replacements.get(job.id)??job);
@@ -115,7 +115,8 @@ export class Queue {
       const inferenceKeys=['model','device','computeType','language','batchSize','beamSize','temperature','vadMethod','vadOnset','vadOffset','chunkSize','initialPrompt'];
       if (action === 'retry') {const input=mediaFingerprint(job.media.path);if(input!==job.cacheInputIdentity||inferenceKeys.some(key=>(previousSettings as any)[key]!==(job.settings as any)[key]))job.cacheKey=newTranscriptKey();job.cacheOwnerId=job.id;job.cacheInputIdentity=input;}
       job.action = action === 'retryDiarization' ? 'retryDiarization' : action === 'export' ? 'export' : 'start';
-      job.state = 'Queued'; job.progress = 0; job.error = undefined; job.startedAt = undefined; job.endedAt = undefined; job.message = 'Waiting in queue';
+      job.state = 'Queued'; job.progress = 0; job.error = undefined; job.startedAt = undefined; job.endedAt = undefined;
+      job.message = action === 'export' ? 'Waiting to export' : 'Waiting in queue';
     }
     this.save(true);
     }catch(error){this.jobs=previousJobs;for(const key of Object.keys(job))if(!(key in before))delete (job as any)[key];Object.assign(job,before);throw error;}
@@ -128,13 +129,19 @@ export class Queue {
     if (this.pumping || this.shuttingDown) return;
     this.pumping = true;
     try {
-      while (this.jobs.filter(j => active.includes(j.state)).length < this.settings().concurrency) {
-        const job = this.jobs.find(j => j.state === 'Queued');
+      while (!this.shuttingDown) {
+        const running = this.jobs.filter(job => active.includes(job.state));
+        const canExport = !running.some(job => job.action === 'export');
+        const canTranscribe = running.filter(job => job.action !== 'export').length < this.settings().concurrency;
+        const job = this.jobs.find(job => job.state === 'Queued' && (job.action === 'export' ? canExport : canTranscribe));
         if (!job) break;
         if(!job.cacheKey){job.cacheKey=newTranscriptKey();job.cacheOwnerId=job.id;}
-        job.state = 'Preparing'; job.startedAt = Date.now(); job.endedAt = undefined; this.save();
+        const exporting = job.action === 'export';
+        job.state = exporting ? 'Exporting' : 'Preparing';
+        if (exporting) {job.stage = 'exporting'; job.message = 'Preparing export';}
+        job.startedAt = Date.now(); job.endedAt = undefined; this.save();
         try {
-          await this.backend.send({type: job.action || 'start', jobId: job.id, inputFile: job.media.path, settings: job.settings, cacheKey: job.cacheKey, token: job.settings.diarize ? this.store.token() : undefined});
+          await this.backend.send({type: job.action || 'start', jobId: job.id, inputFile: job.media.path, settings: job.settings, cacheKey: job.cacheKey, token: !exporting && job.settings.diarize ? this.store.token() : undefined});
         } catch (error) { job.state = 'Failed'; job.error = (error as Error).message; job.message = job.error; job.endedAt = Date.now(); this.save(); }
       }
     } finally { this.pumping = false; }
@@ -145,10 +152,12 @@ export class Queue {
     if (event.cacheKey) job.cacheKey = event.cacheKey;
     if (event.type === 'progress') {
       job.stage = event.stage || job.stage; job.progress = event.progress ?? job.progress; job.message = event.message || job.message;
-      job.state = ({transcription: 'Transcribing', 'voice detection': 'Transcribing', 'language detection': 'Transcribing', alignment: 'Aligning', diarization: 'Diarizing', 'assigning speakers': 'Diarizing', exporting: 'Exporting'} as Record<string, Job['state']>)[job.stage] || 'Preparing';
+      job.state = job.action === 'export' ? 'Exporting' :
+        ({transcription: 'Transcribing', 'voice detection': 'Transcribing', 'language detection': 'Transcribing', alignment: 'Aligning', diarization: 'Diarizing', 'assigning speakers': 'Diarizing', exporting: 'Exporting'} as Record<string, Job['state']>)[job.stage] || 'Preparing';
     } else if (['complete', 'error', 'cancelled'].includes(event.type)) {
       job.state = event.type === 'complete' ? 'Completed' : event.type === 'error' ? 'Failed' : 'Cancelled';
-      job.endedAt = Date.now(); job.message = event.message || job.state;
+      job.endedAt = Date.now();
+      job.message = event.type === 'complete' && job.action === 'export' ? 'Files exported' : event.message || job.state;
       if (event.type === 'complete') { if(job.action!=='export')job.transcriptCompletedAt=job.endedAt; job.progress = 1; job.outputs = [...new Set([...job.outputs, ...(event.outputs || [])])]; }
       if (event.type === 'error') job.error = job.message;
     } else return;

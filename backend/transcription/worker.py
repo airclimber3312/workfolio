@@ -8,23 +8,13 @@ from backend.core.protocol import emit, add_secret
 from backend.core.settings import validate
 
 def run(message):
-    # Workers never download implicitly. Explicit downloads run in the supervisor.
-    os.environ['HF_HUB_OFFLINE']='1'
-    os.environ['TRANSFORMERS_OFFLINE']='1'
-    from huggingface_hub import constants
-    constants.HF_HUB_OFFLINE=True
-    from backend.runtime.download_progress import enable
-    enable(message['jobId'])
+    action = message['type']
     settings = validate(message['settings'])
-    if settings.get('device')=='cpu':os.environ['CUDA_VISIBLE_DEVICES']='-1'
-    from backend.runtime.environment import configure_libraries
-    configure_libraries(settings)
     job_id = message['jobId']
     token = message.get('token')
     add_secret(token)
     root = Path(os.environ['TRANSCRIBER_DATA'])
     model_root = root / 'models'
-    model_root.mkdir(parents=True, exist_ok=True)
     key = message.get('cacheKey') or cache_key(message['inputFile'], settings)
     cache = Cache(root / 'cache', key)
 
@@ -47,11 +37,23 @@ def run(message):
 
     try:
         progress('preparing', .01, 'Preparing job')
-        action = message['type']
+        if action != 'export':
+            # Workers never download implicitly. Explicit downloads run in the supervisor.
+            os.environ['HF_HUB_OFFLINE'] = '1'
+            os.environ['TRANSFORMERS_OFFLINE'] = '1'
+            from huggingface_hub import constants
+            constants.HF_HUB_OFFLINE = True
+            from backend.runtime.download_progress import enable
+            enable(job_id)
+            if settings.get('device') == 'cpu':
+                os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
+            from backend.runtime.environment import configure_libraries
+            configure_libraries(settings)
+            model_root.mkdir(parents=True, exist_ok=True)
         if action == 'export':
             final = cache.read('final')
             if not final:
-                raise FileNotFoundError('No cached final transcript is available. Retry transcription.')
+                raise FileNotFoundError('No saved transcript is available to export.')
         elif action == 'retryDiarization' and (final := cache.read('final')):
             from backend.media.ffmpeg import load_audio
             from backend.runtime.gpu import torch_device
@@ -120,7 +122,7 @@ def run(message):
             progress('exporting', .94, 'Writing selected output formats')
             from backend.transcription.exporters import export_all
             files = export_all(final, settings, settings['outputDirectory'])
-        if not settings.get('keepIntermediate', True):
+        if action != 'export' and not settings.get('keepIntermediate', True):
             cache.prune_intermediates()
         emit({'type': 'complete', 'jobId': job_id, 'progress': 1, 'stage': 'complete', 'message': 'Transcript ready', 'outputs': files, 'cacheKey': key})
     except Exception as error:

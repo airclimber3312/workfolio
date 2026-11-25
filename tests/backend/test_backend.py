@@ -182,6 +182,20 @@ class UtilityTests(unittest.TestCase):
                 self.assertEqual(events.call_args.args[0]['type'],'error')
             self.assertIsNotNone(cache.read('final'));self.assertIsNotNone(cache.read('transcription'))
 
+    def test_manual_export_uses_only_saved_transcript_and_preserves_retry_stages(self):
+        from backend.transcription.worker import run
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'TRANSCRIBER_DATA': temporary}):
+            cache = Cache(Path(temporary) / 'cache', 'b' * 64)
+            cache.write('final', TRANSCRIPT)
+            cache.write('transcription', {'segments': []})
+            with patch('backend.runtime.environment.configure_libraries') as setup, patch('backend.transcription.worker.emit') as events:
+                run({'type': 'export', 'jobId': 'test', 'settings': {**SETTINGS, 'outputDirectory': temporary, 'keepIntermediate': False}, 'cacheKey': 'b' * 64})
+                setup.assert_not_called()
+                result = events.call_args.args[0]
+                self.assertEqual(result['type'], 'complete')
+                self.assertTrue(Path(result['outputs'][0]).is_file())
+            self.assertEqual(cache.read('transcription'), {'segments': []})
+
 class ProtocolIntegrationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('ffprobe'),'FFprobe unavailable')
     def test_supervisor_probes_real_wav_over_ndjson(self):
