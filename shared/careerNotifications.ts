@@ -124,7 +124,3 @@ export function renderCareerNotification(message: string, values: NotificationVa
   );
   return rendered.trim();
 }
-
-export function formatCareerNotification(provider: NotificationProvider, message: string) {
-  return provider === "pumble" ? message.replace(/<<@([a-f0-9]{24})>>/gi, "<<@{{$1}}>>") : message;
-}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CareerProfile } from "../../../../shared/career";
 import {
   notificationEvents, notificationEventLabels, notificationProviders, notificationProviderLabels,
-  notificationFieldGroups, notificationFieldValues, formatCareerNotification, renderCareerNotification,
+  notificationFieldGroups, notificationFieldValues, renderCareerNotification,
   type CareerNotifications, type CareerNotificationSettings, type NotificationEvent, type NotificationProvider,
 } from "../../../../shared/careerNotifications";
 import { useUnsavedSheet } from "./useUnsavedSheet";
@@ -58,7 +58,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const hasUrl = credential === undefined ? connected : !!credential?.trim();
   const canTest = connected && credential === undefined;
   const testMessage = testDrafts[provider] ?? "Workfolio test notification for " + (profile.label || profile.name) + ".";
-  const preview = (event: NotificationEvent) => formatCareerNotification(provider, renderCareerNotification(destination[event].message, {
+  const preview = (event: NotificationEvent) => renderCareerNotification(destination[event].message, {
     ...(event === "sheet" && notificationFieldValues(profile, event, undefined, "salary")),
     ...notificationFieldValues(profile, event),
     profile: profile.label || profile.name, profile_name: profile.name, event: notificationEventLabels[event],
@@ -66,7 +66,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     sheet_url: profile.sheetId ? "https://docs.google.com/spreadsheets/d/" + profile.sheetId + "/edit" : "",
     count: "", job: "", company: "", jobs: "", date: "", job_url: "",
     resume_url: "", cover_letter_url: "", model: "", prompt: "", prompt_text: "", resume_template: "", cover_letter_template: "",
-  }));
+  });
 
   return <section className="card career-notifications">
     <h3>Notifications</h3>

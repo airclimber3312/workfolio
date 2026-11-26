@@ -68,21 +68,22 @@ it("sends custom test text to the saved destination without enabling automatic d
   expect(service.read(profile.id).rules.pumble.enabled).toBe(false);
 });
 
-it("formats a copied Pumble ID as a mention in test and automatic messages", async () => {
+it("preserves Pumble mention text as entered in test and automatic messages", async () => {
   const { repo, service, request } = fixture();
   const profile = repo.saveProfile(blankProfile());
   const id = "617b5787b139cf18de151347";
   const shorthand = "Hey <<@" + id + ">>.";
   const mention = "Hey <<@{{" + id + "}}>>.";
-  service.save(profile.id, { pumble: { enabled: true, links: { enabled: true, message: shorthand } } }, { pumble });
+  const message = shorthand + " " + mention;
+  service.save(profile.id, { pumble: { enabled: true, links: { enabled: true, message } } }, { pumble });
   service.publish(profile.id, "links", "Adding job links");
   await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toBe(mention);
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toBe(message);
   const other = repo.saveProfile(blankProfile());
   const otherHook = pumble.replace("test-secret", "test-two");
   service.save(other.id, {}, { pumble: otherHook });
-  await service.test(other.id, "pumble", shorthand + " " + mention);
-  expect(JSON.parse(String(request.mock.calls[1][1]?.body)).text).toBe(mention + " " + mention);
+  await service.test(other.id, "pumble", message);
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body)).text).toBe(message);
 });
 
 it("keeps webhook credentials outside profile data and backups and saves rule changes atomically", async () => {

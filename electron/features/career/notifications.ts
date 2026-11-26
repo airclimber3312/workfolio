@@ -7,7 +7,6 @@ import {
   notificationFieldValues,
   notificationProviderLabels,
   notificationProviders,
-  formatCareerNotification,
   renderCareerNotification,
   type CareerNotificationSettings,
   type CareerNotifications,
@@ -151,7 +150,6 @@ export class CareerNotificationsService {
   }
   private send(provider: NotificationProvider, value: string, message: string, stillEnabled?: () => boolean) {
     const url = notificationWebhook(provider, value);
-    message = formatCareerNotification(provider, message);
     const characters = Array.from(message);
     if (!characters.length) throw new Error("The message is empty after replacing variables.");
     const text = characters.length <= 10000 ? message : characters.slice(0, 9999).join("") + "…";
