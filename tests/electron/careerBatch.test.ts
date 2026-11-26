@@ -63,6 +63,55 @@ const job = (p: string, i = 0) =>
     createdAt: i + 1,
     updatedAt: 1,
   });
+it.each([false, true])("publishes one Sheet update per profile before later profiles finish (protect=%s)", async protect => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-sheet-notification-"));
+  const db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s });
+  const handlers = new Map<string, Function>();
+  const sheetResultsSynced = vi.fn();
+  let finishFirstDocuments!: () => void;
+  let finishSecondProfile!: () => void;
+  const firstDocuments = new Promise<void>(resolve => { finishFirstDocuments = resolve; });
+  const secondProfile = new Promise<void>(resolve => { finishSecondProfile = resolve; });
+  try {
+    const first = repo.saveProfile(profile());
+    const second = repo.saveProfile(profile());
+    const a = repo.saveApplication(job(first.id));
+    const b = repo.saveApplication(job(second.id));
+    repo.saveConfig({ generationConcurrency: 4, lockSheetsDuringGeneration: protect });
+    const results = vi.fn(async (id: string, kind: "salary" | "tailor", keys: string[]) => {
+      if (id === first.id && kind === "tailor") await firstDocuments;
+      if (id === second.id) await secondProfile;
+      return { [kind]: keys };
+    });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), generate: async () => ({}),
+      salary: async () => {}, sync: async () => {}, generationResults: results, sheetResultsSynced,
+    });
+    handlers.get("career:batch:start")!("workflow", [first.id, second.id], [a.id, b.id]);
+    await vi.waitFor(() => expect(results).toHaveBeenCalledWith(first.id, "salary", [a.id]));
+    expect(sheetResultsSynced).not.toHaveBeenCalled();
+    finishFirstDocuments();
+    await vi.waitFor(() => expect(sheetResultsSynced).toHaveBeenCalledTimes(1));
+    expect(sheetResultsSynced).toHaveBeenNthCalledWith(1, first.id, new Map([
+      ["salary", new Set([a.id])], ["tailor", new Set([a.id])],
+    ]));
+    expect(handlers.get("career:batch:snapshot")!().running).toBe(true);
+    finishSecondProfile();
+    await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    expect(sheetResultsSynced).toHaveBeenCalledTimes(2);
+    expect(sheetResultsSynced).toHaveBeenNthCalledWith(2, second.id, new Map([
+      ["salary", new Set([b.id])], ["tailor", new Set([b.id])],
+    ]));
+  } finally {
+    finishFirstDocuments();
+    finishSecondProfile();
+    if (handlers.has("career:batch:snapshot"))
+      await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 it.each([
   ["contents", true], ["workflow", true], ["contents", false], ["workflow", false],
 ] as const)("batches %s content with temporary protection enabled=%s", async (action, enabled) => {
@@ -122,9 +171,11 @@ it("isolates a failed content row, syncs the remaining jobs and releases protect
       if (keys.includes(bad.id)) throw Object.assign(new Error("Generate documents first"), { applicationId: bad.id });
       expect(keys).toEqual([good.id]);
     });
+    const sheetResultsSynced = vi.fn();
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
       unlocked: () => {}, locked: async (_, fn) => fn(), generate: async () => ({}), salary: async () => {}, sync: async () => {},
       fillDocumentContents: contents, protectGeneration: async () => { held = true; }, releaseProtection: async () => { held = false; },
+      sheetResultsSynced,
     });
     handlers.get("career:batch:start")!("contents", [p.id], [bad.id, good.id]);
     await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
@@ -132,6 +183,7 @@ it("isolates a failed content row, syncs the remaining jobs and releases protect
     const tasks = handlers.get("career:batch:snapshot")!().tasks;
     expect(tasks.find((t: any) => t.applicationId === bad.id).state).toBe("Error");
     expect(tasks.find((t: any) => t.applicationId === good.id).state).toBe("Done");
+    expect(sheetResultsSynced).toHaveBeenCalledExactlyOnceWith(p.id, new Map([["contents", new Set([good.id])]]));
     expect(held).toBe(false);
   } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

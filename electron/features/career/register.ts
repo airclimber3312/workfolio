@@ -1559,13 +1559,31 @@ export function registerCareer(
     });
   });
   const batch = registerCareerBatch(handle, repo, window, {
-    fillDocumentContents: (id, keys) => locked(id, async () => {
-      await sheets.fillDocumentContents(id, keys);
-      notifications.publish(id, "sheet", "Resume and cover letter contents", () => {
-        const jobs = keys.map(key => repo.application(id, key));
-        return { jobs, variables: jobs.length ? syncedDocumentVariables(id, jobs[0]) : {} };
+    fillDocumentContents: (id, keys) => locked(id, () => sheets.fillDocumentContents(id, keys)),
+    sheetResultsSynced: (id, updates) => {
+      const hasLinks = updates.has("tailor");
+      const hasContents = updates.has("contents");
+      const summary = [
+        updates.has("salary") && "Salary results",
+        hasLinks && hasContents ? "Resume and cover letter links and contents" :
+          hasLinks ? "Resume and cover letter links" : hasContents && "Resume and cover letter contents",
+      ].filter(Boolean).join(" · ");
+      notifications.publish(id, "sheet", summary, () => {
+        const keys = new Set([
+          ...(updates.get("tailor") ?? []),
+          ...(updates.get("contents") ?? []),
+          ...(updates.get("salary") ?? []),
+        ]);
+        const jobs = [...keys].flatMap(key => {
+          try { return [repo.application(id, key)]; }
+          catch { return []; } // Workflow cleanup can remove a previously synced row.
+        });
+        const [first] = jobs;
+        const variables = !first ? {} : hasLinks || hasContents ? syncedDocumentVariables(id, first) :
+          notificationFieldValues(repo.profile(id), "sheet", first, "salary");
+        return { jobs, variables, count: keys.size };
       });
-    }),
+    },
     documentsGenerated: (id, keys) => {
       const group = batchedDocuments.get(id);
       if (!group) return;
@@ -1627,18 +1645,10 @@ export function registerCareer(
         );
         for (const key of selected) pending?.delete(key);
         if (!pending?.size) deferredResults.delete(group);
-        const synced = [...new Set([...changes.map(app => app.id), ...contentKeys])];
-        if (synced.length) {
-          const update = kind === "salary" ? "Salary results" : contentKeys.length ? "Resume and cover letter links and contents" : "Resume and cover letter links";
-          notifications.publish(id, "sheet", update, () => {
-            const jobs = synced.map(key => repo.application(id, key));
-            return {
-              jobs,
-              variables: kind === "tailor" ? syncedDocumentVariables(id, jobs[0]) :
-                notificationFieldValues(repo.profile(id), "sheet", jobs[0], "salary"),
-            };
-          });
-        }
+        const synced = changes.map(app => app.id);
+        return kind === "salary" ? { salary: synced } : {
+          tailor: [...new Set([...synced, ...contentKeys])], contents: contentKeys,
+        };
       }),
     generationStatuses: (id, apps) =>
       locked(id, () => {

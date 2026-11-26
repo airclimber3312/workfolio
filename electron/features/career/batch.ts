@@ -23,6 +23,9 @@ import { parseTsv, importLogRows } from "./tabular";
 import { excludedClipboardLinks } from "./clipboard";
 import { validateApplication } from "./jobs";
 type Handle = (channel: string, callback: (...args: any[]) => unknown) => void;
+const sheetResultKinds = ["salary", "tailor", "contents"] as const;
+type SheetResultKind = typeof sheetResultKinds[number];
+type BatchSheetUpdates = Partial<Record<SheetResultKind, string[]>>;
 export function registerCareerBatch(
   handle: Handle,
   repo: CareerRepository,
@@ -63,7 +66,8 @@ export function registerCareerBatch(
       kind: "salary" | "tailor",
       keys: string[],
       contentKeys?: string[],
-    ) => Promise<void>;
+    ) => Promise<BatchSheetUpdates | void>;
+    sheetResultsSynced?: (id: string, updates: ReadonlyMap<SheetResultKind, ReadonlySet<string>>) => void;
     documentsGenerated?: (id: string, keys: string[]) => void;
     validateDocuments?: (id: string) => void;
     fillDocumentContents?: (id: string, apps: string[]) => Promise<void>;
@@ -459,9 +463,27 @@ export function registerCareerBatch(
     const verifiedTasks = new Set<string>();
     // Keep successfully prepared workflow scopes independently of mutable task states.
     const preparedWorkflows = new Map<string, CareerBatchTask>();
+    const sheetUpdates = new Map<string, Map<SheetResultKind, Set<string>>>();
+    const recordSheetUpdates = (id: string, updates: BatchSheetUpdates) => {
+      const pending = sheetUpdates.get(id) ?? new Map<SheetResultKind, Set<string>>();
+      for (const kind of sheetResultKinds) {
+        const keys = updates[kind];
+        if (!keys?.length) continue;
+        const jobs = pending.get(kind) ?? new Set<string>();
+        for (const key of keys) jobs.add(key);
+        pending.set(kind, jobs);
+      }
+      if (pending.size) sheetUpdates.set(id, pending);
+    };
+    const publishSheetUpdates = (id: string) => {
+      const updates = sheetUpdates.get(id);
+      if (!updates) return;
+      sheetUpdates.delete(id);
+      ops.sheetResultsSynced?.(id, updates);
+    };
     const finishGenerationGroup = async (
       id: string,
-      kind: "salary" | "tailor" | "contents",
+      kind: SheetResultKind,
     ) => {
       const key = id + ":" + kind;
       const matches = (t: CareerBatchTask) => kind === "contents"
@@ -499,18 +521,21 @@ export function registerCareerBatch(
         let remaining = completed;
         while (remaining.length) {
           try {
-            await retryGenerationOperation(
-              () => {
+            const updates = await retryGenerationOperation(
+              async () => {
                 const keys = [...new Set(remaining.map(t => t.applicationId))];
-                if (kind === "contents") return ops.fillDocumentContents
-                  ? ops.fillDocumentContents(id, keys)
-                  : Promise.reject(new Error("Document content syncing is unavailable."));
+                if (kind === "contents") {
+                  if (!ops.fillDocumentContents) throw new Error("Document content syncing is unavailable.");
+                  await ops.fillDocumentContents(id, keys);
+                  return { contents: keys };
+                }
                 const contentKeys = kind === "tailor" ? remaining.filter(t => t.fillDocumentContents && savedStates.get(t.id) === "Done").map(t => t.applicationId) : [];
-                return (contentKeys.length
+                return contentKeys.length
                   ? ops.generationResults?.(id, kind, keys, contentKeys)
-                  : ops.generationResults?.(id, kind, keys)) || Promise.resolve();
+                  : ops.generationResults?.(id, kind, keys);
               },
             );
+            if (updates) recordSheetUpdates(id, updates);
             for (const t of remaining) {
               t.state = savedStates.get(t.id)!;
               t.stage = savedStages.get(t.id);
@@ -1096,6 +1121,16 @@ export function registerCareerBatch(
                     t.profileId,
                     t.action as "salary" | "tailor",
                   );
+                // Parallel profiles can finish their result writes while another profile is still generating.
+                // A prepared workflow remains Running as a parent task until final cleanup.
+                if (!profileScope && sheetUpdates.has(t.profileId) &&
+                    !sheetResultKinds.some(kind => syncingGroups.has(t.profileId + ":" + kind)) &&
+                    !tasks.some(task => task.profileId === t.profileId && (
+                      task.state === "Queued" ||
+                      (task.state === "Running" && !preparedWorkflows.has(task.id)) ||
+                      (task.aggressive && task.state === "Error" && task.retryableFailure) ||
+                      (task.action === "contents" && task.state === "Done" && !syncedTasks.has("contents:" + task.id))
+                    ))) publishSheetUpdates(t.profileId);
               }
             },
           },
@@ -1170,6 +1205,8 @@ export function registerCareerBatch(
               for (const task of tasks) if (task.state === "Queued") task.state = "Cancelled";
               persist();
             }
+            if (!tasks.some(task => task.profileId === profileScope && task.state === "Queued"))
+              publishSheetUpdates(profileScope);
             continuingProfile = undefined;
             if (tasks.some(task => task.state === "Queued")) continue;
           }
@@ -1229,6 +1266,7 @@ export function registerCareerBatch(
         try { await ops.releaseProtection?.(id); contentProfiles.delete(id); }
         catch (error) { stopReason = (error as Error).message + ". Uncheck Protect Google Sheets during generation to retry unlocking."; }
       }
+      for (const id of sheetUpdates.keys()) publishSheetUpdates(id);
       running = false;
       // Completed history stays visible, but must not republish over a later Sheet refresh.
       const stillActive = new Set(
