@@ -136,7 +136,7 @@ export function aiInputCatalog(p: CareerProfile) {
 }
 export function selectedAiInputs(
   p: CareerProfile,
-  a: CareerApplication,
+  a: CareerApplication | undefined,
   kind: "salary" | "documents",
   secret?: PrivateProfile,
 ) {
@@ -147,9 +147,9 @@ export function selectedAiInputs(
     if (!catalog.has(path)) continue;
     const [group, key] = path.split(".");
     let value: unknown;
-    if (group === "job") value = (a as any)[key];
+    if (group === "job") value = a?.[key as keyof CareerApplication];
     else if (group === "template")
-      value = profileTemplateValues(p, {
+      value = profileTemplateValues(p, a && {
         date: a.date,
         company: a.company,
         jobTitle: a.title,

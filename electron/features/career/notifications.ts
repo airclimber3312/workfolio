@@ -7,6 +7,7 @@ import {
   notificationFieldValues,
   notificationProviderLabels,
   notificationProviders,
+  formatCareerNotification,
   renderCareerNotification,
   type CareerNotificationSettings,
   type CareerNotifications,
@@ -115,7 +116,7 @@ export class CareerNotificationsService {
       const { jobs = [], variables, count = jobs.length } = details();
       const [first] = jobs;
       const values: NotificationVariables = {
-        ...notificationFieldValues(profile, event),
+        ...(event === "profile" ? notificationFieldValues(profile, event) : { "profile.name": profile.name }),
         profile: profileLabel, profile_name: profile.name, event: notificationEventLabels[event], update,
         count: String(count), job: first?.title, company: first?.company, job_url: first?.url,
         jobs: [...jobs.slice(0, 20).map(job => job.title + (job.company ? " — " + job.company : "")), ...(jobs.length > 20 ? ["… and " + (jobs.length - 20) + " more"] : [])].join("\n"),
@@ -150,6 +151,7 @@ export class CareerNotificationsService {
   }
   private send(provider: NotificationProvider, value: string, message: string, stillEnabled?: () => boolean) {
     const url = notificationWebhook(provider, value);
+    message = formatCareerNotification(provider, message);
     const characters = Array.from(message);
     if (!characters.length) throw new Error("The message is empty after replacing variables.");
     const text = characters.length <= 10000 ? message : characters.slice(0, 9999).join("") + "…";

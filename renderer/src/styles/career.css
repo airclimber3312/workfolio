@@ -1239,6 +1239,8 @@
 .career-notification-editor select { max-width: 360px; }
 .career-notification-editor pre {
   padding: 10px 12px;
+  max-height: 16rem;
+  overflow: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--input);

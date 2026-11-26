@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { applicationSchema, blankProfile } from "../../shared/career";
 import { aiRequestSettings } from "../../shared/careerAIRequest";
-import { careerNotificationsSchema, notificationFieldGroups, notificationFieldValues } from "../../shared/careerNotifications";
+import { careerNotificationsSchema, notificationFieldGroups, notificationFieldValues, renderCareerNotification } from "../../shared/careerNotifications";
 import { randomUUID } from "node:crypto";
 import { WorkspaceDatabase } from "../../electron/infrastructure/database";
 import { CareerRepository } from "../../electron/features/career/repository";
@@ -66,6 +66,23 @@ it("sends custom test text to the saved destination without enabling automatic d
   expect(JSON.parse(String(options?.body))).toEqual({ text: "Checking the channel!\nFrom Workfolio." });
   expect(request).toHaveBeenCalledOnce();
   expect(service.read(profile.id).rules.pumble.enabled).toBe(false);
+});
+
+it("formats a copied Pumble ID as a mention in test and automatic messages", async () => {
+  const { repo, service, request } = fixture();
+  const profile = repo.saveProfile(blankProfile());
+  const id = "617b5787b139cf18de151347";
+  const shorthand = "Hey <<@" + id + ">>.";
+  const mention = "Hey <<@{{" + id + "}}>>.";
+  service.save(profile.id, { pumble: { enabled: true, links: { enabled: true, message: shorthand } } }, { pumble });
+  service.publish(profile.id, "links", "Adding job links");
+  await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toBe(mention);
+  const other = repo.saveProfile(blankProfile());
+  const otherHook = pumble.replace("test-secret", "test-two");
+  service.save(other.id, {}, { pumble: otherHook });
+  await service.test(other.id, "pumble", shorthand + " " + mention);
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body)).text).toBe(mention + " " + mention);
 });
 
 it("keeps webhook credentials outside profile data and backups and saves rule changes atomically", async () => {
@@ -131,6 +148,10 @@ it("offers and delivers static template fields and inputs without generated outp
   const info = notificationFieldValues(profile, "profile");
   expect(info["data.tagline"]).toBe("Data engineer");
   expect(info).not.toHaveProperty(["data.jobTitle"]);
+  expect(renderCareerNotification(
+    "{{profile.name}} | {{data.city}} | {{template.tagline}} | {{data.tagline}} | {{job.title}}",
+    notificationFieldValues(profile, "links"),
+  )).toBe("Example Candidate | Portland | Data engineer | Data engineer |");
   const job = applicationSchema.parse({ id: randomUUID(), profileId: profile.id, title: "Platform Engineer", company: "Example", url: "https://example.com/job", date: "2026-11-25", salaryMin: 120000, createdAt: 1, updatedAt: 1 });
   service.save(profile.id, { slack: { enabled: true, links: {
     enabled: true,

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CareerProfile } from "../../../../shared/career";
 import {
   notificationEvents, notificationEventLabels, notificationProviders, notificationProviderLabels,
-  notificationFieldGroups, renderCareerNotification,
+  notificationFieldGroups, notificationFieldValues, formatCareerNotification, renderCareerNotification,
   type CareerNotifications, type CareerNotificationSettings, type NotificationEvent, type NotificationProvider,
 } from "../../../../shared/careerNotifications";
 import { useUnsavedSheet } from "./useUnsavedSheet";
@@ -58,33 +58,15 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const hasUrl = credential === undefined ? connected : !!credential?.trim();
   const canTest = connected && credential === undefined;
   const testMessage = testDrafts[provider] ?? "Workfolio test notification for " + (profile.label || profile.name) + ".";
-  const jobExample: Record<string, string> = {
-    "job.title": "Software Engineer",
-    "job.company": "Example Company",
-    "job.date": "2026-11-25",
-    "job.url": "https://example.com/jobs/123",
-    "data.jobTitle": "Software Engineer",
-    "data.company": "Example Company",
-  };
-  const sample = (event: NotificationEvent) => renderCareerNotification(destination[event].message, {
-    ...Object.fromEntries(fieldGroups.flatMap(group => group.fields.map(field => [
-      field.key, jobExample[field.key] ?? "Example value for " + field.label,
-    ]))),
-    "profile.name": profile.name,
+  const preview = (event: NotificationEvent) => formatCareerNotification(provider, renderCareerNotification(destination[event].message, {
+    ...(event === "sheet" && notificationFieldValues(profile, event, undefined, "salary")),
+    ...notificationFieldValues(profile, event),
     profile: profile.label || profile.name, profile_name: profile.name, event: notificationEventLabels[event],
-    update: event === "profile" ? "Profile Info" : event === "sheet" ? "Resume and cover letter links" : "Adding job links from the clipboard",
-    count: event === "profile" ? "3" : "1",
-    job: event === "profile" ? "" : "Software Engineer", company: event === "profile" ? "" : "Example Company",
-    jobs: event === "profile" ? "" : "Software Engineer — Example Company",
-    date: "2026-11-25", job_url: event === "profile" ? "" : "https://example.com/jobs/123",
+    update: event === "profile" ? "Profile Info" : event === "links" ? "Adding job links from the clipboard" : "",
     sheet_url: profile.sheetId ? "https://docs.google.com/spreadsheets/d/" + profile.sheetId + "/edit" : "",
-    resume_url: event === "sheet" ? "https://example.com/resume.pdf" : "",
-    cover_letter_url: event === "sheet" ? "https://example.com/cover-letter.pdf" : "",
-    ...(event !== "profile" && {
-      model: profile.generationModel || "Example model", prompt: profile.tailoringPromptName || "Resume and cover letter prompt",
-      prompt_text: "Example prompt instructions", resume_template: "Example resume template", cover_letter_template: "Example cover letter template",
-    }),
-  });
+    count: "", job: "", company: "", jobs: "", date: "", job_url: "",
+    resume_url: "", cover_letter_url: "", model: "", prompt: "", prompt_text: "", resume_template: "", cover_letter_template: "",
+  }));
 
   return <section className="card career-notifications">
     <h3>Notifications</h3>
@@ -157,8 +139,9 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
             </optgroup>)}
           </select></label>
           <p className="muted">{event === "profile" ? "Uses selected Info fields and this profile’s Template fields." : "Uses saved inputs and values from this profile’s Template fields. Job values use the first job in a batch."}</p>
-          <strong>Example preview</strong>
-          <pre>{sample(event) || "No message text"}</pre>
+          <strong>Message preview</strong>
+          <pre>{preview(event) || "No message text"}</pre>
+          {event !== "profile" && <small>Job values appear when the notification is sent.</small>}
         </div>}
       </div>)}
     </div>

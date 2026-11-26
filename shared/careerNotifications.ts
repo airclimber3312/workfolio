@@ -106,18 +106,15 @@ export function notificationFieldValues(
   if (event === "profile") {
     for (const field of notificationInfoFields(profile))
       values["profile." + field.key] = variableText(profileFieldValue(profile, undefined, field));
-  }
-  if (job) {
+  } else {
     const inputs = selectedAiInputs(profile, job, kind);
     for (const field of promptFields(profile, [kind])) {
       const [group, key] = field.key.split(".");
       if (field.key !== "profile.name") values[field.key] = variableText(inputs[group]?.[key]);
     }
   }
-  if (job || event === "profile") {
-    const local = profileTemplateValues(profile, job && { date: job.date, company: job.company, jobTitle: job.title });
-    for (const key of staticTemplateFields(profile, event)) values["data." + key] = local[key] ?? "";
-  }
+  const local = profileTemplateValues(profile, job && { date: job.date, company: job.company, jobTitle: job.title });
+  for (const key of staticTemplateFields(profile, event)) values["data." + key] = local[key] ?? "";
   return values;
 }
 
@@ -126,4 +123,8 @@ export function renderCareerNotification(message: string, values: NotificationVa
     Object.hasOwn(values, key) ? values[key] || "" : key.includes(".") ? "" : token
   );
   return rendered.trim();
+}
+
+export function formatCareerNotification(provider: NotificationProvider, message: string) {
+  return provider === "pumble" ? message.replace(/<<@([a-f0-9]{24})>>/gi, "<<@{{$1}}>>") : message;
 }
