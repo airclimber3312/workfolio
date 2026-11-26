@@ -562,7 +562,7 @@ export interface CareerFormattingUpdate {
 export interface CareerAPI {
   careerNotifications(profile: string): Promise<CareerNotificationSettings>;
   careerSaveNotifications(profile: string, rules: CareerNotifications, credentials: Partial<Record<NotificationProvider, string | null>>): Promise<CareerNotificationSettings>;
-  careerTestNotification(profile: string, provider: NotificationProvider): Promise<void>;
+  careerTestNotification(profile: string, provider: NotificationProvider, message: string): Promise<void>;
   careerInterviewProfiles(): Promise<CareerProfile[]>;
   careerCallCalendar(): Promise<import("./careerCalls").CallCalendarData>;
   careerSaveCalendarBlock(value: import("./careerCalendarBlocks").CalendarBlock): Promise<void>;

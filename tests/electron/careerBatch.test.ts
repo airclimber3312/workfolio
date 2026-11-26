@@ -63,6 +63,45 @@ const job = (p: string, i = 0) =>
     createdAt: i + 1,
     updatedAt: 1,
   });
+it("notifies once per profile when clipboard links start being added", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-link-import-notification-"));
+  const db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s });
+  const handlers = new Map<string, Function>();
+  const linksAdding = vi.fn();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const first = repo.saveProfile(profile());
+    const second = repo.saveProfile(profile());
+    const append = vi.fn(async (id: string, jobs: ReturnType<typeof job>[]) => {
+      expect(linksAdding).toHaveBeenLastCalledWith(id, jobs);
+      if (id === first.id) await gate;
+      return jobs.length;
+    });
+    registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), generate: async () => ({}),
+      salary: async () => {}, sync: async () => {}, linksAdding, append,
+    });
+    const importLinks = handlers.get("career:batch:import")!;
+    const pending = importLinks([first.id, second.id], "https://example.com/job1\nhttps://example.com/job2", "");
+    await vi.waitFor(() => expect(append).toHaveBeenCalledOnce());
+    expect(linksAdding).toHaveBeenCalledExactlyOnceWith(first.id, expect.arrayContaining([
+      expect.objectContaining({ url: "https://example.com/job1" }),
+      expect.objectContaining({ url: "https://example.com/job2" }),
+    ]));
+    release();
+    expect(await pending).toMatchObject({ imported: 4, errors: [] });
+    expect(linksAdding).toHaveBeenCalledTimes(2);
+    expect(linksAdding).toHaveBeenLastCalledWith(second.id, expect.any(Array));
+    await importLinks([first.id], "Invalid clipboard text", "");
+    expect(linksAdding).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 it.each([false, true])("publishes one Sheet update per profile before later profiles finish (protect=%s)", async protect => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-sheet-notification-"));
   const db = new WorkspaceDatabase(root);
@@ -125,23 +164,18 @@ it.each([
     repo.saveConfig({ generationProtectionByProfile: { [p.id]: enabled } });
     const apps = Array.from({ length: 3 }, (_, i) => repo.saveApplication(job(p.id, i)));
     const generated = new Set<string>();
-    const notified = vi.fn();
     const protect = vi.fn(async () => { held = true; });
     const release = vi.fn(async () => { held = false; });
     const contents = vi.fn(async (_id: string, keys: string[]) => {
       expect(held).toBe(enabled);
       expect(new Set(keys)).toEqual(new Set(apps.map(app => app.id)));
-      if (action === "workflow") {
-        expect(generated.size).toBe(3);
-        expect(notified).toHaveBeenCalledExactlyOnceWith(p.id, expect.arrayContaining(keys));
-      }
+      if (action === "workflow") expect(generated.size).toBe(3);
       await gate;
       expect(held).toBe(enabled);
     });
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
       unlocked: () => {}, locked: async (_, fn) => fn(), protectGeneration: protect, releaseProtection: release,
       generate: async (_id, key) => { generated.add(key); return {}; }, salary: async () => {}, sync: async () => {},
-      documentsGenerated: notified,
       fillDocumentContents: contents, reconcile: async () => { expect(held).toBe(enabled); },
       generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); },
     });

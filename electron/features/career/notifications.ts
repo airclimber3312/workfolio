@@ -18,7 +18,7 @@ import type { CareerApplication, CareerProfile, CareerTemplate } from "../../../
 import { profileToday } from "../../../shared/careerWorkbook";
 import type { CareerRepository } from "./repository";
 
-export type NotificationJob = Pick<CareerApplication, "title" | "company" | "url" | "date" | "resumeUrl" | "coverUrl">;
+type NotificationJob = Pick<CareerApplication, "title" | "company" | "url" | "date" | "resumeUrl" | "coverUrl">;
 const key = (id: string) => "career-notifications:" + id;
 const credentialKey = (id: string, provider: NotificationProvider) => key(id) + ":" + provider;
 const credentialsSchema = z.object({
@@ -92,12 +92,13 @@ export class CareerNotificationsService {
     });
     return this.read(id);
   }
-  async test(id: string, input: unknown) {
+  async test(id: string, input: unknown, text: unknown) {
     const provider = z.enum(notificationProviders).parse(input);
-    const profile = this.repo.profile(id);
+    const message = z.string().max(10000).refine(value => !!value.trim(), "Enter a test message.").parse(text);
+    this.repo.profile(id);
     const url = this.repo.secret(credentialKey(id, provider));
     if (!url) throw new Error("Save a webhook URL before sending a test.");
-    await this.send(provider, url, "Workfolio test notification for " + (profile.label || profile.name) + ".");
+    await this.send(provider, url, message);
   }
   publish(id: string, event: NotificationEvent, update: string, details: () => {
     jobs?: NotificationJob[];

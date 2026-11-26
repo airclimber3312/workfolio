@@ -68,7 +68,7 @@ export function registerCareerBatch(
       contentKeys?: string[],
     ) => Promise<BatchSheetUpdates | void>;
     sheetResultsSynced?: (id: string, updates: ReadonlyMap<SheetResultKind, ReadonlySet<string>>) => void;
-    documentsGenerated?: (id: string, keys: string[]) => void;
+    linksAdding?: (id: string, jobs: CareerApplication[]) => void;
     validateDocuments?: (id: string) => void;
     fillDocumentContents?: (id: string, apps: string[]) => Promise<void>;
     hasAtsCandidate?: (id:string,app:string) => boolean;
@@ -505,7 +505,6 @@ export function registerCareerBatch(
       );
       if (!completed.length) return;
       syncingGroups.add(key);
-      if (kind === "tailor") ops.documentsGenerated?.(id, [...new Set(completed.map(task => task.applicationId))]);
       const savedStages = new Map(completed.map((t) => [t.id, t.stage]));
       const savedStates = new Map(completed.map((t) => [t.id, t.state]));
       for (const t of completed) {
@@ -1523,19 +1522,25 @@ export function registerCareerBatch(
           preserveRows: true,
           excluded,
         }).map((row) => ({ ...row, id: randomUUID() }));
+        if (!pending.length) continue;
         if (ops.append) {
-          const added = await ops.locked(id, () => ops.append!(id, pending));
+          const added = await ops.locked(id, () => {
+            ops.linksAdding?.(id, pending);
+            return ops.append!(id, pending);
+          });
           imported += added;
           skipped += pending.length - added;
           duplicates.push(...(ops.importDuplicates?.(id) || []));
           for (const row of applicationsFor(id, true))
             if (pending.some((a) => a.id === row.id)) applications.push(row.id);
-        } else
+        } else {
+          ops.linksAdding?.(id, pending);
           for (const row of pending) {
             repo.saveApplication(row);
             applications.push(row.id);
             imported++;
           }
+        }
       } catch (error) {
         errors.push({ profileId: id, message: (error as Error).message });
       }

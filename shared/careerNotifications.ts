@@ -6,21 +6,21 @@ import { localTemplateKeys, profileTemplateValues, validTemplateKey } from "./ca
 
 export const notificationProviders = ["slack", "pumble"] as const;
 export type NotificationProvider = typeof notificationProviders[number];
-export const notificationEvents = ["documents", "sheet", "profile"] as const;
+export const notificationEvents = ["links", "sheet", "profile"] as const;
 export type NotificationEvent = typeof notificationEvents[number];
 export const notificationProviderLabels = { slack: "Slack", pumble: "Pumble" };
 export const notificationEventLabels = {
-  documents: "Resume and cover letter generated",
+  links: "Job link import started",
   sheet: "Google Sheet updated",
   profile: "Profile Info synced",
 };
 const previousDefaults = {
-  documents: "Resume and cover letter sets generated for {{profile}} ({{count}}).\n{{jobs}}",
+  links: "Resume and cover letter sets generated for {{profile}} ({{count}}).\n{{jobs}}",
   sheet: "{{profile}} updated Google Sheets ({{update}}).\n{{jobs}}\n{{sheet_url}}",
   profile: "{{profile}} synced profile Info to Google Sheets.\n{{sheet_url}}",
 };
 const defaults = {
-  documents: "Resume and cover letter generation finished for {{profile.name}}.",
+  links: "Workfolio is adding job links for {{profile.name}}.",
   sheet: "Google Sheets updated for {{profile.name}}.",
   profile: "Profile Info synced to Google Sheets for {{profile.name}}.",
 };
@@ -29,12 +29,20 @@ const rule = (event: NotificationEvent) => z.object({
   message: z.string().max(10000).default(defaults[event])
     .transform(message => message === previousDefaults[event] ? defaults[event] : message),
 }).default({});
-const destination = z.object({
+const destination = z.preprocess(value => {
+  if (!value || typeof value !== "object" || "links" in value || !("documents" in value)) return value;
+  const legacy = value.documents;
+  if (!legacy || typeof legacy !== "object") return value;
+  const message = "message" in legacy && typeof legacy.message === "string" ? legacy.message : undefined;
+  const defaultMessage = !message || message === previousDefaults.links ||
+    message === "Resume and cover letter generation finished for {{profile.name}}.";
+  return { ...value, links: defaultMessage ? { ...legacy, message: defaults.links } : { enabled: false, message } };
+}, z.object({
   enabled: z.boolean().default(false),
-  documents: rule("documents"),
+  links: rule("links"),
   sheet: rule("sheet"),
   profile: rule("profile"),
-}).default({});
+})).default({});
 export const careerNotificationsSchema = z.object({ slack: destination, pumble: destination });
 export type CareerNotifications = z.infer<typeof careerNotificationsSchema>;
 export type CareerNotificationSettings = {

@@ -74,7 +74,7 @@ const api: DesktopAPI = {
   careerSaveProfileStatus: (profile, status) => ipcRenderer.invoke("career:profile:status", profile, status),
   careerNotifications: profile => ipcRenderer.invoke("career:notifications", profile),
   careerSaveNotifications: (profile, rules, credentials) => ipcRenderer.invoke("career:notifications:save", profile, rules, credentials),
-  careerTestNotification: (profile, provider) => ipcRenderer.invoke("career:notifications:test", profile, provider),
+  careerTestNotification: (profile, provider, message) => ipcRenderer.invoke("career:notifications:test", profile, provider, message),
   careerSaveProfileGenerationSettings: (profile, settings) => ipcRenderer.invoke("career:profile:generation-settings", profile, settings),
   careerSaveProfile: (profile, privateData) =>
     ipcRenderer.invoke("career:profile:save", profile, privateData),

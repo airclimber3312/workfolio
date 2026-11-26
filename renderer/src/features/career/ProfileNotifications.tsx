@@ -19,6 +19,8 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const [credentials, setCredentials] = useState<CredentialEdits>({});
   const [provider, selectProvider] = useState<NotificationProvider>("slack");
   const [expanded, setExpanded] = useState<NotificationEvent | null>(null);
+  const [testOpen, setTestOpen] = useState(false);
+  const [testDrafts, setTestDrafts] = useState<Partial<Record<NotificationProvider, string>>>({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -46,7 +48,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const destination = rules[provider];
   const editDestination = (patch: Partial<typeof destination>) =>
     setRules(current => current && ({ ...current, [provider]: { ...current[provider], ...patch } }));
-  const changeRule = (event: NotificationEvent, patch: Partial<typeof destination.documents>) =>
+  const changeRule = (event: NotificationEvent, patch: Partial<typeof destination.links>) =>
     setRules(current => current && ({
       ...current, [provider]: { ...current[provider], [event]: { ...current[provider][event], ...patch } },
     }));
@@ -54,6 +56,8 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const credential = credentials[provider];
   const label = notificationProviderLabels[provider];
   const hasUrl = credential === undefined ? connected : !!credential?.trim();
+  const canTest = connected && credential === undefined;
+  const testMessage = testDrafts[provider] ?? "Workfolio test notification for " + (profile.label || profile.name) + ".";
   const jobExample: Record<string, string> = {
     "job.title": "Software Engineer",
     "job.company": "Example Company",
@@ -68,7 +72,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     ]))),
     "profile.name": profile.name,
     profile: profile.label || profile.name, profile_name: profile.name, event: notificationEventLabels[event],
-    update: event === "profile" ? "Profile Info" : event === "sheet" ? "Resume and cover letter links" : "Generated documents saved in Workfolio",
+    update: event === "profile" ? "Profile Info" : event === "sheet" ? "Resume and cover letter links" : "Adding job links from the clipboard",
     count: event === "profile" ? "3" : "1",
     job: event === "profile" ? "" : "Software Engineer", company: event === "profile" ? "" : "Example Company",
     jobs: event === "profile" ? "" : "Software Engineer — Example Company",
@@ -87,7 +91,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     <p className="muted">Send this profile’s updates to Slack, Pumble, or both. Each incoming webhook points to a channel.</p>
     <nav className="career-notification-providers" aria-label="Messaging providers">
       {notificationProviders.map(item => <button key={item} type="button" aria-pressed={item === provider}
-        className={item === provider ? "active" : ""} onClick={() => { selectProvider(item); setExpanded(null); }}>
+        className={item === provider ? "active" : ""} onClick={() => { selectProvider(item); setExpanded(null); setTestOpen(false); }}>
         {notificationProviderLabels[item]}
       </button>)}
     </nav>
@@ -110,16 +114,25 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
       <div className="button-row">
         <label className="native-check"><input type="checkbox" checked={destination.enabled}
           disabled={busy || (!hasUrl && !destination.enabled)} onChange={event => editDestination({ enabled: event.target.checked })} />Enable {label} delivery</label>
-        <button type="button" disabled={busy || !connected || credential !== undefined} onClick={() => void run(async () => {
-          await window.desktop.careerTestNotification(profile.id, provider);
-          setStatus("Test message sent to " + label + ".");
-        })}>Send test message</button>
+        <button type="button" aria-expanded={testOpen} disabled={busy || !canTest} onClick={() => setTestOpen(!testOpen)}>
+          {testOpen ? "Close test message" : "Test message…"}
+        </button>
         {connected && credential !== null && <button type="button" disabled={busy} onClick={() => {
           setCredentials(current => ({ ...current, [provider]: null }));
           editDestination({ enabled: false });
         }}>Disconnect</button>}
         {credential === null && <span className="muted">Save to disconnect.</span>}
       </div>
+      {testOpen && canTest && <div className="career-notification-editor">
+        <label>Test message<textarea aria-label="Test message" rows={2} maxLength={10000} value={testMessage}
+          disabled={busy} onChange={event => setTestDrafts(drafts => ({ ...drafts, [provider]: event.target.value }))} /></label>
+        <div className="button-row">
+          <button type="button" disabled={busy || !testMessage.trim()} onClick={() => void run(async () => {
+            await window.desktop.careerTestNotification(profile.id, provider, testMessage);
+            setStatus("Test message sent to " + label + ".");
+          })}>Send test message</button>
+        </div>
+      </div>}
     </div>
     <div className="career-notification-events">
       {notificationEvents.map(event => <div className="career-notification-event" key={event}>

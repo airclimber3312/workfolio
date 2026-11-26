@@ -39,22 +39,33 @@ it("routes each enabled event to its profile's webhook and renders only configur
   const alpha = repo.saveProfile({ ...blankProfile(), name: "Alpha", label: "Alpha" });
   const beta = repo.saveProfile({ ...blankProfile(), name: "Beta", label: "Beta" });
   service.save(alpha.id, {
-    slack: { enabled: true, documents: { enabled: true, message: "{{profile}} {{count}} {{prompt}} {{resume_template}} {{jobs}}" } },
-    pumble: { enabled: false, documents: { enabled: true } },
+    slack: { enabled: true, links: { enabled: true, message: "{{profile}} {{count}} {{jobs}}" } },
+    pumble: { enabled: false, links: { enabled: true } },
   }, { slack, pumble });
   service.save(beta.id, { pumble: { enabled: true, sheet: { enabled: true, message: "{{profile}} {{update}} {{resume_url}}" } } }, { pumble });
   const job = { title: "Engineer", company: "Example", url: "https://example.com/job", date: "2026-11-25", resumeUrl: "https://example.com/resume", coverUrl: "" };
-  service.publish(alpha.id, "documents", "Documents saved", () => ({
-    jobs: [job], variables: { prompt: "Engineering prompt", resume_template: "Resume v2", prompt_text: "Private configured instructions" },
-  }));
+  service.publish(alpha.id, "links", "Adding job links", () => ({ jobs: [job] }));
   service.publish(alpha.id, "sheet", "Ignored");
-  service.publish(beta.id, "documents", "Ignored");
+  service.publish(beta.id, "links", "Ignored");
   service.publish(beta.id, "sheet", "Document links", () => ({ jobs: [job] }));
   await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   expect(request.mock.calls.map(([url, options]) => [url, JSON.parse(String(options?.body)).text])).toEqual([
-    [slack, "Alpha 1 Engineering prompt Resume v2 Engineer — Example"],
+    [slack, "Alpha 1 Engineer — Example"],
     [pumble, "Beta Document links https://example.com/resume"],
   ]);
+});
+
+it("sends custom test text to the saved destination without enabling automatic delivery", async () => {
+  const { repo, service, request } = fixture();
+  const profile = repo.saveProfile(blankProfile());
+  service.save(profile.id, {}, { pumble });
+  await expect(service.test(profile.id, "pumble", " \n ")).rejects.toThrow("Enter a test message");
+  await service.test(profile.id, "pumble", "Checking the channel!\nFrom Workfolio.");
+  const [url, options] = request.mock.calls[0];
+  expect(url).toBe(pumble);
+  expect(JSON.parse(String(options?.body))).toEqual({ text: "Checking the channel!\nFrom Workfolio." });
+  expect(request).toHaveBeenCalledOnce();
+  expect(service.read(profile.id).rules.pumble.enabled).toBe(false);
 });
 
 it("keeps webhook credentials outside profile data and backups and saves rule changes atomically", async () => {
@@ -111,7 +122,7 @@ it("offers and delivers static template fields and inputs without generated outp
     ...base,
     aiRequests: { ...settings, documents: { ...settings.documents, inputs: ["job.title", "job.salaryMin", "profile.ssn", "template.tagline"] } },
   });
-  const groups = notificationFieldGroups(profile, "documents");
+  const groups = notificationFieldGroups(profile, "links");
   expect(groups.find(group => group.label === "Template fields")?.fields.map(field => field.key))
     .toEqual(expect.arrayContaining(["data.fullName", "data.tagline", "data.jobTitle"]));
   const fields = groups.flatMap(group => group.fields.map(field => field.key));
@@ -121,13 +132,13 @@ it("offers and delivers static template fields and inputs without generated outp
   expect(info["data.tagline"]).toBe("Data engineer");
   expect(info).not.toHaveProperty(["data.jobTitle"]);
   const job = applicationSchema.parse({ id: randomUUID(), profileId: profile.id, title: "Platform Engineer", company: "Example", url: "https://example.com/job", date: "2026-11-25", salaryMin: 120000, createdAt: 1, updatedAt: 1 });
-  service.save(profile.id, { slack: { enabled: true, documents: {
+  service.save(profile.id, { slack: { enabled: true, links: {
     enabled: true,
     message: "{{job.title}} / {{data.fullName}} / {{template.tagline}} / {{data.jobTitle}}\n{{data.techStack}}{{data.highlights}}{{data.coverIntro}}{{profile.ssn}}{{job.salaryMin}}{{job.company}}",
   } } }, { slack });
-  service.publish(profile.id, "documents", "Documents saved", () => ({
+  service.publish(profile.id, "links", "Adding job links", () => ({
     jobs: [job],
-    variables: notificationFieldValues(profile, "documents", job),
+    variables: notificationFieldValues(profile, "links", job),
   }));
   await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
   expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toBe(
@@ -137,9 +148,12 @@ it("offers and delivers static template fields and inputs without generated outp
 
 it("updates the original default messages while preserving customized legacy messages", () => {
   const rules = careerNotificationsSchema.parse({
-    slack: { sheet: { message: "{{profile}} updated Google Sheets ({{update}}).\n{{jobs}}\n{{sheet_url}}" } },
-    pumble: { sheet: { message: "My resume URL is {{resume_url}}" } },
+    slack: { documents: { enabled: true, message: "Resume and cover letter generation finished for {{profile.name}}." }, sheet: { message: "{{profile}} updated Google Sheets ({{update}}).\n{{jobs}}\n{{sheet_url}}" } },
+    pumble: { documents: { enabled: true, message: "Your resume is ready." }, sheet: { message: "My resume URL is {{resume_url}}" } },
   });
   expect(rules.slack.sheet.message).toBe("Google Sheets updated for {{profile.name}}.");
   expect(rules.pumble.sheet.message).toBe("My resume URL is {{resume_url}}");
+  expect(rules.slack.links).toEqual({ enabled: true, message: "Workfolio is adding job links for {{profile.name}}." });
+  expect(rules.pumble.links).toEqual({ enabled: false, message: "Your resume is ready." });
+  expect(rules.pumble).not.toHaveProperty("documents");
 });
