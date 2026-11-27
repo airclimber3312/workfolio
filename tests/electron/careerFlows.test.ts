@@ -2,6 +2,7 @@ import { applicationRow } from "../../electron/features/career/tabular";
 import { it, expect, vi, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { profileSchema, applicationSchema } from "../../shared/career";
+import { aiRequestSettings } from "../../shared/careerAIRequest";
 import { generateSalary } from "../../electron/features/career/poe";
 import { normalizeTemplate } from "../../electron/features/career/templateImport";
 afterEach(() => vi.unstubAllGlobals());
@@ -29,6 +30,8 @@ const app = (id: string) =>
 it("uses the supplied Poe salary shape and candidate geography, preserving posted vs estimated sources", async () => {
   const p = profile(),
     a = app(p.id);
+  p.aiRequests = aiRequestSettings(p);
+  p.aiRequests.salary.inputs.push("template.city", "template.state");
   const fetcher = vi.fn(
     async (_input: unknown, _init?: RequestInit) =>
       new Response(

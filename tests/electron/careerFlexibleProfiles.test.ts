@@ -92,46 +92,16 @@ it("fills address history locally in HTML without requiring or sending it to AI"
     }).addressHistory,
   ).toBe("Explicit local override");
 });
-it("defaults AI inputs to career facts, keeps geography for salary, and preserves saved choices", () => {
+it("defaults both AI requests to four job fields and preserves saved choices", () => {
   const p = profile(),
     settings = aiRequestSettings(p);
-  const contact = [
-    "name",
-    "firstName",
-    "middleName",
-    "lastName",
-    "preferredName",
-    "email",
-    "phone",
-    "linkedin",
-    "github",
-    "street",
-    "postalCode",
-    "ssn",
-    "dob",
-  ];
+  const defaultInputs = ["job.title", "job.company", "job.description", "job.stack"];
   for (const kind of ["salary", "documents"] as const) {
-    for (const key of contact)
-      expect(settings[kind].inputs).not.toContain("template." + key);
-    expect(settings[kind].inputs).toEqual(
-      expect.arrayContaining([
-        "template.experience",
-        "template.skills",
-        "job.description",
-      ]),
-    );
+    expect(settings[kind].inputs).toEqual(defaultInputs);
   }
-  expect(settings.documents.inputs).not.toContain("template.city");
-  expect(settings.documents.inputs).not.toContain("template.state");
-  expect(settings.salary.inputs).toEqual(
-    expect.arrayContaining([
-      "template.city",
-      "template.state",
-      "template.country",
-    ]),
-  );
   p.aiRequests = {
     ...settings,
+    salary: { ...settings.salary, inputs: [] },
     documents: {
       ...settings.documents,
       inputs: ["profile.email", "job.title"],
@@ -141,11 +111,9 @@ it("defaults AI inputs to career facts, keeps geography for salary, and preserve
     "template.email",
     "job.title",
   ]);
-  expect(
-    aiRequestSettings({ ...p, aiRequests: undefined }).documents.inputs,
-  ).not.toContain("template.email");
+  expect(aiRequestSettings(p).salary.inputs).toEqual([]);
 });
-it("omits contact details from actual default requests while retaining local template values", async () => {
+it("sends only job data in default requests while retaining local template values", async () => {
   const p = profileSchema.parse({
       ...profile(),
       email: "local-contact@example.com",
@@ -189,8 +157,9 @@ it("omits contact details from actual default requests while retaining local tem
   for (const call of fetcher.mock.calls) {
     const body = JSON.parse(call[1].body),
       user = JSON.parse(body.messages.at(-1).content);
-    for (const key of ["name", "email", "phone", "linkedin", "github"])
-      expect(user.template).not.toHaveProperty(key);
+    expect(user).toEqual({
+      job: { title: a.title, company: a.company, description: a.description, stack: a.stack },
+    });
     expect(JSON.stringify(body)).not.toContain("local-contact@example.com");
   }
   expect(profileTemplateValues(p)).toMatchObject({
