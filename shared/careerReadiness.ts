@@ -25,8 +25,13 @@ export function careerReadiness(
   };
   checkModel(profile.salaryModel||profile.generationModel||config.model,salary,"salary");
   checkModel(profile.generationModel||config.model,documents,"resume & cover letter");
-  if (!(profile.salaryPrompt.trim()||profile.aiRequests?.salary.instructions.trim()||profile.aiRequests?.salary.userPrompt.trim()||profile.aiRequests?.salary.responsePrompt?.trim())) salary.push("Add a salary generation prompt in AI & templates.");
-  if (!(profile.tailoringPrompt.trim()||profile.aiRequests?.documents.instructions.trim()||profile.aiRequests?.documents.userPrompt.trim()||profile.aiRequests?.documents.responsePrompt?.trim())) documents.push("Add a resume & cover letter generation prompt in AI & templates.");
+  const hasRequestPrompt = (kind: "salary" | "documents") => {
+    const saved = profile.aiRequests?.[kind];
+    const system = saved?.systemPrompt ?? [saved?.instructions, saved?.responsePrompt].filter(Boolean).join("\n\n");
+    return system.trim() || saved?.userPrompt.trim();
+  };
+  if (!(profile.salaryPrompt.trim() || hasRequestPrompt("salary"))) salary.push("Add a salary generation prompt in AI & templates.");
+  if (!(profile.tailoringPrompt.trim() || hasRequestPrompt("documents"))) documents.push("Add a resume & cover letter generation prompt in AI & templates.");
   for (const [kind, id] of [["resume", profile.defaultResumeTemplate], ["cover", profile.defaultCoverTemplate]])
     if (!templates.some(t => t.id === id && t.profileId === profile.id && t.kind === kind))
       documents.push(`Import and select a ${kind === "resume" ? "resume" : "cover letter"} HTML template in AI & templates.`);

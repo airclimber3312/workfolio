@@ -429,7 +429,7 @@ export function SheetAI({
             void performLocal("Saving generation settings…", "Profile AI settings saved.", async () => {
               const settings = profileGenerationSettingsSchema.parse({
                 ...draft,
-                aiRequests: draft.aiRequests ?? aiRequestSettings(draft),
+                aiRequests: aiRequestSettings(draft),
               });
               await window.desktop.careerSaveProfileGenerationSettings(profile.id, settings);
               await refresh();

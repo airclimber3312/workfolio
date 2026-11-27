@@ -40,6 +40,7 @@ function fixture() {
   for (const kind of ["salary", "documents"] as const)
     Object.assign(p.aiRequests[kind], {
       inputs: ["job.title"],
+      systemPrompt: undefined,
       instructions: "",
       responsePrompt: "",
       userPrompt: "Role: {{job.title}}",
@@ -115,8 +116,8 @@ it("sends no hidden instructions for either task when all system fields are clea
     ]);
   }
   const saved = profileSchema.parse(JSON.parse(JSON.stringify(p)));
-  expect(aiRequestSettings(saved).documents.responsePrompt).toBe("");
-  expect(aiRequestSettings(saved).salary.instructions).toBe("");
+  expect(aiRequestSettings(saved).documents.systemPrompt).toBe("");
+  expect(aiRequestSettings(saved).salary.systemPrompt).toBe("");
 });
 
 it("uses only edited text, resolves every system field, and expands contracts only when requested", () => {
@@ -128,6 +129,10 @@ it("uses only edited text, resolves every system field, and expands contracts on
     "Output {{request.responseJson}}\nArrays {{request.arrayFields}}";
   const inputs = selectedAiInputs(p, a, "documents");
   const messages = buildCareerAIMessages(p, "documents", inputs, templates);
+  const migrated = profileSchema.parse({ ...p, aiRequests: aiRequestSettings(p) });
+  expect(migrated.aiRequests?.documents).not.toHaveProperty("responsePrompt");
+  expect(migrated.aiRequests?.documents).not.toHaveProperty("instructions");
+  expect(buildCareerAIMessages(migrated, "documents", inputs, templates)).toEqual(messages);
   expect(messages[0].content).toMatch(
     /^Main: Engineer\n\nExtra: Engineer \/ \n\nOutput /,
   );
@@ -145,16 +150,18 @@ it("makes missing legacy settings visible as defaults without restoring delibera
   const { p } = fixture();
   delete p.aiRequests!.documents.responsePrompt;
   const settings = aiRequestSettings(p);
-  expect(settings.documents.responsePrompt).toContain(
+  expect(settings.documents.systemPrompt).toContain(
     "{{request.responseJson}}",
   );
-  expect(settings.salary.responsePrompt).toBe("");
+  expect(settings.salary.systemPrompt).toBe("");
   p.aiRequests!.salary.responsePrompt =
     "Currencies: {{request.acceptedCurrencies}}";
   p.salaryCurrencies = ["EUR", "GBP"];
   expect(buildCareerAIMessages(p, "salary", {})[0].content).toBe(
     'Currencies: ["EUR","GBP"]',
   );
+  p.aiRequests!.salary.systemPrompt = "";
+  expect(buildCareerAIMessages(p, "salary", {})[0].role).toBe("user");
 });
 
 it("never reinterprets values as prompt placeholders or exposes unselected private fields", () => {

@@ -435,7 +435,7 @@ it("applies document input selection and preserves the selected template respons
     documents: {
       ...settings.documents,
       inputs: ["job.title", "profile.firstName"],
-      instructions: "Use concise German text.",
+      systemPrompt: "Use concise German text. Follow {{request.responseJson}}.",
     },
   };
   const fetcher = vi.fn(

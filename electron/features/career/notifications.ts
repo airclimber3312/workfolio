@@ -43,7 +43,9 @@ export function notificationDocumentVariables(profile: CareerProfile, templates:
   return {
     model,
     prompt: profile.tailoringPromptName || "Resume and cover letter prompt",
-    prompt_text: configured ? [configured.instructions, configured.userPrompt, configured.responsePrompt].filter(Boolean).join("\n\n") : profile.tailoringPrompt,
+    prompt_text: configured ? (configured.systemPrompt === undefined
+      ? [configured.instructions, configured.userPrompt, configured.responsePrompt]
+      : [configured.systemPrompt, configured.userPrompt]).filter(Boolean).join("\n\n") : profile.tailoringPrompt,
     resume_template: templates.find(template => template.id === profile.defaultResumeTemplate)?.name,
     cover_letter_template: templates.find(template => template.id === profile.defaultCoverTemplate)?.name,
   };

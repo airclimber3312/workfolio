@@ -33,9 +33,9 @@ export function AIRequestEditor({
       <h3>AI request inputs & instructions</h3>
       <p>
         Select job values and values from this profile's Template fields for each request.
-        Only checked inputs can be inserted into prompts. All text sent to AI comes from the editable generation
-        prompt, additional instructions, response instructions and user layout
-        below. The app still validates response JSON before saving results.
+        Only checked inputs can be inserted into prompts. Workfolio sends the
+        generation prompt and additional system prompt together, followed by
+        the user message.
       </p>
       <label>
         Find available variables
@@ -133,50 +133,36 @@ export function AIRequestEditor({
                   ))}
               </div>
               <label>
-                Additional system instructions
+                Additional system prompt
                 <textarea
-                  aria-label={kind + " additional instructions"}
-                  rows={6}
-                  value={settings[kind].instructions}
-                  onChange={(e) =>
-                    change(kind, { instructions: e.target.value })
-                  }
-                />
-              </label>
-              <label>
-                Response instructions (editable)
-                <textarea
-                  aria-label={kind + " response instructions"}
+                  aria-label={kind + " additional system prompt"}
                   rows={10}
-                  value={settings[kind].responsePrompt ?? ""}
+                  value={settings[kind].systemPrompt}
                   onChange={(e) =>
-                    change(kind, { responsePrompt: e.target.value })
+                    change(kind, { systemPrompt: e.target.value })
                   }
                 />
               </label>
               <small>
-                This text is sent exactly as edited, with placeholders expanded.
-                Clear it to send no response instructions. Available
-                placeholders:
+                Use this field for shared rules and the response format. Add the
+                response schema once. Available placeholders include
                 {
                   " {{request.responseJson}}, {{request.arrayFields}}, {{request.acceptedCurrencies}}"
                 }
-                . Selected profile/job/template placeholders work in every
-                prompt field. No status, formatting or eligibility instructions
-                are appended elsewhere.
+                .
               </small>
               <button
                 type="button"
                 onClick={() =>
                   change(kind, {
-                    responsePrompt: aiRequestSettings({
+                    systemPrompt: aiRequestSettings({
                       ...profile,
                       aiRequests: undefined,
-                    })[kind].responsePrompt,
+                    })[kind].systemPrompt,
                   })
                 }
               >
-                Reset response instructions to defaults
+                Reset additional system prompt
               </button>
               <div className="native-info-grid">
                 <label>
