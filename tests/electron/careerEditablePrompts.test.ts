@@ -9,6 +9,7 @@ import {
   aiInputCatalog,
   aiRequestSettings,
   buildCareerAIMessages,
+  defaultDocumentResponsePrompt,
   selectedAiInputs,
 } from "../../shared/careerAIRequest";
 import {
@@ -153,6 +154,8 @@ it("makes missing legacy settings visible as defaults without restoring delibera
   expect(settings.documents.systemPrompt).toContain(
     "{{request.responseJson}}",
   );
+  const defaults = aiRequestSettings({ ...p, aiRequests: undefined });
+  expect(defaults.documents.systemPrompt).toBe(defaultDocumentResponsePrompt);
   expect(settings.salary.systemPrompt).toBe("");
   p.aiRequests!.salary.responsePrompt =
     "Currencies: {{request.acceptedCurrencies}}";
