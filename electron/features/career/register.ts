@@ -1162,7 +1162,7 @@ export function registerCareer(
       .update(
         JSON.stringify({
           profile: professionalData(p),
-          requestInputs:selectedAiInputs(p,a,"documents",repo.privateProfile(id)),
+          requestInputs:selectedAiInputs(p,a,"documents"),
           aiRequests:p.aiRequests,
           templateValues: profileTemplateValues(p),
           documentFormat: "template-markdown-v1",
@@ -1203,7 +1203,6 @@ export function registerCareer(
           a,
           signal,
           { resume, cover },
-          repo.privateProfile(id),
         );
         assertEligible(id, key, signal);
         document = repo.saveDocument({
@@ -1699,7 +1698,6 @@ export function registerCareer(
           p,
           a,
           signal,
-          repo.privateProfile(id),
         );
       } catch (error) {
         if (isCareerNotValid(error))

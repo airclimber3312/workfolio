@@ -4,7 +4,6 @@ vi.mock("electron", () => ({ safeStorage: {}, BrowserWindow: class {} }));
 import {
   profileSchema,
   applicationSchema,
-  privateSchema,
 } from "../../shared/career";
 import {
   aiInputCatalog,
@@ -52,27 +51,32 @@ const templates = {
   cover: "<p>{{data.coverLetterBody}}</p>",
 };
 
-it.each(["documents", "salary"] as const)("merges %s inputs without breaking older placeholders", kind => {
+it.each(["documents", "salary"] as const)("limits %s inputs to job and Template fields", kind => {
   const { p, a } = fixture();
   p.summary = "Builds reliable services";
-  p.templateFields = [{ key: "tagline", value: "Platform engineer" }];
+  p.templateFields = [
+    { key: "tagline", value: "Platform engineer" },
+    { key: "ssn", value: "Blocked private-key collision" },
+  ];
   p.aiRequests![kind].inputs = [
     "profile.name", "template.name", "profile.summary", "template.tagline", "job.title",
+    "profile.ssn", "template.ssn",
   ];
   p.aiRequests![kind].userPrompt =
     "{{profile.name}} / {{template.name}} / {{template.summary}} / {{template.tagline}} / {{profile.ssn}}";
 
   expect(aiInputCatalog(p).some(field => field.key.startsWith("profile."))).toBe(false);
-  expect(aiInputCatalog(p).find(field => field.key === "template.ssn")?.private).toBe(true);
+  expect(aiInputCatalog(p).map(field => field.key)).not.toContain("template.ssn");
+  expect(aiInputCatalog(p).map(field => field.key)).not.toContain("template.summary");
   expect(aiRequestSettings(p)[kind].inputs).toEqual([
-    "template.name", "template.summary", "template.tagline", "job.title",
+    "template.name", "template.tagline", "job.title",
   ]);
-  const inputs = selectedAiInputs(p, a, kind, privateSchema.parse({ ssn: "123456789" }));
+  const inputs = selectedAiInputs(p, a, kind);
   expect(buildCareerAIMessages(p, kind, inputs, templates).at(-1)?.content)
-    .toBe("Example / Example / Builds reliable services / Platform engineer / ");
+    .toBe("Example / Example /  / Platform engineer / ");
   p.aiRequests![kind].userPrompt = "";
   expect(JSON.parse(buildCareerAIMessages(p, kind, inputs, templates).at(-1)!.content)).toEqual({
-    template: { name: "Example", summary: "Builds reliable services", tagline: "Platform engineer" },
+    template: { name: "Example", tagline: "Platform engineer" },
     job: { title: "Engineer" },
   });
 });
@@ -157,12 +161,7 @@ it("never reinterprets values as prompt placeholders or exposes unselected priva
   const { p, a } = fixture();
   a.title = "{{request.responseJson}} {{profile.ssn}}";
   p.tailoringPrompt = "{{job.title}} / {{profile.ssn}}";
-  const inputs = selectedAiInputs(
-    p,
-    a,
-    "documents",
-    privateSchema.parse({ ssn: "123456789" }),
-  );
+  const inputs = selectedAiInputs(p, a, "documents");
   expect(
     buildCareerAIMessages(p, "documents", inputs, templates)[0].content,
   ).toBe("{{request.responseJson}} {{profile.ssn}} / ");

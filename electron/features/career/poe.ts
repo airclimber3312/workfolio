@@ -2,7 +2,6 @@ import {careerModelSelection, noteProvider} from "../../../shared/noteProviders"
 import { annualThousandsToDollars } from "../../../shared/careerSalary";
 import { parseAiObject } from "./aiJson";
 import { aiRequestSettings, selectedAiInputs, buildCareerAIMessages } from "../../../shared/careerAIRequest";
-import type { PrivateProfile } from "../../../shared/career";
 import {
   salaryJson,
   resumeJsonContract,
@@ -271,13 +270,12 @@ export async function generateSalary(
   p: CareerProfile,
   a: CareerApplication,
   signal?: AbortSignal,
-  privateData?: PrivateProfile,
 ) {
   if (!a.description.trim() && (!p.aiRequests || aiRequestSettings(p).salary.inputs.includes("job.description")))
     throw new Error(
       "Job description could not be retrieved. Paste the posting text and retry.",
     );
-  const input=selectedAiInputs(p,a,"salary",privateData),settings=aiRequestSettings(p).salary;
+  const input=selectedAiInputs(p,a,"salary"),settings=aiRequestSettings(p).salary;
 
   const {content,truncated}=await textCompletion(key, model, buildCareerAIMessages(p, "salary", input), settings.maxTokens??1200, settings.temperature??0, signal, true);
   let raw: any;
@@ -420,14 +418,13 @@ export async function generateCareer(
   a: CareerApplication,
   signal?: AbortSignal,
   templates?: { resume?: string; cover?: string },
-  privateData?: PrivateProfile,
 ): Promise<GeneratedCareer> {
   if (!templates?.resume?.trim() || !templates?.cover?.trim())
     throw new Error(
       "Import and select this profile's resume and cover letter HTML templates before generating.",
     );
   const contract = resumeJsonContract(templates.resume, templates.cover, p);
-  const input=selectedAiInputs(p,a,"documents",privateData),settings=aiRequestSettings(p).documents;
+  const input=selectedAiInputs(p,a,"documents"),settings=aiRequestSettings(p).documents;
   const {content,truncated}=await textCompletion(key, model, buildCareerAIMessages(p, "documents", input, templates), settings.maxTokens??7000, settings.temperature, signal, true);
   if (typeof content !== "string") throw new CareerModelOutputError();
   try {

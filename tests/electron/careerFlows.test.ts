@@ -31,7 +31,7 @@ it("uses the supplied Poe salary shape and candidate geography, preserving poste
   const p = profile(),
     a = app(p.id);
   p.aiRequests = aiRequestSettings(p);
-  p.aiRequests.salary.inputs.push("template.city", "template.state");
+  p.aiRequests.salary.inputs.push("template.location");
   const fetcher = vi.fn(
     async (_input: unknown, _init?: RequestInit) =>
       new Response(

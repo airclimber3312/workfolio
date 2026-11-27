@@ -32,9 +32,8 @@ export function AIRequestEditor({
     <section className="career-ai-request-editor">
       <h3>AI request inputs & instructions</h3>
       <p>
-        Select values separately for salary and documents. Unchecked values are
-        not sent, including through prompt placeholders. Private values start
-        unchecked. All text sent to AI comes from the editable generation
+        Select job values and values from this profile's Template fields for each request.
+        Only checked inputs can be inserted into prompts. All text sent to AI comes from the editable generation
         prompt, additional instructions, response instructions and user layout
         below. The app still validates response JSON before saving results.
       </p>
@@ -86,13 +85,11 @@ export function AIRequestEditor({
                   type="button"
                   onClick={() =>
                     change(kind, {
-                      inputs: catalog
-                        .filter((v) => !v.private)
-                        .map((v) => v.key),
+                      inputs: catalog.map((v) => v.key),
                     })
                   }
                 >
-                  Select public values
+                  Select all available inputs
                 </button>
                 <button
                   type="button"
@@ -128,7 +125,6 @@ export function AIRequestEditor({
                       />
                       <span>
                         {v.label}
-                        {v.private ? " (private)" : ""}
                         <small>
                           <code>{"{{" + v.key + "}}"}</code>
                         </small>
@@ -230,7 +226,7 @@ export function AIRequestEditor({
                   aria-label={kind + " user message layout"}
                   rows={6}
                   placeholder={
-                  "Leave blank to send selected values as JSON. Or arrange placeholders, e.g. Job:\n{{job.description}}\nCandidate:\n{{template.experience}}"
+                  "Leave blank to send selected values as JSON. Or arrange placeholders, e.g. Job:\n{{job.description}}\nCandidate:\n{{template.name}}"
                   }
                   value={settings[kind].userPrompt}
                   onChange={(e) => change(kind, { userPrompt: e.target.value })}

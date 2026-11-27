@@ -2,10 +2,9 @@ import { z } from "zod";
 import type {
   CareerApplication,
   CareerProfile,
-  PrivateProfile,
 } from "./career";
-import { getProfileFields, profileFieldValue } from "./careerProfileFields";
-import { fixedTemplateKeys, profileTemplateValues } from "./careerTemplateData";
+import { defaultProfileFields, getProfileFields } from "./careerProfileFields";
+import { fixedTemplateKeys, profileTemplateValues, validTemplateKey } from "./careerTemplateData";
 import {
   aiStatusInstructions,
   documentMarkdownInstructions,
@@ -73,23 +72,27 @@ export function aiRequestSettings(p: CareerProfile): AIRequestSettings {
         p.aiRequests?.documents.responsePrompt ?? defaultDocumentResponsePrompt,
     },
   };
+  const allowed = new Set(aiInputCatalog(p).map(field => field.key));
   for (const kind of ["salary", "documents"] as const)
-    result[kind].inputs = [...new Set(result[kind].inputs.map(templateInputKey))];
+    result[kind].inputs = [...new Set(result[kind].inputs.map(templateInputKey))].filter(key => allowed.has(key));
   return result;
 }
 export function aiInputCatalog(p: CareerProfile, namespace: "template" | "legacy" = "template") {
-  const catalog = [
-    ...getProfileFields(p).map((f) => ({
+  const profileFields = getProfileFields(p);
+  const privateKeys = new Set([...defaultProfileFields, ...profileFields]
+    .filter(field => field.private || field.source === "private").map(field => field.key));
+  const templateKeys = namespace === "legacy" ? Object.keys(profileTemplateValues(p)) :
+    [...new Set([...fixedTemplateKeys, ...p.templateFields.map(field => field.key)])];
+  return [
+    ...(namespace === "legacy" ? profileFields.filter(f => !privateKeys.has(f.key)).map((f) => ({
       key: "profile." + f.key,
       label: f.label,
-      private: f.private || f.source === "private",
-    })),
-    ...(!getProfileFields(p).some((f) => f.key === "educationRecords")
+    })) : []),
+    ...(namespace === "legacy" && !profileFields.some(f => f.key === "educationRecords")
       ? [
           {
             key: "profile.educationRecords",
             label: "Education records",
-            private: false,
           },
         ]
       : []),
@@ -110,50 +113,27 @@ export function aiInputCatalog(p: CareerProfile, namespace: "template" | "legacy
     ].map((key) => ({
       key: "job." + key,
       label: key === "description" ? "Job description" : key,
-      private: false,
     })),
-    ...Object.keys(profileTemplateValues(p)).map((key) => ({
+    ...templateKeys.filter(key => validTemplateKey(key) && !privateKeys.has(key)).map((key) => ({
       key: "template." + key,
       label: "Template: " + key,
-      private: false,
     })),
   ];
-  if (namespace === "legacy") return catalog;
-  const merged = new Map<string, (typeof catalog)[number]>();
-  for (const field of catalog) {
-    const key = templateInputKey(field.key);
-    const previous = merged.get(key);
-    merged.set(key, previous ? { ...previous, private: previous.private || field.private } : { ...field, key });
-  }
-  return [...merged.values()];
 }
 export function selectedAiInputs(
   p: CareerProfile,
   a: CareerApplication | undefined,
   kind: "salary" | "documents",
-  secret?: PrivateProfile,
 ) {
-  const selected = new Set(aiRequestSettings(p)[kind].inputs),
-    result: Record<string, Record<string, unknown>> = {};
-  const catalog = new Set(aiInputCatalog(p).map((f) => f.key));
-  const fields = new Map(getProfileFields(p).map(f => [f.key, f]));
+  const result: Record<string, Record<string, unknown>> = {};
   const templateValues = profileTemplateValues(p, a && {
     date: a.date,
     company: a.company,
     jobTitle: a.title,
   });
-  const explicitTemplateKeys = new Set([...fixedTemplateKeys, ...p.templateFields.map(f => f.key)]);
-  for (const path of selected) {
-    if (!catalog.has(path)) continue;
+  for (const path of aiRequestSettings(p)[kind].inputs) {
     const [group, key] = path.split(".");
-    let value: unknown;
-    if (group === "job") value = a?.[key as keyof CareerApplication];
-    else if (explicitTemplateKeys.has(key))
-      value = templateValues[key];
-    else {
-      const field = fields.get(key);
-      value = field ? profileFieldValue(p, secret, field) : p.educationRecords;
-    }
+    const value = group === "job" ? a?.[key as keyof CareerApplication] : templateValues[key];
     (result[group] ??= {})[key] = value ?? "";
   }
   return result;

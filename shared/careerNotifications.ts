@@ -54,9 +54,9 @@ type RequestKind = "documents" | "salary";
 
 function promptFields(profile: CareerProfile, kinds: RequestKind[]) {
   const settings = aiRequestSettings(profile);
-  const inputs = new Set(kinds.flatMap(kind => settings[kind].inputs));
-  const privateKeys = new Set(aiInputCatalog(profile).filter(field => field.private).map(field => field.key));
-  return aiInputCatalog(profile, "legacy").filter(field => !field.private && !privateKeys.has(field.key) &&
+  const inputs = new Set(kinds.flatMap(kind =>
+    (profile.aiRequests?.[kind].inputs ?? settings[kind].inputs).map(templateInputKey)));
+  return aiInputCatalog(profile, "legacy").filter(field =>
     !field.key.startsWith("job.salary") && inputs.has(templateInputKey(field.key)));
 }
 
@@ -104,6 +104,7 @@ export function notificationFieldValues(
   job?: CareerApplication, kind: RequestKind = "documents",
 ): NotificationVariables {
   const values: NotificationVariables = { "profile.name": profile.name };
+  const local = profileTemplateValues(profile, job && { date: job.date, company: job.company, jobTitle: job.title });
   if (event === "profile") {
     for (const field of notificationInfoFields(profile))
       values["profile." + field.key] = variableText(profileFieldValue(profile, undefined, field));
@@ -115,10 +116,10 @@ export function notificationFieldValues(
       if (field.key === "profile.name") continue;
       const legacy = group === "profile" ? fields.get(key) : undefined;
       values[field.key] = variableText(legacy ? profileFieldValue(profile, undefined, legacy) :
-        group === "profile" ? inputs.template?.[key] : inputs[group]?.[key]);
+        group === "profile" ? profile.educationRecords :
+        group === "template" ? local[key] : inputs[group]?.[key]);
     }
   }
-  const local = profileTemplateValues(profile, job && { date: job.date, company: job.company, jobTitle: job.title });
   for (const key of staticTemplateFields(profile, event)) values["data." + key] = local[key] ?? "";
   return values;
 }
