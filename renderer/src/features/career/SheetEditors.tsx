@@ -237,7 +237,7 @@ export function SheetAI({
   );
   return (
     <div className="career-ai-layout">
-      <fieldset className="card career-ai-settings" disabled={busy}>
+      <fieldset className="card career-ai-settings" data-accordion-scope disabled={busy}>
         <div className="native-section-heading">
           <div>
             <h2>Resume & cover letter generation</h2>
@@ -420,6 +420,7 @@ export function SheetAI({
       </fieldset>
       <aside
         className="card career-json-format career-ai-json"
+        data-accordion-scope
         aria-label="Accepted AI response format"
       >
         <TemplateInstructions profile={draft} />
