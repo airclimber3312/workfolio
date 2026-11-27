@@ -375,10 +375,12 @@ export function SheetAI({
             ))}
           </div>}
           <section className="career-model-setting">
-            <h3>{isDocuments ? "Resume and cover letter model" : "Salary model"}</h3>
+            <div className="career-model-setting-heading">
+              <h3>{isDocuments ? "Resume and cover letter model" : "Salary model"}</h3>
+              <button type="button" disabled={busy || !draft[modelKey]} onClick={() => edit({ ...draft, [modelKey]: "" })}>Use inherited model</button>
+            </div>
             <NoteModelPicker key={modelKey} label={isDocuments ? "Profile generation" : "Profile salary"}
               value={careerModelSelection(draft[modelKey])} disabled={busy} onChange={value => edit({ ...draft, [modelKey]: value })}/>
-            <button type="button" disabled={busy || !draft[modelKey]} onClick={() => edit({ ...draft, [modelKey]: "" })}>Use inherited model</button>
           </section>
           <div className="career-ai-file-field career-ai-prompt-field" key={promptKey} {...dropZone(promptKey, file => loadPrompt(promptKey, file))}>
             <label htmlFor={`career-ai-${promptKey}`}>
