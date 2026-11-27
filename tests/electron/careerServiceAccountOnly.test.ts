@@ -487,6 +487,32 @@ it.each([false, true])("reconciles unchanged default Info fields without rewriti
 });
 
 
+it("imports a dropped HTML template through the same validation and sanitization", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dropped-template-"));
+  const db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db);
+  const handlers = new Map<string, Function>();
+  try {
+    const profile = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "Candidate", createdAt: 1, updatedAt: 1 }));
+    registerCareer((key, fn) => handlers.set(key, fn), db, () => null as any);
+    const load = handlers.get("career:html")!;
+    const imported = await load(profile.id, "cover", {
+      name: "cover.htm",
+      html: "<p>{{coverLetterBody}}</p><script>alert(1)</script>",
+    });
+    expect(imported).toMatchObject({ profileId: profile.id, name: "cover.htm", kind: "cover" });
+    expect(imported.html).toContain("{{data.coverLetterBody}}");
+    expect(imported.html).not.toContain("<script");
+    await expect(load(profile.id, "resume", { name: "resume.txt", html: "<p>{{summary}}</p>" }))
+      .rejects.toThrow("Choose an HTML template.");
+    await expect(load(profile.id, "resume", { name: "resume.html", html: "<p>Missing fields</p>" }))
+      .rejects.toThrow("Template needs at least one");
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it.each(["Paused","Retired","Archived"] as const)("blocks mutations for %s profiles while header status changes and reads remain available", async status => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"profile-read-only-")),db=new WorkspaceDatabase(root),repo=new CareerRepository(db),handlers=new Map<string,Function>();
   const sync=vi.spyOn(NativeCareerSheets.prototype,"writeCommon").mockResolvedValue();

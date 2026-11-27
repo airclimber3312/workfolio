@@ -230,7 +230,7 @@ export function AIRequestEditor({
                   aria-label={kind + " user message layout"}
                   rows={6}
                   placeholder={
-                    "Leave blank to send selected values as JSON. Or arrange placeholders, e.g. Job:\n{{job.description}}\nCandidate:\n{{profile.experience}}"
+                  "Leave blank to send selected values as JSON. Or arrange placeholders, e.g. Job:\n{{job.description}}\nCandidate:\n{{template.experience}}"
                   }
                   value={settings[kind].userPrompt}
                   onChange={(e) => change(kind, { userPrompt: e.target.value })}

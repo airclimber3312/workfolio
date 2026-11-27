@@ -112,22 +112,22 @@ it("defaults AI inputs to career facts, keeps geography for salary, and preserve
   ];
   for (const kind of ["salary", "documents"] as const) {
     for (const key of contact)
-      expect(settings[kind].inputs).not.toContain("profile." + key);
+      expect(settings[kind].inputs).not.toContain("template." + key);
     expect(settings[kind].inputs).toEqual(
       expect.arrayContaining([
-        "profile.experience",
-        "profile.skills",
+        "template.experience",
+        "template.skills",
         "job.description",
       ]),
     );
   }
-  expect(settings.documents.inputs).not.toContain("profile.city");
-  expect(settings.documents.inputs).not.toContain("profile.state");
+  expect(settings.documents.inputs).not.toContain("template.city");
+  expect(settings.documents.inputs).not.toContain("template.state");
   expect(settings.salary.inputs).toEqual(
     expect.arrayContaining([
-      "profile.city",
-      "profile.state",
-      "profile.country",
+      "template.city",
+      "template.state",
+      "template.country",
     ]),
   );
   p.aiRequests = {
@@ -138,12 +138,12 @@ it("defaults AI inputs to career facts, keeps geography for salary, and preserve
     },
   };
   expect(aiRequestSettings(p).documents.inputs).toEqual([
-    "profile.email",
+    "template.email",
     "job.title",
   ]);
   expect(
     aiRequestSettings({ ...p, aiRequests: undefined }).documents.inputs,
-  ).not.toContain("profile.email");
+  ).not.toContain("template.email");
 });
 it("omits contact details from actual default requests while retaining local template values", async () => {
   const p = profileSchema.parse({
@@ -190,7 +190,7 @@ it("omits contact details from actual default requests while retaining local tem
     const body = JSON.parse(call[1].body),
       user = JSON.parse(body.messages.at(-1).content);
     for (const key of ["name", "email", "phone", "linkedin", "github"])
-      expect(user.profile).not.toHaveProperty(key);
+      expect(user.template).not.toHaveProperty(key);
     expect(JSON.stringify(body)).not.toContain("local-contact@example.com");
   }
   expect(profileTemplateValues(p)).toMatchObject({
@@ -387,18 +387,18 @@ it("sends only selected inputs and interpolates no unselected or private values"
   };
   const inputs = selectedAiInputs(p, a, "documents", secret);
   expect(inputs).toEqual({
-    profile: { firstName: "First" },
+    template: { firstName: "First" },
     job: { title: "Engineer" },
   });
   expect(
     renderAIRequestPrompt(
-      "{{profile.firstName}} {{job.title}} {{profile.ssn}} {{job.description}}",
+      "{{template.firstName}} {{job.title}} {{template.ssn}} {{job.description}}",
       inputs,
     ),
   ).toBe("First Engineer  ");
   expect(JSON.stringify(inputs)).not.toContain("private-password");
   p.aiRequests.documents.inputs.push("profile.ssn");
-  expect(selectedAiInputs(p, a, "documents", secret).profile.ssn).toBe(
+  expect(selectedAiInputs(p, a, "documents", secret).template.ssn).toBe(
     "123456789",
   );
 });
@@ -510,7 +510,7 @@ it("applies document input selection and preserves the selected template respons
   expect(sent.messages[0].content).toContain("Use concise German text.");
   expect(JSON.parse(sent.messages[1].content)).toEqual({
     job: { title: "Engineer" },
-    profile: { firstName: "First" },
+    template: { firstName: "First" },
   });
   expect(JSON.stringify(sent)).not.toContain(a.description);
 });
@@ -529,7 +529,7 @@ it("persists hidden built-in/custom fields without deleting values or disabling 
   expect(rows).toContainEqual(["Custom Info", "Saved custom value"]);
   p.aiRequests = aiRequestSettings(p);
   p.aiRequests.documents.inputs = ["profile.phone", "profile.customInfo"];
-  expect(selectedAiInputs(p, app(p.id), "documents").profile).toMatchObject({ phone: "555-0123", customInfo: "Saved custom value" });
+  expect(selectedAiInputs(p, app(p.id), "documents").template).toMatchObject({ phone: "555-0123", customInfo: "Saved custom value" });
   expect(getProfileFields(profile()).every(f => !f.hidden)).toBe(true);
 });
 

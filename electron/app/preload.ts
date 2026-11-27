@@ -119,7 +119,7 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:application:save", value, choice, expected),
   careerCopyRows: (id, options) =>
     ipcRenderer.invoke("career:rows:copy", id, options),
-  careerImportHtml: (id, kind) => ipcRenderer.invoke("career:html", id, kind),
+  careerImportHtml: (id, kind, dropped) => ipcRenderer.invoke("career:html", id, kind, dropped),
   careerDeleteTemplate: (id, template) =>
     ipcRenderer.invoke("career:template:delete", id, template),
   careerChooseOutputFolder: () => ipcRenderer.invoke("career:folder:choose"),

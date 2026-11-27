@@ -768,6 +768,7 @@ export interface CareerAPI {
   careerImportHtml(
     profile: string,
     kind: "resume" | "cover",
+    dropped?: { name: string; html: string },
   ): Promise<CareerTemplate | null>;
   careerDeleteTemplate(profile: string, id: string): Promise<void>;
   careerChooseOutputFolder(): Promise<string | null>;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CareerApplication, CareerProfile } from "./career";
-import { aiInputCatalog, aiRequestSettings, selectedAiInputs } from "./careerAIRequest";
+import { aiInputCatalog, aiRequestSettings, selectedAiInputs, templateInputKey } from "./careerAIRequest";
 import { getProfileFields, profileFieldValue } from "./careerProfileFields";
 import { localTemplateKeys, profileTemplateValues, validTemplateKey } from "./careerTemplateData";
 
@@ -55,8 +55,9 @@ type RequestKind = "documents" | "salary";
 function promptFields(profile: CareerProfile, kinds: RequestKind[]) {
   const settings = aiRequestSettings(profile);
   const inputs = new Set(kinds.flatMap(kind => settings[kind].inputs));
-  return aiInputCatalog(profile).filter(field => !field.private &&
-    !field.key.startsWith("job.salary") && inputs.has(field.key));
+  const privateKeys = new Set(aiInputCatalog(profile).filter(field => field.private).map(field => field.key));
+  return aiInputCatalog(profile, "legacy").filter(field => !field.private && !privateKeys.has(field.key) &&
+    !field.key.startsWith("job.salary") && inputs.has(templateInputKey(field.key)));
 }
 
 function staticTemplateFields(profile: CareerProfile, event: NotificationEvent) {
@@ -108,9 +109,13 @@ export function notificationFieldValues(
       values["profile." + field.key] = variableText(profileFieldValue(profile, undefined, field));
   } else {
     const inputs = selectedAiInputs(profile, job, kind);
+    const fields = new Map(getProfileFields(profile).map(field => [field.key, field]));
     for (const field of promptFields(profile, [kind])) {
       const [group, key] = field.key.split(".");
-      if (field.key !== "profile.name") values[field.key] = variableText(inputs[group]?.[key]);
+      if (field.key === "profile.name") continue;
+      const legacy = group === "profile" ? fields.get(key) : undefined;
+      values[field.key] = variableText(legacy ? profileFieldValue(profile, undefined, legacy) :
+        group === "profile" ? inputs.template?.[key] : inputs[group]?.[key]);
     }
   }
   const local = profileTemplateValues(profile, job && { date: job.date, company: job.company, jobTitle: job.title });

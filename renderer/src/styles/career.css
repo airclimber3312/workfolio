@@ -789,6 +789,46 @@
   gap: 8px;
   margin-top: 16px;
 }
+.career-ai-file-field {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+.career-ai-file-field[data-dragging="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--input));
+}
+.career-ai-prompt-field {
+  margin-block: 16px;
+}
+.career-ai-file-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.career-ai-file-browse {
+  position: relative;
+  width: fit-content;
+  color: var(--accent);
+  cursor: pointer;
+}
+.career-ai-file-browse input[type="file"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+}
+.career-ai-file-browse:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 .career-ai-save-status {
   margin-inline-start: 12px;
 }

@@ -1286,28 +1286,42 @@ export function registerCareer(
     const d = repo.document(uuid.parse(value));
     return saveDocuments(d.id);
   });
-  handle("career:html", async (value, kind) => {
+  handle("career:html", async (value, kind, dropped) => {
     const id = uuid.parse(value),
       type = z.enum(["resume", "cover"]).parse(kind);
     unlocked(id);
-    const chosen = await dialog.showOpenDialog(window(), {
-      title: "Import " + type + " HTML template",
-      properties: ["openFile"],
-      filters: [{ name: "HTML template", extensions: ["html", "htm"] }],
-    });
-    if (chosen.canceled) return null;
-    const file = chosen.filePaths[0];
-    if ((await fs.stat(file)).size > 2000000)
+    const maxBytes = 2_000_000;
+    let name: string, html: string;
+    if (dropped === undefined) {
+      const chosen = await dialog.showOpenDialog(window(), {
+        title: "Import " + type + " HTML template",
+        properties: ["openFile"],
+        filters: [{ name: "HTML template", extensions: ["html", "htm"] }],
+      });
+      if (chosen.canceled) return null;
+      const file = chosen.filePaths[0];
+      name = path.basename(file);
+      if ((await fs.stat(file)).size > maxBytes)
+        throw new Error("Template must be smaller than 2 MB.");
+      html = await fs.readFile(file, "utf8");
+    } else {
+      const input = z.object({
+        name: z.string().min(1).max(255),
+        html: z.string().max(maxBytes),
+      }).parse(dropped);
+      name = path.basename(input.name);
+      html = input.html;
+    }
+    if (!/\.html?$/i.test(name)) throw new Error("Choose an HTML template.");
+    if (Buffer.byteLength(html, "utf8") > maxBytes)
       throw new Error("Template must be smaller than 2 MB.");
     unlocked(id);
     return repo.saveTemplate({
       id: randomUUID(),
       profileId: id,
-      name: path.basename(file),
+      name,
       kind: type,
-      html: sanitizeDocument(
-        normalizeTemplate(await fs.readFile(file, "utf8"), type),
-      ),
+      html: sanitizeDocument(normalizeTemplate(html, type)),
     });
   });
   handle("career:template:delete", (profile, value) => {

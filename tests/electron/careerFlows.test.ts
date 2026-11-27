@@ -64,7 +64,7 @@ it("uses the supplied Poe salary shape and candidate geography, preserving poste
   });
   const body = JSON.parse(fetcher.mock.calls[0][1]!.body as string);
   expect(body.messages[1].content).toContain("San Mateo");
-  expect(JSON.parse(body.messages[1].content).profile).not.toHaveProperty("name");
+  expect(JSON.parse(body.messages[1].content).template).not.toHaveProperty("name");
   expect(body.messages[0].content).toContain("2080");
   fetcher.mockImplementation(
     async () =>

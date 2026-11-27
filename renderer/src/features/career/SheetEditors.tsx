@@ -11,7 +11,7 @@ import {
   selectedProfileTemplates,
 } from "../../../../shared/careerJson";
 import { useUnsavedSheet } from "./useUnsavedSheet";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import { profileGenerationSettingsSchema, type CareerProfile, type CareerTemplate } from "../../../../shared/career";
 import type { Perform } from "./SheetSetup";
 type EditorProps = {
@@ -212,6 +212,7 @@ export function SheetAI({
   const [draft, setDraft] = useState(profile),
     [dirty, setDirty] = useState(false);
   const [workingLabel, setWorkingLabel] = useState("");
+  const [dropTarget, setDropTarget] = useState<string>();
   const busy = externalBusy || !!workingLabel;
   const performLocal = async (label: string, notice: string, action: () => Promise<void>) => {
     setWorkingLabel(label);
@@ -226,6 +227,66 @@ export function SheetAI({
     setDraft({...next,aiRequests:next.aiRequests??aiRequestSettings(next)});
     setDirty(true);
   };
+  const importTemplate = (kind: "resume" | "cover", file?: File) =>
+    performLocal(
+      "Importing HTML template…",
+      "HTML template imported. Review its JSON format alongside and save generation settings.",
+      async () => {
+        if (file && (!/\.html?$/i.test(file.name) || file.size > 2_000_000))
+          throw new Error("Choose an HTML or HTM template up to 2 MB.");
+        const imported = await window.desktop.careerImportHtml(
+          profile.id,
+          kind,
+          file ? { name: file.name, html: await file.text() } : undefined,
+        );
+        if (!imported) return;
+        setDraft(current => ({
+          ...current,
+          [kind === "resume" ? "defaultResumeTemplate" : "defaultCoverTemplate"]: imported.id,
+        }));
+        setDirty(true);
+        await refresh();
+      },
+    );
+  const loadPrompt = (key: "tailoringPrompt" | "salaryPrompt", file: File) =>
+    performLocal(
+      "Loading prompt…",
+      "Prompt loaded. Save generation settings to apply it.",
+      async () => {
+        if (!/\.txt$/i.test(file.name) || file.size > 400_000)
+          throw new Error("Choose a TXT prompt up to 100,000 characters.");
+        const text = await file.text();
+        if (text.length > 100_000) throw new Error("Prompt exceeds 100,000 characters.");
+        setDraft(current => ({
+          ...current,
+          [key]: text,
+          [key === "tailoringPrompt" ? "tailoringPromptName" : "salaryPromptName"]: file.name,
+        }));
+        setDirty(true);
+      },
+    );
+  const dropZone = (target: string, load: (file: File) => Promise<void>) => ({
+    "data-dragging": dropTarget === target,
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = busy ? "none" : "copy";
+      if (!busy) setDropTarget(target);
+    },
+    onDragLeave: (event: DragEvent<HTMLElement>) => {
+      if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+      setDropTarget(current => current === target ? undefined : current);
+    },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      const files = event.dataTransfer.files;
+      if (!files.length) return;
+      event.preventDefault();
+      setDropTarget(undefined);
+      if (busy) return;
+      if (files.length === 1) void load(files[0]);
+      else void perform("Choose one file.", async () => { throw new Error("Drop one file at a time."); });
+    },
+  });
   useEffect(() => {
     if (!dirty) setDraft(profile);
   }, [profile.updatedAt, dirty]);
@@ -250,9 +311,12 @@ export function SheetAI({
         </div>
         <div className="native-form-grid">
           {(["resume", "cover"] as const).map((kind) => (
-            <label key={kind}>
-              {kind === "resume" ? "Resume template" : "Cover letter template"}
+            <div className="career-ai-file-field" key={kind} {...dropZone(kind, file => importTemplate(kind, file))}>
+              <label htmlFor={`career-ai-${kind}-template`}>
+                {kind === "resume" ? "Resume template" : "Cover letter template"}
+              </label>
               <select
+                id={`career-ai-${kind}-template`}
                 aria-label={
                   kind === "resume"
                     ? "Profile resume template"
@@ -283,31 +347,12 @@ export function SheetAI({
               </select>
               <button
                 disabled={busy}
-                onClick={() =>
-                  void performLocal(
-                    "Importing HTML template…",
-                    "HTML template imported. Review its JSON format alongside and save generation settings.",
-                    async () => {
-                      const imported = await window.desktop.careerImportHtml(
-                        profile.id,
-                        kind,
-                      );
-                      if (!imported) return;
-                      setDraft((current) => ({
-                        ...current,
-                        [kind === "resume"
-                          ? "defaultResumeTemplate"
-                          : "defaultCoverTemplate"]: imported.id,
-                      }));
-                      setDirty(true);
-                      await refresh();
-                    },
-                  )
-                }
+                onClick={() => void importTemplate(kind)}
               >
                 Import {kind === "resume" ? "resume" : "cover letter"} HTML
               </button>
-            </label>
+              <small>Drop an HTML or HTM file here.</small>
+            </div>
           ))}
         </div>
         <div className="native-form-grid">
@@ -323,11 +368,12 @@ export function SheetAI({
           Save prompts before starting generation.
         </p>
         {(["tailoringPrompt", "salaryPrompt"] as const).map((key) => (
-          <label key={key}>
-            {key === "tailoringPrompt"
-              ? "Resume & cover letter generation prompt"
-              : "Salary prompt"}
+          <div className="career-ai-file-field career-ai-prompt-field" key={key} {...dropZone(key, file => loadPrompt(key, file))}>
+            <label htmlFor={`career-ai-${key}`}>
+              {key === "tailoringPrompt" ? "Resume & cover letter generation prompt" : "Salary prompt"}
+            </label>
             <textarea
+              id={`career-ai-${key}`}
               aria-label={
                 key === "tailoringPrompt"
                   ? "Resume and cover letter prompt"
@@ -337,43 +383,23 @@ export function SheetAI({
               value={draft[key]}
               onChange={(e) => edit({ ...draft, [key]: e.target.value })}
             />
-            <span>Load prompt from TXT</span>
-            <input
-              type="file"
-              aria-label={
-                key === "tailoringPrompt"
-                  ? "Load resume and cover letter prompt from TXT"
-                  : "Load salary prompt from TXT"
-              }
-              accept=".txt,text/plain"
-              disabled={busy}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                void performLocal(
-                  "Loading prompt…",
-                  "Prompt loaded. Save generation settings to apply it.",
-                  async () => {
-                    if (!/\.txt$/i.test(file.name) || file.size > 400000)
-                      throw new Error(
-                        "Choose a TXT prompt up to 100,000 characters.",
-                      );
-                    const text = await file.text();
-                    if (text.length > 100000)
-                      throw new Error("Prompt exceeds 100,000 characters.");
-                    setDraft((current) => ({
-                      ...current,
-                      [key]: text,
-                      [key === "tailoringPrompt"
-                        ? "tailoringPromptName"
-                        : "salaryPromptName"]: file.name,
-                    }));
-                    setDirty(true);
-                  },
-                );
-              }}
-            />
+            <div className="career-ai-file-actions">
+              <small>Drop a TXT file into the prompt to replace its text.</small>
+              <label className="career-ai-file-browse">
+                Browse TXT
+                <input
+                  type="file"
+                  aria-label={key === "tailoringPrompt" ? "Load resume and cover letter prompt from TXT" : "Load salary prompt from TXT"}
+                  accept=".txt,text/plain"
+                  disabled={busy}
+                  onChange={event => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void loadPrompt(key, file);
+                  }}
+                />
+              </label>
+            </div>
             <small>
               {
                 draft[
@@ -383,7 +409,7 @@ export function SheetAI({
                 ]
               }
             </small>
-          </label>
+          </div>
         ))}
         <details className="career-ai-advanced">
           <summary>Advanced settings</summary>

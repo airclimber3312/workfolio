@@ -7,6 +7,7 @@ import {
   privateSchema,
 } from "../../shared/career";
 import {
+  aiInputCatalog,
   aiRequestSettings,
   buildCareerAIMessages,
   selectedAiInputs,
@@ -50,6 +51,31 @@ const templates = {
   resume: "<div>{{#each data.experience}}<p>{{this}}</p>{{/each}}</div>",
   cover: "<p>{{data.coverLetterBody}}</p>",
 };
+
+it.each(["documents", "salary"] as const)("merges %s inputs without breaking older placeholders", kind => {
+  const { p, a } = fixture();
+  p.summary = "Builds reliable services";
+  p.templateFields = [{ key: "tagline", value: "Platform engineer" }];
+  p.aiRequests![kind].inputs = [
+    "profile.name", "template.name", "profile.summary", "template.tagline", "job.title",
+  ];
+  p.aiRequests![kind].userPrompt =
+    "{{profile.name}} / {{template.name}} / {{template.summary}} / {{template.tagline}} / {{profile.ssn}}";
+
+  expect(aiInputCatalog(p).some(field => field.key.startsWith("profile."))).toBe(false);
+  expect(aiInputCatalog(p).find(field => field.key === "template.ssn")?.private).toBe(true);
+  expect(aiRequestSettings(p)[kind].inputs).toEqual([
+    "template.name", "template.summary", "template.tagline", "job.title",
+  ]);
+  const inputs = selectedAiInputs(p, a, kind, privateSchema.parse({ ssn: "123456789" }));
+  expect(buildCareerAIMessages(p, kind, inputs, templates).at(-1)?.content)
+    .toBe("Example / Example / Builds reliable services / Platform engineer / ");
+  p.aiRequests![kind].userPrompt = "";
+  expect(JSON.parse(buildCareerAIMessages(p, kind, inputs, templates).at(-1)!.content)).toEqual({
+    template: { name: "Example", summary: "Builds reliable services", tagline: "Platform engineer" },
+    job: { title: "Engineer" },
+  });
+});
 
 it("sends no hidden instructions for either task when all system fields are cleared", async () => {
   const { p, a } = fixture();

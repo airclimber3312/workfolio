@@ -5,7 +5,7 @@ import type {
   PrivateProfile,
 } from "./career";
 import { getProfileFields, profileFieldValue } from "./careerProfileFields";
-import { profileTemplateValues } from "./careerTemplateData";
+import { fixedTemplateKeys, profileTemplateValues } from "./careerTemplateData";
 import {
   aiStatusInstructions,
   documentMarkdownInstructions,
@@ -54,12 +54,14 @@ const defaults = [
   "education",
   "skills",
 ];
+export const templateInputKey = (key: string) => key.replace(/^profile\./, "template.");
+
 export function aiRequestSettings(p: CareerProfile): AIRequestSettings {
   const available = new Set(getProfileFields(p).map((f) => f.key));
   const fields = defaults
     .filter((k) => available.has(k) || k === "educationRecords")
     .map((k) => "profile." + k);
-  return {
+  const result: AIRequestSettings = {
     salary: {
       inputs: [
         ...fields,
@@ -91,9 +93,12 @@ export function aiRequestSettings(p: CareerProfile): AIRequestSettings {
         p.aiRequests?.documents.responsePrompt ?? defaultDocumentResponsePrompt,
     },
   };
+  for (const kind of ["salary", "documents"] as const)
+    result[kind].inputs = [...new Set(result[kind].inputs.map(templateInputKey))];
+  return result;
 }
-export function aiInputCatalog(p: CareerProfile) {
-  return [
+export function aiInputCatalog(p: CareerProfile, namespace: "template" | "legacy" = "template") {
+  const catalog = [
     ...getProfileFields(p).map((f) => ({
       key: "profile." + f.key,
       label: f.label,
@@ -133,6 +138,14 @@ export function aiInputCatalog(p: CareerProfile) {
       private: false,
     })),
   ];
+  if (namespace === "legacy") return catalog;
+  const merged = new Map<string, (typeof catalog)[number]>();
+  for (const field of catalog) {
+    const key = templateInputKey(field.key);
+    const previous = merged.get(key);
+    merged.set(key, previous ? { ...previous, private: previous.private || field.private } : { ...field, key });
+  }
+  return [...merged.values()];
 }
 export function selectedAiInputs(
   p: CareerProfile,
@@ -143,20 +156,23 @@ export function selectedAiInputs(
   const selected = new Set(aiRequestSettings(p)[kind].inputs),
     result: Record<string, Record<string, unknown>> = {};
   const catalog = new Set(aiInputCatalog(p).map((f) => f.key));
+  const fields = new Map(getProfileFields(p).map(f => [f.key, f]));
+  const templateValues = profileTemplateValues(p, a && {
+    date: a.date,
+    company: a.company,
+    jobTitle: a.title,
+  });
+  const explicitTemplateKeys = new Set([...fixedTemplateKeys, ...p.templateFields.map(f => f.key)]);
   for (const path of selected) {
     if (!catalog.has(path)) continue;
     const [group, key] = path.split(".");
     let value: unknown;
     if (group === "job") value = a?.[key as keyof CareerApplication];
-    else if (group === "template")
-      value = profileTemplateValues(p, a && {
-        date: a.date,
-        company: a.company,
-        jobTitle: a.title,
-      })[key];
+    else if (explicitTemplateKeys.has(key))
+      value = templateValues[key];
     else {
-      const field = getProfileFields(p).find((f) => f.key === key);
-      value = field ? profileFieldValue(p, secret, field) : (p as any)[key];
+      const field = fields.get(key);
+      value = field ? profileFieldValue(p, secret, field) : p.educationRecords;
     }
     (result[group] ??= {})[key] = value ?? "";
   }
@@ -172,7 +188,8 @@ export function renderAIRequestPrompt(
     /\{\{\s*((?:profile|job|template|request)\.[a-z][a-zA-Z0-9]*)\s*\}\}/g,
     (_match, path) => {
       const [group, key] = path.split("."),
-        value = group === "request" ? request[key] : inputs[group]?.[key];
+        values = group === "request" ? request : inputs[group],
+        value = values && Object.hasOwn(values, key) ? values[key] : undefined;
       return value === undefined
         ? ""
         : typeof value === "string"
@@ -216,12 +233,14 @@ export function buildCareerAIMessages(
     ),
     acceptedCurrencies: JSON.stringify(currencies ?? ["USD"]),
   };
+  // Previously saved prompts can still use their original placeholder spelling.
+  const promptInputs = { ...inputs, profile: inputs.template };
   const system = [
     kind === "documents" ? profile.tailoringPrompt : profile.salaryPrompt,
     settings.instructions,
     settings.responsePrompt ?? "",
   ]
-    .map((text) => renderAIRequestPrompt(text, inputs, request))
+    .map((text) => renderAIRequestPrompt(text, promptInputs, request))
     .filter((text) => text.length > 0)
     .join("\n\n");
   return [
@@ -229,7 +248,7 @@ export function buildCareerAIMessages(
     {
       role: "user" as const,
       content: settings.userPrompt.trim()
-        ? renderAIRequestPrompt(settings.userPrompt, inputs, request)
+        ? renderAIRequestPrompt(settings.userPrompt, promptInputs, request)
         : JSON.stringify(inputs),
     },
   ];
