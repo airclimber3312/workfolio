@@ -1269,6 +1269,37 @@
 }
 .career-notifications .button-row { margin-top: 0; }
 .career-notifications button { min-height: 34px; padding-block: 6px; }
+.career-notification-webhook {
+  display: grid;
+  gap: 6px;
+}
+.career-notification-webhook-input {
+  position: relative;
+}
+.career-notification-webhook-input input {
+  width: 100%;
+}
+.career-notification-webhook-input:has(button) input {
+  padding-inline-end: 42px;
+}
+.career-notification-webhook-input button {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-height: 30px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.career-notification-webhook-input button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--accent-dark);
+}
 .career-notifications .native-check { color: var(--text); font-weight: 500; }
 .career-notifications .native-check:has(input:disabled) { color: var(--muted); }
 .career-notification-editor {

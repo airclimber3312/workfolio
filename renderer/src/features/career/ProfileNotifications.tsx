@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import type { CareerProfile } from "../../../../shared/career";
 import {
   notificationEvents, notificationEventLabels, notificationProviders, notificationProviderLabels,
@@ -19,6 +20,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const [credentials, setCredentials] = useState<CredentialEdits>({});
   const [provider, selectProvider] = useState<NotificationProvider>("slack");
   const [savedWebhook, setSavedWebhook] = useState<string>();
+  const webhookInputId = useId();
   const webhookRequest = useRef(0);
   const [expanded, setExpanded] = useState<NotificationEvent | null>(null);
   const [testOpen, setTestOpen] = useState(false);
@@ -60,6 +62,8 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     }));
   const connected = saved.connected[provider];
   const credential = credentials[provider];
+  const canReveal = connected && credential !== null;
+  const revealLabel = savedWebhook ? "Hide saved webhook URL" : "Show saved webhook URL";
   const label = notificationProviderLabels[provider];
   const hasUrl = credential === undefined ? connected : !!credential?.trim();
   const canTest = connected && credential === undefined;
@@ -99,28 +103,27 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     <div className="career-notification-destination">
       <div className="career-notification-heading">
         <h4>{label} destination</h4>
-        <div className="button-row">
-          {connected && credential !== null &&
-            <button type="button" aria-expanded={!!savedWebhook} disabled={busy} onClick={toggleWebhook}>
-              {savedWebhook ? "Hide saved webhook URL" : "Show saved webhook URL"}
-            </button>}
-          <button type="button" onClick={() => void run(async () => {
-            await window.desktop.careerOpenUrl(setupLinks[provider]);
-          })}>Webhook setup guide</button>
+        <button type="button" onClick={() => void run(async () => {
+          await window.desktop.careerOpenUrl(setupLinks[provider]);
+        })}>Webhook setup guide</button>
+      </div>
+      <div className="career-notification-webhook">
+        <label htmlFor={webhookInputId}>Incoming webhook URL</label>
+        <div className="career-notification-webhook-input">
+          <input id={webhookInputId} type={savedWebhook ? "text" : "password"} autoComplete="off" spellCheck={false}
+            aria-label={label + " incoming webhook URL"}
+            value={savedWebhook ?? credential ?? ""} readOnly={!!savedWebhook} disabled={busy}
+            placeholder={canReveal ? "Webhook saved. Enter a new URL to replace it." : "Paste your incoming webhook URL"}
+            onChange={event => {
+              const value = event.target.value;
+              setCredentials(current => ({ ...current, [provider]: value || undefined }));
+            }} />
+          {canReveal && <button type="button" aria-label={revealLabel} title={revealLabel}
+            aria-controls={webhookInputId} disabled={busy} onClick={toggleWebhook}>
+            {savedWebhook ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+          </button>}
         </div>
       </div>
-      {savedWebhook && <label>Saved webhook URL
-        <input type="text" readOnly spellCheck={false} autoComplete="off" value={savedWebhook} />
-      </label>}
-      <label>Incoming webhook URL
-        <input type="password" autoComplete="off" spellCheck={false} aria-label={label + " incoming webhook URL"}
-          value={credential ?? ""} disabled={busy}
-          placeholder={connected && credential !== null ? "Webhook saved. Enter a new URL to replace it." : "Paste your incoming webhook URL"}
-          onChange={event => {
-            const value = event.target.value;
-            setCredentials(current => ({ ...current, [provider]: value || undefined }));
-          }} />
-      </label>
       <div className="button-row">
         <label className="native-check"><input type="checkbox" checked={destination.enabled}
           disabled={busy || (!hasUrl && !destination.enabled)} onChange={event => editDestination({ enabled: event.target.checked })} />Enable {label} delivery</label>
