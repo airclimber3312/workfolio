@@ -1121,7 +1121,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 8px 16px;
-  max-height: clamp(320px, 46vh, 460px);
+  max-height: clamp(160px, 25vh, 240px);
   overflow: auto;
   scrollbar-gutter: stable;
   margin: 12px 0;
@@ -1181,7 +1181,23 @@
 .career-profile-link-options { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; }
 .career-profile-link-options .native-check { margin: 0; }
 
-.career-ai-advanced > summary { margin-bottom: 0; font-weight: 600; color: var(--text); }
+.career-ai-advanced {
+  margin-bottom: 14px;
+}
+.career-ai-advanced > summary {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+.career-ai-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .career-ai-advanced > .career-ai-request-editor { margin: 16px 0 0; padding: 0; border: 0; }
 
 /* Keep the two full-width workflow preferences visually separated. */
