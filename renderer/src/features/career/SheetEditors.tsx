@@ -11,7 +11,7 @@ import {
   selectedProfileTemplates,
 } from "../../../../shared/careerJson";
 import { useUnsavedSheet } from "./useUnsavedSheet";
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useId, useState, type DragEvent } from "react";
 import { profileGenerationSettingsSchema, type CareerProfile, type CareerTemplate } from "../../../../shared/career";
 import type { Perform } from "./SheetSetup";
 type EditorProps = {
@@ -212,6 +212,8 @@ export function SheetAI({
   const [draft, setDraft] = useState(profile),
     [dirty, setDirty] = useState(false);
   const [workingLabel, setWorkingLabel] = useState("");
+  const [kind, setKind] = useState<"documents" | "salary">("documents");
+  const tabsId = useId();
   const [dropTarget, setDropTarget] = useState<string>();
   const busy = externalBusy || !!workingLabel;
   const performLocal = async (label: string, notice: string, action: () => Promise<void>) => {
@@ -296,92 +298,102 @@ export function SheetAI({
     selectedTemplates.cover,
     draft,
   );
+  const isDocuments = kind === "documents";
+  const modelKey = isDocuments ? "generationModel" : "salaryModel";
+  const promptKey = isDocuments ? "tailoringPrompt" : "salaryPrompt";
   return (
-    <div className="career-ai-layout">
-      <fieldset className="card career-ai-settings" data-accordion-scope disabled={busy}>
-        <div className="native-section-heading">
-          <div>
-            <h2>Resume & cover letter generation</h2>
-            <p>
-              Each profile uses its own instructions and models. Generated PDFs
-              go to its Drive-synced local folder; verified Google Drive URLs
-              and status go into Links or Links - old.
-            </p>
-          </div>
-        </div>
-        <div className="native-form-grid">
-          {(["resume", "cover"] as const).map((kind) => (
-            <div className="career-ai-file-field" key={kind} {...dropZone(kind, file => importTemplate(kind, file))}>
-              <label htmlFor={`career-ai-${kind}-template`}>
-                {kind === "resume" ? "Resume template" : "Cover letter template"}
-              </label>
-              <select
-                id={`career-ai-${kind}-template`}
-                aria-label={
-                  kind === "resume"
-                    ? "Profile resume template"
-                    : "Profile cover letter template"
-                }
-                value={
-                  kind === "resume"
-                    ? draft.defaultResumeTemplate
-                    : draft.defaultCoverTemplate
-                }
-                onChange={(e) =>
-                  edit({
-                    ...draft,
-                    [kind === "resume"
-                      ? "defaultResumeTemplate"
-                      : "defaultCoverTemplate"]: e.target.value,
-                  })
-                }
-              >
-                <option value="">Import and select an HTML template</option>
-                {templates
-                  .filter((t) => t.kind === kind)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-              </select>
-              <button
-                disabled={busy}
-                onClick={() => void importTemplate(kind)}
-              >
-                Import {kind === "resume" ? "resume" : "cover letter"} HTML
-              </button>
-              <small>Drop an HTML or HTM file here.</small>
+    <div>
+      <div className="career-ai-tabs" role="tablist" aria-label="Generation settings">
+        {(["documents", "salary"] as const).map(tab => (
+          <button key={tab} type="button" role="tab" id={`${tabsId}-${tab}`}
+            data-kind={tab} tabIndex={kind === tab ? 0 : -1} aria-selected={kind === tab}
+            aria-controls={`${tabsId}-panel`} onClick={() => setKind(tab)}
+            onKeyDown={event => {
+              const next = event.key === "Home" ? "documents" : event.key === "End" ? "salary" :
+                ["ArrowLeft", "ArrowRight"].includes(event.key) ? (tab === "documents" ? "salary" : "documents") : undefined;
+              if (!next) return;
+              event.preventDefault();
+              setKind(next);
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-kind="${next}"]`)?.focus();
+            }}>
+            {tab === "documents" ? "Resume & cover letter" : "Salary"}
+          </button>
+        ))}
+      </div>
+      <div className="career-ai-layout" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${kind}`}>
+        <fieldset className="card career-ai-settings" data-accordion-scope disabled={busy}>
+          <div className="native-section-heading">
+            <div>
+              <h2>{isDocuments ? "Resume & cover letter generation" : "Salary generation"}</h2>
+              {isDocuments && <p>Generated PDFs go to this profile's Drive-synced folder. Workfolio writes the links and status to Google Sheets.</p>}
             </div>
-          ))}
-        </div>
-        <div className="native-form-grid">
-          {(["generationModel", "salaryModel"] as const).map((key) => (
-            <section className="career-model-setting" key={key}>
-              <h3>{key==="generationModel"?"Resume and cover letter model":"Salary model"}</h3>
-              <NoteModelPicker label={key==="generationModel"?"Profile generation":"Profile salary"} value={careerModelSelection(draft[key])} disabled={busy} onChange={value=>edit({...draft,[key]:value})}/>
-              <button disabled={busy||!draft[key]} onClick={()=>edit({...draft,[key]:""})}>Use inherited model</button>
-            </section>
-          ))}
-        </div>
-        <p>
-          Save prompts before starting generation.
-        </p>
-        {(["tailoringPrompt", "salaryPrompt"] as const).map((key) => (
-          <div className="career-ai-file-field career-ai-prompt-field" key={key} {...dropZone(key, file => loadPrompt(key, file))}>
-            <label htmlFor={`career-ai-${key}`}>
-              {key === "tailoringPrompt" ? "Resume & cover letter generation prompt" : "Salary prompt"}
+          </div>
+          {isDocuments && <div className="native-form-grid">
+            {(["resume", "cover"] as const).map((kind) => (
+              <div className="career-ai-file-field" key={kind} {...dropZone(kind, file => importTemplate(kind, file))}>
+                <label htmlFor={`career-ai-${kind}-template`}>
+                  {kind === "resume" ? "Resume template" : "Cover letter template"}
+                </label>
+                <select
+                  id={`career-ai-${kind}-template`}
+                  aria-label={
+                    kind === "resume"
+                      ? "Profile resume template"
+                      : "Profile cover letter template"
+                  }
+                  value={
+                    kind === "resume"
+                      ? draft.defaultResumeTemplate
+                      : draft.defaultCoverTemplate
+                  }
+                  onChange={(e) =>
+                    edit({
+                      ...draft,
+                      [kind === "resume"
+                        ? "defaultResumeTemplate"
+                        : "defaultCoverTemplate"]: e.target.value,
+                    })
+                  }
+                >
+                  <option value="">Import and select an HTML template</option>
+                  {templates
+                    .filter((t) => t.kind === kind)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  disabled={busy}
+                  onClick={() => void importTemplate(kind)}
+                >
+                  Import {kind === "resume" ? "resume" : "cover letter"} HTML
+                </button>
+                <small>Drop an HTML or HTM file here.</small>
+              </div>
+            ))}
+          </div>}
+          <section className="career-model-setting">
+            <h3>{isDocuments ? "Resume and cover letter model" : "Salary model"}</h3>
+            <NoteModelPicker key={modelKey} label={isDocuments ? "Profile generation" : "Profile salary"}
+              value={careerModelSelection(draft[modelKey])} disabled={busy} onChange={value => edit({ ...draft, [modelKey]: value })}/>
+            <button type="button" disabled={busy || !draft[modelKey]} onClick={() => edit({ ...draft, [modelKey]: "" })}>Use inherited model</button>
+          </section>
+          <div className="career-ai-file-field career-ai-prompt-field" key={promptKey} {...dropZone(promptKey, file => loadPrompt(promptKey, file))}>
+            <label htmlFor={`career-ai-${promptKey}`}>
+              {isDocuments ? "Resume & cover letter generation prompt" : "Salary prompt"}
             </label>
             <textarea
-              id={`career-ai-${key}`}
+              id={`career-ai-${promptKey}`}
               aria-label={
-                key === "tailoringPrompt"
+                isDocuments
                   ? "Resume and cover letter prompt"
                   : "Salary prompt"
               }
               rows={8}
-              value={draft[key]}
-              onChange={(e) => edit({ ...draft, [key]: e.target.value })}
+              value={draft[promptKey]}
+              onChange={(e) => edit({ ...draft, [promptKey]: e.target.value })}
             />
             <div className="career-ai-file-actions">
               <small>Drop a TXT file into the prompt to replace its text.</small>
@@ -389,13 +401,13 @@ export function SheetAI({
                 Browse TXT
                 <input
                   type="file"
-                  aria-label={key === "tailoringPrompt" ? "Load resume and cover letter prompt from TXT" : "Load salary prompt from TXT"}
+                  aria-label={isDocuments ? "Load resume and cover letter prompt from TXT" : "Load salary prompt from TXT"}
                   accept=".txt,text/plain"
                   disabled={busy}
                   onChange={event => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    if (file) void loadPrompt(key, file);
+                    if (file) void loadPrompt(promptKey, file);
                   }}
                 />
               </label>
@@ -403,144 +415,139 @@ export function SheetAI({
             <small>
               {
                 draft[
-                  key === "tailoringPrompt"
+                  isDocuments
                     ? "tailoringPromptName"
                     : "salaryPromptName"
                 ]
               }
             </small>
           </div>
-        ))}
-        <details className="career-ai-advanced">
-          <summary>Advanced settings</summary>
-          <AIRequestEditor profile={draft} onChange={edit} templates={selectedTemplates}/>
-        </details>
-        <p className="muted">
-          AI responses must be JSON. The accepted structure alongside follows
-          this profile's selected HTML templates. No template is supplied
-          automatically. Expand Advanced settings to select values and adjust
-          request layouts and instructions.
-        </p>
+          <details className="career-ai-advanced">
+            <summary>Advanced settings</summary>
+            <AIRequestEditor key={kind} kind={kind} profile={draft} onChange={edit} templates={isDocuments ? selectedTemplates : undefined}/>
+          </details>
 
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={() =>
-            void performLocal("Saving generation settings…", "Profile AI settings saved.", async () => {
-              const settings = profileGenerationSettingsSchema.parse({
-                ...draft,
-                aiRequests: aiRequestSettings(draft),
-              });
-              await window.desktop.careerSaveProfileGenerationSettings(profile.id, settings);
-              await refresh();
-              setDirty(false);
-            })
-          }
-        >
-          Save generation settings
-        </button>
-        {workingLabel && <span className="career-ai-save-status muted" role="status">{workingLabel}</span>}
-        <p className="muted">
-          These settings are saved in Workfolio. Provider credentials are in Settings under AI.
-        </p>
-      </fieldset>
-      <aside
-        className="card career-json-format career-ai-json"
-        data-accordion-scope
-        aria-label="Accepted AI response format"
-      >
-        <TemplateInstructions profile={draft} />
-        <h3>Accepted resume & cover letter JSON</h3>
-        {contract.kind === "missing" ? (
-          <p>
-            Import this profile's resume and cover letter HTML files to see
-            their accepted JSON format. No default template is selected.
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              void performLocal("Saving generation settings…", "Profile AI settings saved.", async () => {
+                const settings = profileGenerationSettingsSchema.parse({
+                  ...draft,
+                  aiRequests: aiRequestSettings(draft),
+                });
+                await window.desktop.careerSaveProfileGenerationSettings(profile.id, settings);
+                await refresh();
+                setDirty(false);
+              })
+            }
+          >
+            Save generation settings
+          </button>
+          {workingLabel && <span className="career-ai-save-status muted" role="status">{workingLabel}</span>}
+          <p className="muted">
+            These settings are saved in Workfolio. Provider credentials are in Settings under AI.
           </p>
-        ) : (
-          <>
-            {!selectedTemplates.complete && (
-              <p role="status">
-                Import and select both HTML templates before generating
-                documents.
+        </fieldset>
+        <aside
+          className="card career-json-format career-ai-json"
+          data-accordion-scope
+          aria-label={isDocuments ? "Accepted document response format" : "Accepted salary response format"}
+        >
+          {isDocuments ? <>
+            <TemplateInstructions profile={draft} />
+            <h3>Accepted resume & cover letter JSON</h3>
+            {contract.kind === "missing" ? (
+              <p>
+                Import this profile's resume and cover letter HTML files to see
+                their accepted JSON format. No default template is selected.
               </p>
-            )}
-            <p>
-              JSON data keys match the selected HTML variables exactly. Use{" "}
-              {"{{data.key}}"} in HTML. AI returns only dynamic values; fixed
-              profile and automatic values are filled locally.
-            </p>
-            <textarea
-              aria-label="Accepted resume and cover letter JSON"
-              readOnly
-              rows={20}
-              spellCheck={false}
-              value={JSON.stringify(contract.example, null, 2)}
-            />
-            <p>
-              Text and array items support Markdown: **bold**, *italic*, lists
-              and paragraphs. Use {"<u>text</u>"} for underline. Attribute
-              values such as URLs stay plain text. The app renders the
-              formatting inside your HTML template; return no full HTML
-              documents or nested objects. For arrays, use
-              {" {{#each data.experience}}<p>{{this}}</p>{{/each}}"}.
-              Loop fields appear as arrays in the accepted JSON above.
-            </p>
-            {contract.localKeys.length > 0 && (
-              <details open>
-                <summary>
-                  Profile and automatic variables (filled locally)
-                </summary>
-                <dl className="career-template-bindings">
-                  {contract.localKeys.map((key) => (
-                    <div key={key}>
-                      <dt>
-                        <code>{"data." + key}</code>
-                      </dt>
-                      <dd>
-                        {Object.hasOwn(profileTemplateValues(draft), key)
-                          ? profileTemplateValues(draft)[key] || "(empty)"
-                          : "Automatic date or job value"}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            )}
-            <p>
-              AI responses use status: Done or Not Valid. Not Valid jobs are not
-              retried. The app marks generation as Failed for invalid or
-              incomplete JSON and other generation errors, retrying recoverable
-              failures.
-            </p>
-            <pre>
-              {JSON.stringify(
-                {
-                  status: "Not Valid",
-                  data: {},
-                  reason: "Job does not fit this profile and prompt",
-                },
-                null,
-                2,
-              )}
-            </pre>
+            ) : (
+              <>
+                {!selectedTemplates.complete && (
+                  <p role="status">
+                    Import and select both HTML templates before generating
+                    documents.
+                  </p>
+                )}
+                <p>
+                  JSON data keys match the selected HTML variables exactly. Use{" "}
+                  {"{{data.key}}"} in HTML. AI returns only dynamic values; fixed
+                  profile and automatic values are filled locally.
+                </p>
+                <textarea
+                  aria-label="Accepted resume and cover letter JSON"
+                  readOnly
+                  rows={20}
+                  spellCheck={false}
+                  value={JSON.stringify(contract.example, null, 2)}
+                />
+                <p>
+                  Text and array items support Markdown: **bold**, *italic*, lists
+                  and paragraphs. Use {"<u>text</u>"} for underline. Attribute
+                  values such as URLs stay plain text. The app renders the
+                  formatting inside your HTML template; return no full HTML
+                  documents or nested objects. For arrays, use
+                  {" {{#each data.experience}}<p>{{this}}</p>{{/each}}"}.
+                  Loop fields appear as arrays in the accepted JSON above.
+                </p>
+                {contract.localKeys.length > 0 && (
+                  <details open>
+                    <summary>
+                      Profile and automatic variables (filled locally)
+                    </summary>
+                    <dl className="career-template-bindings">
+                      {contract.localKeys.map((key) => (
+                        <div key={key}>
+                          <dt>
+                            <code>{"data." + key}</code>
+                          </dt>
+                          <dd>
+                            {Object.hasOwn(profileTemplateValues(draft), key)
+                              ? profileTemplateValues(draft)[key] || "(empty)"
+                              : "Automatic date or job value"}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                )}
+                <p>
+                  AI responses use status: Done or Not Valid. Not Valid jobs are not
+                  retried. The app marks generation as Failed for invalid or
+                  incomplete JSON and other generation errors, retrying recoverable
+                  failures.
+                </p>
+                <pre>
+                  {JSON.stringify(
+                    {
+                      status: "Not Valid",
+                      data: {},
+                      reason: "Job does not fit this profile and prompt",
+                    },
+                    null,
+                    2,
+                  )}
+                </pre>
 
-            <details>
-              <summary>Accepted salary JSON</summary>
-              <textarea
-                aria-label="Accepted salary JSON"
-                readOnly
-                rows={12}
-                spellCheck={false}
-                value={JSON.stringify({...salaryJson,data:{...salaryJson.data,currency:draft.salaryCurrencies===undefined?"$":draft.salaryCurrencies[0]||"EUR"}}, null, 2)}
-              />
-            </details>
-            <p className="muted">
-              Missing fields or invalid JSON trigger automatic retries. Save
-              generation settings to apply a newly imported template.
-            </p>
-          </>
-        )}
-      </aside>
+                <p className="muted">
+                  Missing fields or invalid JSON trigger automatic retries. Save
+                  generation settings to apply a newly imported template.
+                </p>
+              </>
+            )}
+          </> : <>
+            <h3>Accepted salary JSON</h3>
+            <textarea
+              aria-label="Accepted salary JSON"
+              readOnly
+              rows={12}
+              spellCheck={false}
+              value={JSON.stringify({ ...salaryJson, data: { ...salaryJson.data, currency: draft.salaryCurrencies?.[0] || (draft.salaryCurrencies ? "EUR" : "USD") } }, null, 2)}
+            />
+          </>}
+        </aside>
+      </div>
     </div>
   );
 }

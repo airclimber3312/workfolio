@@ -773,6 +773,17 @@
   background: #ffe4e6;
 }
 
+.career-ai-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 15px;
+}
+.career-ai-tabs button[aria-selected="true"] {
+  color: var(--accent);
+  background: var(--accent-dark);
+  border-color: var(--accent);
+}
 .career-ai-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
@@ -1091,13 +1102,11 @@
 .career-birthday-control .native-check { display: inline-flex; flex-direction: row; align-items: center; gap: 7px; margin: 0; white-space: nowrap; }
 .career-birthday-control input[type=checkbox] { margin: 0; }
 .career-ai-request-editor { margin: 20px 0; padding-top: 16px; border-top: 1px solid var(--border); }
-.career-ai-input-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 14px 0; }
-.career-ai-input-columns > fieldset { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.career-ai-request-fields { min-width: 0; margin: 14px 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .career-ai-input-list { max-height: 260px; overflow: auto; display: grid; gap: 8px; margin: 12px 0; }
 .career-ai-input-list .native-check { align-items: flex-start; }
 .career-ai-input-list small { display: block; color: var(--muted); }
-.career-ai-input-columns textarea { width: 100%; }
-@media (max-width: 1000px) { .career-ai-input-columns { grid-template-columns: minmax(0,1fr); } }
+.career-ai-request-fields textarea { width: 100%; }
 
 .career-readiness-alert {
   display: flex;
