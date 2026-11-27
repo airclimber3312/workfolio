@@ -68,6 +68,23 @@ it("sends custom test text to the saved destination without enabling automatic d
   expect(service.read(profile.id).rules.pumble.enabled).toBe(false);
 });
 
+it("reveals only the saved webhook for the requested profile and provider without sending a message", () => {
+  const { repo, service, request } = fixture();
+  const first = repo.saveProfile(blankProfile());
+  const second = repo.saveProfile(blankProfile());
+  const otherSlack = slack.replace("test-secret", "other-secret");
+  service.save(first.id, {}, { slack, pumble });
+  service.save(second.id, {}, { slack: otherSlack });
+  expect(service.savedWebhook(first.id, "slack")).toBe(slack);
+  expect(service.savedWebhook(first.id, "pumble")).toBe(pumble);
+  expect(service.savedWebhook(second.id, "slack")).toBe(otherSlack);
+  expect(service.savedWebhook(second.id, "pumble")).toBeNull();
+  service.save(first.id, {}, { pumble: null });
+  expect(service.savedWebhook(first.id, "pumble")).toBeNull();
+  expect(JSON.stringify(service.read(first.id))).not.toContain(slack);
+  expect(request).not.toHaveBeenCalled();
+});
+
 it("preserves Pumble mention text as entered in test and automatic messages", async () => {
   const { repo, service, request } = fixture();
   const profile = repo.saveProfile(blankProfile());

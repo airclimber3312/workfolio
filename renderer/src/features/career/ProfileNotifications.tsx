@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CareerProfile } from "../../../../shared/career";
 import {
   notificationEvents, notificationEventLabels, notificationProviders, notificationProviderLabels,
@@ -18,6 +18,8 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const [rules, setRules] = useState<CareerNotifications>();
   const [credentials, setCredentials] = useState<CredentialEdits>({});
   const [provider, selectProvider] = useState<NotificationProvider>("slack");
+  const [savedWebhook, setSavedWebhook] = useState<string>();
+  const webhookRequest = useRef(0);
   const [expanded, setExpanded] = useState<NotificationEvent | null>(null);
   const [testOpen, setTestOpen] = useState(false);
   const [testDrafts, setTestDrafts] = useState<Partial<Record<NotificationProvider, string>>>({});
@@ -44,6 +46,10 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   };
+  const hideWebhook = () => {
+    webhookRequest.current++;
+    setSavedWebhook(undefined);
+  };
   if (!saved || !rules) return <section className="card">{error ? <p role="alert">{error}</p> : "Loading notification settings…"}</section>;
   const destination = rules[provider];
   const editDestination = (patch: Partial<typeof destination>) =>
@@ -57,6 +63,19 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
   const label = notificationProviderLabels[provider];
   const hasUrl = credential === undefined ? connected : !!credential?.trim();
   const canTest = connected && credential === undefined;
+  const toggleWebhook = () => {
+    if (savedWebhook) {
+      hideWebhook();
+      return;
+    }
+    const request = ++webhookRequest.current;
+    void run(async () => {
+      const url = await window.desktop.careerNotificationWebhook(profile.id, provider);
+      if (webhookRequest.current !== request) return;
+      if (!url) throw new Error("No saved webhook URL for " + label + ".");
+      setSavedWebhook(url);
+    });
+  };
   const testMessage = testDrafts[provider] ?? "Workfolio test notification for " + (profile.label || profile.name) + ".";
   const preview = (event: NotificationEvent) => renderCareerNotification(destination[event].message, {
     ...(event === "sheet" && notificationFieldValues(profile, event, undefined, "salary")),
@@ -73,17 +92,26 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     <p className="muted">Send this profile’s updates to Slack, Pumble, or both. Each incoming webhook points to a channel.</p>
     <nav className="career-notification-providers" aria-label="Messaging providers">
       {notificationProviders.map(item => <button key={item} type="button" aria-pressed={item === provider}
-        className={item === provider ? "active" : ""} onClick={() => { selectProvider(item); setExpanded(null); setTestOpen(false); }}>
+        className={item === provider ? "active" : ""} onClick={() => { hideWebhook(); selectProvider(item); setExpanded(null); setTestOpen(false); }}>
         {notificationProviderLabels[item]}
       </button>)}
     </nav>
     <div className="career-notification-destination">
       <div className="career-notification-heading">
         <h4>{label} destination</h4>
-        <button type="button" onClick={() => void run(async () => {
-          await window.desktop.careerOpenUrl(setupLinks[provider]);
-        })}>Webhook setup guide</button>
+        <div className="button-row">
+          {connected && credential !== null &&
+            <button type="button" aria-expanded={!!savedWebhook} disabled={busy} onClick={toggleWebhook}>
+              {savedWebhook ? "Hide saved webhook URL" : "Show saved webhook URL"}
+            </button>}
+          <button type="button" onClick={() => void run(async () => {
+            await window.desktop.careerOpenUrl(setupLinks[provider]);
+          })}>Webhook setup guide</button>
+        </div>
       </div>
+      {savedWebhook && <label>Saved webhook URL
+        <input type="text" readOnly spellCheck={false} autoComplete="off" value={savedWebhook} />
+      </label>}
       <label>Incoming webhook URL
         <input type="password" autoComplete="off" spellCheck={false} aria-label={label + " incoming webhook URL"}
           value={credential ?? ""} disabled={busy}
@@ -100,6 +128,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
           {testOpen ? "Close test message" : "Test message…"}
         </button>
         {connected && credential !== null && <button type="button" disabled={busy} onClick={() => {
+          hideWebhook();
           setCredentials(current => ({ ...current, [provider]: null }));
           editDestination({ enabled: false });
         }}>Disconnect</button>}
@@ -148,7 +177,7 @@ export function ProfileNotifications({ profile }: { profile: CareerProfile }) {
     <div className="button-row">
       <button type="button" className="primary" disabled={busy || !dirty} onClick={() => void run(async () => {
         const value = await window.desktop.careerSaveNotifications(profile.id, rules, credentials);
-        setSaved(value); setRules(value.rules); setCredentials({}); setStatus("Notification settings saved.");
+        hideWebhook(); setSaved(value); setRules(value.rules); setCredentials({}); setStatus("Notification settings saved.");
       })}>Save notification settings</button>
       {status && <span role="status">{status}</span>}
     </div>

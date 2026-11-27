@@ -71,6 +71,10 @@ export class CareerNotificationsService {
       connected: { slack: this.repo.hasSecret(credentialKey(id, "slack")), pumble: this.repo.hasSecret(credentialKey(id, "pumble")) },
     };
   }
+  savedWebhook(id: string, provider: NotificationProvider): string | null {
+    this.repo.profile(id);
+    return this.repo.secret(credentialKey(id, provider)) || null;
+  }
   save(id: string, input: unknown, changes: unknown) {
     const current = this.read(id);
     const rules = careerNotificationsSchema.parse(input);
@@ -97,8 +101,7 @@ export class CareerNotificationsService {
   async test(id: string, input: unknown, text: unknown) {
     const provider = z.enum(notificationProviders).parse(input);
     const message = z.string().max(10000).refine(value => !!value.trim(), "Enter a test message.").parse(text);
-    this.repo.profile(id);
-    const url = this.repo.secret(credentialKey(id, provider));
+    const url = this.savedWebhook(id, provider);
     if (!url) throw new Error("Save a webhook URL before sending a test.");
     await this.send(provider, url, message);
   }

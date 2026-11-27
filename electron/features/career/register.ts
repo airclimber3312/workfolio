@@ -61,7 +61,7 @@ import {
 import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
 import { CareerRepository } from "./repository";
 import { CareerNotificationsService, notificationDocumentVariables } from "./notifications";
-import { notificationFieldValues } from "../../../shared/careerNotifications";
+import { notificationFieldValues, notificationProviders } from "../../../shared/careerNotifications";
 import { CareerGoogle } from "./google";
 import { NativeCareerSheets } from "./nativeSheets";
 import {careerModelSelection,cloudCredential,noteProvider,noteProviders} from "../../../shared/noteProviders";
@@ -143,6 +143,8 @@ export function registerCareer(
     }),
     busy = new Set<string>();
   registerHandle("career:notifications", value => notifications.read(uuid.parse(value)));
+  registerHandle("career:notifications:webhook", (value, provider) =>
+    notifications.savedWebhook(uuid.parse(value), z.enum(notificationProviders).parse(provider)));
   registerHandle("career:notifications:save", (value, rules, credentials) => notifications.save(uuid.parse(value), rules, credentials));
   registerHandle("career:notifications:test", (value, provider, message) => notifications.test(uuid.parse(value), provider, message));
   const syncedDocumentVariables = (id: string, job: CareerApplication, model?: string) => {

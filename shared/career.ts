@@ -561,6 +561,7 @@ export interface CareerFormattingUpdate {
 }
 export interface CareerAPI {
   careerNotifications(profile: string): Promise<CareerNotificationSettings>;
+  careerNotificationWebhook(profile: string, provider: NotificationProvider): Promise<string | null>;
   careerSaveNotifications(profile: string, rules: CareerNotifications, credentials: Partial<Record<NotificationProvider, string | null>>): Promise<CareerNotificationSettings>;
   careerTestNotification(profile: string, provider: NotificationProvider, message: string): Promise<void>;
   careerInterviewProfiles(): Promise<CareerProfile[]>;
