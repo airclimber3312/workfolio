@@ -22,6 +22,7 @@ import {
 import { CareerSheetCache } from "./sheetCache";
 import { searchSheetPositions } from "./sheetSearch";
 import { interviewResumeText } from "./reminderData";
+import { generatedPathKey, removeGeneratedFiles } from "./localOutput";
 const base = "https://sheets.googleapis.com/v4/spreadsheets/";
 const columnIndex = (name: string) =>
   [...name].reduce(
@@ -168,6 +169,29 @@ export class NativeCareerSheets {
     } catch {
       /* Diagnostics only. */
     }
+  }
+  async cleanGeneratedFiles(id: string) {
+    const pending = this.repo.pendingGeneratedFiles(id);
+    const files = Object.entries(pending);
+    if (!files.length) return;
+    const retained = new Set(this.repo.referencedGeneratedPaths().map(generatedPathKey));
+    let failed = 0;
+    for (const [pdf, folder] of files) {
+      try {
+        if (!retained.has(generatedPathKey(pdf))) await removeGeneratedFiles(folder, pdf);
+        delete pending[pdf];
+      } catch (error) {
+        failed++;
+        this.trace(id, "Generated file cleanup: " + (error as Error).message);
+      }
+    }
+    this.repo.savePendingGeneratedFiles(id, pending);
+    if (failed)
+      try {
+        await this.options.report?.(`Could not clean up ${failed} generated document(s) for ${this.repo.profile(id).label}. Workfolio will retry cleanup on startup or the next document removal.`);
+      } catch {
+        // File cleanup is already recorded for retry.
+      }
   }
   private sheet(id: string) {
     return this.repo.profile(id).sheetId;
@@ -2230,6 +2254,7 @@ export class NativeCareerSheets {
       );
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
+    if (kind !== "salary") await this.cleanGeneratedFiles(id);
     return apps.map((app) => app.id);
   }
   /** Relocate an edited job using identity columns only; never reload job descriptions or other tabs. */
@@ -3957,7 +3982,12 @@ export class NativeCareerSheets {
           });
         }
       }
+      if (deleted.size) {
+        const removed = targets.filter(app => deleted.has(app.id));
+        this.repo.clearGenerationResults(id, removed, "documents");
+      }
       committed = true;
+      if (deleted.size) await this.cleanGeneratedFiles(id);
       return deleted.size;
     } catch (error) {
       if (staged && !committed && originalSummary)

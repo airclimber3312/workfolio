@@ -353,13 +353,46 @@ export class CareerRepository {
           row.id,
           profileId,
         );
-      if (kind !== "salary" && rows.length)
-        this.db.connection
-          .prepare(
-            `DELETE FROM career_documents WHERE profile_id=? AND application_id IN (${rows.map(() => "?").join(",")})`,
-          )
-          .run(profileId, ...rows.map((row) => row.id));
+      if (kind !== "salary" && rows.length) {
+        const ids = JSON.stringify(rows.map(row => row.id));
+        const paths = this.db.connection.prepare(
+          "SELECT json_extract(data,'$.resumePath') AS resume, json_extract(data,'$.coverPath') AS cover " +
+          "FROM career_documents WHERE profile_id=? AND application_id IN (SELECT value FROM json_each(?))",
+        ).all(profileId, ids);
+        if (paths.length) {
+          const folder = this.profile(profileId).outputFolder;
+          const pending = this.pendingGeneratedFiles(profileId);
+          for (const row of paths)
+            for (const pdf of [row.resume, row.cover])
+              if (typeof pdf === "string" && pdf && !Object.hasOwn(pending, pdf))
+                pending[pdf] = folder;
+          this.savePendingGeneratedFiles(profileId, pending);
+        }
+        this.db.connection.prepare(
+          "DELETE FROM career_documents WHERE profile_id=? AND application_id IN (SELECT value FROM json_each(?))",
+        ).run(profileId, ids);
+      }
     });
+  }
+  pendingGeneratedFiles(profileId: string): Record<string, string> {
+    const row = this.db.connection.prepare("SELECT data FROM career_settings WHERE key=?")
+      .get("generated-file-cleanup:" + profileId);
+    return row ? JSON.parse(String(row.data)) : {};
+  }
+  savePendingGeneratedFiles(profileId: string, files: Record<string, string>) {
+    const key = "generated-file-cleanup:" + profileId;
+    if (!Object.keys(files).length) {
+      this.db.connection.prepare("DELETE FROM career_settings WHERE key=?").run(key);
+      return;
+    }
+    this.db.connection.prepare("INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data")
+      .run(key, JSON.stringify(files));
+  }
+  referencedGeneratedPaths(): string[] {
+    const rows = this.db.connection.prepare(
+      "SELECT json_extract(data,'$.resumePath') AS resume, json_extract(data,'$.coverPath') AS cover FROM career_documents",
+    ).all();
+    return rows.flatMap(row => [row.resume, row.cover]).filter((file): file is string => typeof file === "string" && !!file);
   }
   deleteApplications(profileId: string, ids: string[]) {
     const owns = this.db.connection.prepare(

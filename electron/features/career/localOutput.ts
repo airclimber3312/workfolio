@@ -105,3 +105,35 @@ export async function saveProfileHtml(
     "html",
   );
 }
+
+export function generatedPathKey(file: string) {
+  const normalized = path.normalize(file);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+/** Remove only tracked PDFs and their generated HTML companions inside the output folder. */
+export async function removeGeneratedFiles(folder: string, pdf: string) {
+  if (!path.isAbsolute(folder) || !path.isAbsolute(pdf) || path.extname(pdf).toLowerCase() !== ".pdf")
+    throw new Error("Invalid generated file path.");
+  const relative = path.relative(folder, pdf);
+  if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative))
+    throw new Error("Generated file is outside the profile output folder.");
+  const root = await fs.realpath(folder);
+  const parent = await fs.realpath(path.dirname(pdf)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (!parent) return;
+  if (generatedPathKey(parent) !== generatedPathKey(path.dirname(path.join(root, relative))))
+    throw new Error("Generated file has a redirected parent folder.");
+  const pdfPath = path.join(parent, path.basename(pdf));
+  for (const file of [pdfPath, pdfPath.replace(/\.pdf$/i, ".html")]) {
+    try {
+      if (!(await fs.lstat(file)).isFile())
+        throw new Error("Generated path does not point to a regular file.");
+      await fs.unlink(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}

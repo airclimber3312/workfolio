@@ -325,7 +325,8 @@ export function SheetJobs({
   const clearGenerated = (kind: "salary" | "documents" | "all") => {
     if (
       !window.confirm(
-        "Clear selected/date results from the app and Google Sheets? Clearing documents also resets saved generation records so the next run generates fresh content. Existing PDFs stay on disk.",
+        kind === "salary" ? "Clear salary results for these jobs from the app and Google Sheets?" :
+          "Clear results for these jobs from the app and Google Sheets? Workfolio also deletes their generated resume and cover letter files unless another job uses them.",
       )
     )
       return;
@@ -985,7 +986,7 @@ export function SheetJobs({
               onClick={() => {
                 if (
                   window.confirm(
-                    "Remove red or struck-through application-link rows in the current date/selection from Google Sheets?",
+                    "Remove red or struck-through job rows from Google Sheets and delete their generated resume and cover letter files? Files used by another job are kept.",
                   )
                 )
                   void perform("", async () => {
@@ -1023,7 +1024,7 @@ export function SheetJobs({
               onClick={() => {
                 if (
                   window.confirm(
-                    "Remove Not Valid jobs in this date/selection from Google Sheets?",
+                    "Remove Not Valid jobs from Google Sheets and delete their generated resume and cover letter files? Files used by another job are kept.",
                   )
                 )
                   void perform("", async () => {
@@ -1044,7 +1045,7 @@ export function SheetJobs({
               onClick={() => {
                 if (
                   window.confirm(
-                    `Delete ${selectedRows.length} selected jobs from Google Sheets? Their sheet rows will be removed. Generated files will be kept.`,
+                    `Delete ${selectedRows.length} selected jobs from Google Sheets and delete their generated resume and cover letter files? Files used by another job are kept.`,
                   )
                 )
                   void perform("", async () => {

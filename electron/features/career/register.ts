@@ -892,6 +892,7 @@ export function registerCareer(
         ? undefined
         : z.array(uuid).max(50000).parse(selection);
     return many(value, async (id) => {
+      assertNoDirectGeneration(id);
       const targets = sheets
         .applications(id)
         .filter((a) => !selected || selected.includes(a.id))
@@ -906,6 +907,7 @@ export function registerCareer(
         ? undefined
         : z.array(uuid).max(50000).parse(selection);
     return many(value, async (id) => {
+      assertNoDirectGeneration(id);
       const targets = sheets
         .applications(id)
         .filter(
@@ -990,6 +992,10 @@ export function registerCareer(
   });
   const invalidJobs = new Map<string, string>();
   const directGenerations = new Set<string>();
+  function assertNoDirectGeneration(id: string) {
+    if ([...directGenerations].some(key => key.startsWith(id + ":")))
+      throw new Error("Wait for document generation in this profile before removing jobs or clearing results.");
+  }
   const releaseProfileProtection = async (id: string) => {
     const sheetId = repo.profile(id).sheetId;
     const active = [...batch.protectionProfiles(), ...[...directGenerations].map(key => key.split(":")[0])];
@@ -1267,6 +1273,7 @@ export function registerCareer(
     const id = uuid.parse(value),
       key = uuid.parse(job),
       token = jobKey(id, key);
+    unlocked(id);
     if (directGenerations.has(token))
       throw new Error("This job is already generating.");
     directGenerations.add(token);
@@ -1679,7 +1686,10 @@ export function registerCareer(
       sheets.applications(id, omitDescription),
     append: (id, apps) => sheets.append(id, apps),
     importDuplicates: (id) => sheets.importDuplicates(id),
-    remove: (id, apps) => sheets.remove(id, apps),
+    remove: (id, apps) => {
+      assertNoDirectGeneration(id);
+      return sheets.remove(id, apps);
+    },
     sync: (id) => sheets.pull(id),
     syncDate: (id, date) => sheets.syncDate(id, date),
     removeRed: (id, ids, progress) => sheets.removeWorkflowRed(id, ids, progress),
@@ -1725,6 +1735,11 @@ export function registerCareer(
   const cleanerSchema = urlCleanerSchema;
   const cleanerRules = () => readUrlCleanerRules(repo);
   void protections.recover().catch(error => emitLog((error as Error).message, "normal"));
+  for (const { id } of db.connection.prepare(
+    "SELECT p.id FROM career_profiles p JOIN career_settings s ON s.key='generated-file-cleanup:' || p.id",
+  ).all())
+    void locked(String(id), () => sheets.cleanGeneratedFiles(String(id)))
+      .catch(error => emitLog("Generated file cleanup: " + (error as Error).message, "normal"));
   handle("career:urls:rules:save", (value) => {
     const parsed = cleanerSchema.parse(value);
     const rules = { ...parsed, parameters: uniqueCompanies(parsed.parameters) };

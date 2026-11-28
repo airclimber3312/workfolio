@@ -129,6 +129,7 @@ function fixture() {
   >(transport.request);
   return {
     transport,
+    root,
     db,
     repo,
     p,
@@ -138,6 +139,77 @@ function fixture() {
     service: new NativeCareerSheets(repo, { request } as any),
   };
 }
+it("cleans up tracked document files after successful clear and delete operations", async () => {
+  const f = fixture();
+  const outputFolder = fs.mkdtempSync(path.join(f.root, "generated-"));
+  f.repo.saveProfile({ ...f.p, outputFolder });
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const [first,second] = f.service.applications(f.p.id);
+  const createFiles = (name: string) => {
+    const pdf = path.join(outputFolder, name + ".pdf");
+    const html = path.join(outputFolder, name + ".html");
+    fs.writeFileSync(pdf, "test PDF");
+    fs.writeFileSync(html, "test HTML");
+    return { pdf, html };
+  };
+  const shared = createFiles("Resume");
+  const cover = createFiles("CoverLetter");
+  const otherCover = createFiles("OtherCoverLetter");
+  const unrelated = createFiles("Untracked");
+  for (const [job, file] of [[first, cover], [second, otherCover]] as const)
+    f.repo.saveDocument({
+      id: randomUUID(), profileId: f.p.id, applicationId: job.id, createdAt: 1,
+      model: "test", result: generatedSchema.parse({}), resumeHtml: "", coverHtml: "",
+      resumePath: shared.pdf, coverPath: file.pdf,
+    });
+
+  await f.service.clearGenerationResults(f.p.id, [first.id], "salary");
+  expect(fs.existsSync(cover.pdf)).toBe(true);
+  await f.service.clearGenerationResults(f.p.id, [first.id], "documents");
+  expect(fs.existsSync(cover.pdf)).toBe(false);
+  expect(fs.existsSync(cover.html)).toBe(false);
+  expect(fs.existsSync(shared.pdf)).toBe(true);
+  expect(fs.existsSync(shared.html)).toBe(true);
+
+  expect(await f.service.remove(f.p.id, [second.id])).toBe(1);
+  for (const file of [shared.pdf, shared.html, otherCover.pdf, otherCover.html])
+    expect(fs.existsSync(file)).toBe(false);
+  expect(fs.existsSync(unrelated.pdf)).toBe(true);
+  expect(fs.existsSync(unrelated.html)).toBe(true);
+  expect(f.repo.documents(f.p.id)).toEqual([]);
+  expect(f.repo.pendingGeneratedFiles(f.p.id)).toEqual({});
+});
+
+it("keeps local files when Sheets does not confirm deletion and retries incomplete cleanup", async () => {
+  const f = fixture();
+  const outputFolder = fs.mkdtempSync(path.join(f.root, "generated-"));
+  f.repo.saveProfile({ ...f.p, outputFolder });
+  await f.service.syncDate(f.p.id, "2026-10-24");
+  const [job] = f.service.applications(f.p.id);
+  const resumePath = path.join(outputFolder, "Resume.pdf");
+  const htmlPath = path.join(outputFolder, "Resume.html");
+  fs.writeFileSync(resumePath, "test PDF");
+  fs.mkdirSync(htmlPath);
+  f.repo.saveDocument({
+    id: randomUUID(), profileId: f.p.id, applicationId: job.id, createdAt: 1,
+    model: "test", result: generatedSchema.parse({}), resumeHtml: "", coverHtml: "", resumePath,
+  });
+  f.request.mockImplementation(async (...args) =>
+    args[3]?.requests?.some((request: any) => request.deleteDimension) ? {} : f.transport.request(...args));
+  await expect(f.service.remove(f.p.id, [job.id])).rejects.toThrow("did not confirm");
+  expect(fs.existsSync(resumePath)).toBe(true);
+  expect(f.repo.pendingGeneratedFiles(f.p.id)).toEqual({});
+
+  await f.service.clearGenerationResults(f.p.id, [job.id], "documents");
+  expect(fs.existsSync(resumePath)).toBe(false);
+  expect(f.repo.pendingGeneratedFiles(f.p.id)).toEqual({ [resumePath]: outputFolder });
+  fs.rmdirSync(htmlPath);
+  fs.writeFileSync(htmlPath, "test HTML");
+  await f.service.cleanGeneratedFiles(f.p.id);
+  expect(fs.existsSync(htmlPath)).toBe(false);
+  expect(f.repo.pendingGeneratedFiles(f.p.id)).toEqual({});
+});
+
 it.each([false, true])("fills saved document text and keeps shifted status columns safe (existing content columns: %s)", async extended => {
   const f = fixture();
   if (extended) for (const title of [f.names[2], "O'Neil - Links - old"]) {
