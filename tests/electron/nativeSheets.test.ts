@@ -156,7 +156,17 @@ it("cleans up tracked document files after successful clear and delete operation
   const cover = createFiles("CoverLetter");
   const otherCover = createFiles("OtherCoverLetter");
   const unrelated = createFiles("Untracked");
+  const oldFirst = f.repo.saveApplication({ ...first, id: randomUUID() });
+  const oldSecond = f.repo.saveApplication({ ...second, id: randomUUID() });
+  const oldResume = createFiles("OldResume");
+  const oldCover = createFiles("OldCover");
   for (const [job, file] of [[first, cover], [second, otherCover]] as const)
+    f.repo.saveDocument({
+      id: randomUUID(), profileId: f.p.id, applicationId: job.id, createdAt: 1,
+      model: "test", result: generatedSchema.parse({}), resumeHtml: "", coverHtml: "",
+      resumePath: shared.pdf, coverPath: file.pdf,
+    });
+  for (const [job, file] of [[oldFirst, oldResume], [oldSecond, oldCover]] as const)
     f.repo.saveDocument({
       id: randomUUID(), profileId: f.p.id, applicationId: job.id, createdAt: 1,
       model: "test", result: generatedSchema.parse({}), resumeHtml: "", coverHtml: "",
@@ -168,11 +178,13 @@ it("cleans up tracked document files after successful clear and delete operation
   await f.service.clearGenerationResults(f.p.id, [first.id], "documents");
   expect(fs.existsSync(cover.pdf)).toBe(false);
   expect(fs.existsSync(cover.html)).toBe(false);
+  expect(fs.existsSync(oldResume.pdf)).toBe(false);
+  expect(fs.existsSync(oldResume.html)).toBe(false);
   expect(fs.existsSync(shared.pdf)).toBe(true);
   expect(fs.existsSync(shared.html)).toBe(true);
 
   expect(await f.service.remove(f.p.id, [second.id])).toBe(1);
-  for (const file of [shared.pdf, shared.html, otherCover.pdf, otherCover.html])
+  for (const file of [shared.pdf, shared.html, otherCover.pdf, otherCover.html, oldCover.pdf, oldCover.html])
     expect(fs.existsSync(file)).toBe(false);
   expect(fs.existsSync(unrelated.pdf)).toBe(true);
   expect(fs.existsSync(unrelated.html)).toBe(true);

@@ -193,6 +193,24 @@ export class NativeCareerSheets {
         // File cleanup is already recorded for retry.
       }
   }
+  private supersededDocumentRows(
+    id: string,
+    affected: CareerApplication[],
+    current: CareerApplication[],
+  ) {
+    const key = (app: CareerApplication) => JSON.stringify([
+      app.date, app.title.trim(), app.company.trim(), normalizedJobUrl(app.url),
+    ]);
+    const affectedIds = new Set(affected.map(app => app.id));
+    const currentIds = new Set(current.map(app => app.id));
+    const retained = new Set(current.filter(app => !affectedIds.has(app.id)).map(key));
+    const cleared = new Set(affected.map(key).filter(identity => !retained.has(identity)));
+    if (!cleared.size) return [];
+    // Reimporting a job can assign a new ID. Its former ID can still own the generated files.
+    return this.repo.applications(id, true).filter(app =>
+      !affectedIds.has(app.id) && !currentIds.has(app.id) && cleared.has(key(app)),
+    );
+  }
   private sheet(id: string) {
     return this.repo.profile(id).sheetId;
   }
@@ -2254,7 +2272,11 @@ export class NativeCareerSheets {
       );
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    if (kind !== "salary") await this.cleanGeneratedFiles(id);
+    if (kind !== "salary") {
+      const superseded = this.supersededDocumentRows(id, apps, all);
+      this.repo.clearGenerationResults(id, superseded, "documents");
+      await this.cleanGeneratedFiles(id);
+    }
     return apps.map((app) => app.id);
   }
   /** Relocate an edited job using identity columns only; never reload job descriptions or other tabs. */
@@ -3984,7 +4006,8 @@ export class NativeCareerSheets {
       }
       if (deleted.size) {
         const removed = targets.filter(app => deleted.has(app.id));
-        this.repo.clearGenerationResults(id, removed, "documents");
+        const superseded = this.supersededDocumentRows(id, removed, apps);
+        this.repo.clearGenerationResults(id, [...removed, ...superseded], "documents");
       }
       committed = true;
       if (deleted.size) await this.cleanGeneratedFiles(id);
