@@ -111,7 +111,38 @@ export function generatedPathKey(file: string) {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-/** Remove only tracked PDFs and their generated HTML companions inside the output folder. */
+async function removeDriveFolderMetadata(folder: string) {
+  const [entry, ...others] = await fs.readdir(folder, { withFileTypes: true });
+  if (others.length || !entry?.isFile() || entry.name.toLowerCase() !== "desktop.ini")
+    return false;
+  const file = path.join(folder, entry.name);
+  if ((await fs.lstat(file)).size > 4096) return false;
+  const bytes = await fs.readFile(file);
+  const text = bytes.toString(bytes[0] === 0xff || bytes[1] === 0 ? "utf16le" : "utf8")
+    .replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").trimEnd();
+  const driveIcon = /^\[\.ShellClassInfo\]\nConfirmFileOp=0\nIconResource=[A-Z]:\\[^\n]+\\Google\\Drive File Stream\\[\d.]+\\GoogleDriveFS\.exe,\d+\n\[ViewState\]\nMode=\nVid=\nFolderType=Generic\nLogo=$/i;
+  if (!driveIcon.test(text)) return false;
+  await fs.unlink(file);
+  return true;
+}
+
+async function removeEmptyCompanyFolder(folder: string) {
+  try {
+    await fs.rmdir(folder);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return;
+    if (code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+    try {
+      if (await removeDriveFolderMetadata(folder)) await fs.rmdir(folder);
+    } catch (retryError) {
+      const { code } = retryError as NodeJS.ErrnoException;
+      if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw retryError;
+    }
+  }
+}
+
+/** Remove tracked documents and their company folder if it is empty. */
 export async function removeGeneratedFiles(folder: string, pdf: string) {
   if (!path.isAbsolute(folder) || !path.isAbsolute(pdf) || path.extname(pdf).toLowerCase() !== ".pdf")
     throw new Error("Invalid generated file path.");
@@ -136,4 +167,7 @@ export async function removeGeneratedFiles(folder: string, pdf: string) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
+  const parts = relative.split(path.sep);
+  if (parts.length === 4 && /^\d{4}_\d{2}_\d{2}$/.test(parts[1]))
+    await removeEmptyCompanyFolder(parent);
 }

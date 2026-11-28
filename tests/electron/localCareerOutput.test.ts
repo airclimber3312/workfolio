@@ -8,6 +8,7 @@ import {
   saveProfileHtml,
   profilePdfLocation,
   validateOutputFolder,
+  removeGeneratedFiles,
 } from "../../electron/features/career/localOutput";
 it("writes PDFs atomically to the selected local folder with safe names", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "career-pdf-"));
@@ -106,6 +107,50 @@ it("uses profile/date/company folders and the requested document names", async (
         (part) => !part.includes("/") && !part.includes("\\") && part !== "..",
       ),
     ).toBe(true);
+
+    const companyFolder = path.dirname(resume);
+    const proof = path.join(companyFolder, "bid-proof.png");
+    await fs.writeFile(proof, "test proof");
+    await removeGeneratedFiles(root, resume);
+    expect(await fs.readdir(companyFolder)).toEqual(
+      expect.arrayContaining([path.basename(cover), path.basename(coverHtml), "bid-proof.png"]),
+    );
+    await removeGeneratedFiles(root, cover);
+    expect(await fs.readdir(companyFolder)).toEqual(["bid-proof.png"]);
+    await fs.unlink(proof);
+    await removeGeneratedFiles(root, cover);
+    await expect(fs.stat(companyFolder)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await fs.readdir(path.dirname(companyFolder))).toEqual([]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([true, false])("removes a metadata-only company folder only for a Google Drive icon (%s)", async (driveIcon) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "career-drive-"));
+  try {
+    const resume = await saveProfilePdf(
+      root, { name: "Example", preferredName: "" }, { date: "2026-10-23", company: "Company" },
+      "resume", Buffer.from("%PDF-fixture"),
+    );
+    const folder = path.dirname(resume);
+    const icon = [
+      "[.ShellClassInfo]",
+      "ConfirmFileOp=0",
+      String.raw`IconResource=C:\Program Files\Google\Drive File Stream\134.0.1.0\GoogleDriveFS.exe,27`,
+      "[ViewState]",
+      "Mode=",
+      "Vid=",
+      "FolderType=Generic",
+      "Logo=",
+      "",
+    ].join("\r\n");
+    await fs.writeFile(path.join(folder, "desktop.ini"),
+      driveIcon ? icon : icon.replace("Logo=", "Logo=custom.png"), "utf16le");
+
+    await removeGeneratedFiles(root, resume);
+    if (driveIcon) await expect(fs.stat(folder)).rejects.toMatchObject({ code: "ENOENT" });
+    else expect(await fs.readdir(folder)).toEqual(["desktop.ini"]);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
