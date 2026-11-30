@@ -345,7 +345,7 @@ it("initializes common lists on profile creation/reconnection, offers scoped res
     });
   const info = vi
     .spyOn(NativeCareerSheets.prototype, "readInfo")
-    .mockResolvedValue([["Ethnicity:", "East Asian"], ["Work Authorization", "US Citizen"], ["County", ""], ["Sex", "Male"], ["Transgender", "No"], ["Sexual orientation", "Heterosexual / Straight"], ["Veteran status", "Not a veteran"]]);
+    .mockResolvedValue([["Ethnicity:", "East Asian"], ["Work Authorization", "US Citizen"], ["County", ""], ["Country", "US"], ["Sex", "Male"], ["Transgender", "No"], ["Sexual orientation", "Heterosexual / Straight"], ["Veteran status", "Not a veteran"], ["Disability", "No"]]);
   const refreshInfo = vi
     .spyOn(NativeCareerSheets.prototype, "refreshTab")
     .mockResolvedValue(0);
@@ -462,10 +462,12 @@ it.each([false, true])("reconciles unchanged default Info fields without rewriti
       ["Ethnicity:", "East Asian"],
       ["Work Authorization", "US Citizen"],
       ["County", ""],
+      ["Country", "US"],
       ["Sex", "Male"],
       ["Transgender", "No"],
       ["Sexual orientation", "Heterosexual / Straight"],
       ["Veteran status", "Not a veteran"],
+      ["Disability", "No"],
     ]);
     expect(write).toHaveBeenCalledTimes(1);
     await handlers.get("career:profile:save")!(repo.profile(p.id));

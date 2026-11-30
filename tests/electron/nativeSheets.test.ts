@@ -3578,13 +3578,15 @@ it("reports formatting refresh failure separately after saving blacklist data wi
 });
 
 
-it("syncs default citizenship and detailed ethnicity into Info for configured profiles without requiring value changes", async () => {
+it("syncs default profile answers into Info for configured profiles without requiring value changes", async () => {
   const f=fixture();
   const p=f.repo.saveProfile({...f.p,fieldDefinitions:defaultProfileFields});
   const secret=f.repo.privateProfile(p.id);
   await f.service.syncConfiguredInfo(p.id,p,secret,p);
   expect(f.tables[f.names[3]]).toContainEqual(["Work Authorization","US Citizen"]);
   expect(f.tables[f.names[3]]).toContainEqual(["Ethnicity","East Asian"]);
+  expect(f.tables[f.names[3]]).toContainEqual(["Country","US"]);
+  expect(f.tables[f.names[3]]).toContainEqual(["Disability","No"]);
   const writes=f.request.mock.calls.filter(c=>c[1].includes("/values:batchUpdate")).length;
   await f.service.syncConfiguredInfo(p.id,p,secret,p);
   expect(f.request.mock.calls.filter(c=>c[1].includes("/values:batchUpdate")).length).toBe(writes);

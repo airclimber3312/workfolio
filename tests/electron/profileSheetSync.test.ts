@@ -17,8 +17,8 @@ it.each([false,true])('imports identity answers with configured fields: %s',conf
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-identity-')),db=new WorkspaceDatabase(root),repo=new CareerRepository(db,{seal:s=>s,open:s=>s});
  try {
    const p=repo.saveProfile(profileSchema.parse({id:randomUUID(),name:'Example',createdAt:1,updatedAt:1,fieldDefinitions:configured?defaultProfileFields:undefined}));
-   importSheetTables(repo,p,[],[],[['Sex:','Female'],['Transgender:','Yes'],['Sexual orientation:','Bisexual'],['Veteran:','Veteran']]);
-   expect(repo.profile(p.id)).toMatchObject({sex:'Female',transgender:'Yes',sexualOrientation:'Bisexual',veteranStatus:'Veteran'});
+   importSheetTables(repo,p,[],[],[['Sex:','Female'],['Transgender:','Yes'],['Sexual orientation:','Bisexual'],['Veteran:','Veteran'],['Country:','CA'],['Disability:','Yes']]);
+   expect(repo.profile(p.id)).toMatchObject({sex:'Female',transgender:'Yes',sexualOrientation:'Bisexual',veteranStatus:'Veteran',country:'CA',disability:'Yes'});
    importSheetTables(repo,repo.profile(p.id),[],[],[['Citizenship:','Ctizen']]);
    expect(repo.profile(p.id).citizenship).toBe('US Citizen');
    importSheetTables(repo,repo.profile(p.id),[],[],[['Work Authorization:','Permanent resident']]);

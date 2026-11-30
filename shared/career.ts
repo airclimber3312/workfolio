@@ -140,7 +140,7 @@ export const profileSchema = z.preprocess((value)=>{
   if(!value||typeof value!=="object"||Array.isArray(value))return value;
   const raw=value as Record<string,any>;
   const migrated={...raw};
-  for (const key of ["citizenship", "county", "transgender", "sexualOrientation", "veteranStatus"]) {
+  for (const key of ["citizenship", "county", "transgender", "sexualOrientation", "veteranStatus", "disability"]) {
     if (Array.isArray(migrated.fieldDefinitions) && migrated.fieldDefinitions.some((f:any)=>f?.key===key&&f.source==="custom")) {
       migrated[key] ??= raw.extraFields?.[key];
       migrated.fieldDefinitions=migrated.fieldDefinitions.map((f:any)=>f?.key===key?{...f,source:"profile",private:false}:f);
@@ -231,6 +231,7 @@ export const profileSchema = z.preprocess((value)=>{
   transgender: short.default("No").transform(value => value || "No"),
   sexualOrientation: short.default("Heterosexual / Straight").transform(value => value || "Heterosexual / Straight"),
   veteranStatus: short.default("Not a veteran").transform(value => value || "Not a veteran"),
+  disability: short.default("No").transform(value => value || "No"),
   ethnicity: short.default("East Asian").transform(value =>
     !value || /^asian$/i.test(value) ? "East Asian" : value),
   citizenship: short.default("US Citizen").transform(normalizeWorkAuthorization),

@@ -100,7 +100,7 @@ export const defaultProfileFields: ProfileField[] = [
   field("county", "County", "Contact", "text", "County"),
   field("state", "State", "Contact", "text", "State"),
   field("postalCode", "Postal code", "Contact", "text", "Postal Code"),
-  field("country", "Country", "Contact", "country"),
+  field("country", "Country", "Contact", "country", "Country"),
   field("timezone", "Time zone", "Contact", "timezone", "Time zone"),
   field(
     "currentCompany",
@@ -123,6 +123,9 @@ export const defaultProfileFields: ProfileField[] = [
   ]),
   field("veteranStatus", "Veteran status", "Identity", "select", "Veteran status", ["Veteran"], "profile", [
     "Not a veteran", "Veteran", "Protected veteran", "Prefer not to say",
+  ]),
+  field("disability", "Disability", "Identity", "select", "Disability", [], "profile", [
+    "No", "Yes", "Prefer not to say",
   ]),
   field(
     "ethnicity",
@@ -270,11 +273,14 @@ export function canonicalProfileFields(
     const builtin = defaultProfileFields.find(
       (d) => d.key === f.key && d.source === f.source,
     );
-    return builtin ? { ...builtin, sync: f.sync, hidden: f.hidden ?? false } : f;
+    if (!builtin) return f;
+    // Old Country definitions had no sheet label. Saved opt-outs now carry the label.
+    const sync = f.key === "country" && !f.sheetLabel ? builtin.sync : f.sync;
+    return { ...builtin, sync, hidden: f.hidden ?? false };
   });
   for (const builtin of defaultProfileFields) {
     if (result.some((f) => f.key === builtin.key)) continue;
-    const anchor = builtin.key === "county" ? "state" : builtin.key === "citizenship" ? "mvr" : ["transgender", "sexualOrientation", "veteranStatus"].includes(builtin.key) ? "ethnicity" : "";
+    const anchor = builtin.key === "county" ? "state" : builtin.key === "citizenship" ? "mvr" : ["transgender", "sexualOrientation", "veteranStatus", "disability"].includes(builtin.key) ? "ethnicity" : "";
     const at = anchor ? result.findIndex(f => f.key === anchor) : -1;
     if (at >= 0) result.splice(at, 0, { ...builtin });
     else result.push({ ...builtin });

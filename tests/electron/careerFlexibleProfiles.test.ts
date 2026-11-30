@@ -576,3 +576,33 @@ it("adds County to existing address layouts with Info syncing enabled and preser
   expect(legacy.county).toBe("Cook County");
   expect(getProfileFields(legacy).filter(f=>f.key==="county")).toHaveLength(1);
 });
+
+it("syncs Country and the default Disability answer for new and existing profiles", () => {
+  const legacyFields = defaultProfileFields
+    .filter(f => f.key !== "disability")
+    .map(f => f.key === "country" ? { ...f, sync: false, sheetLabel: "" } : f);
+  const secret = privateSchema.parse({});
+  for (const fieldDefinitions of [undefined, legacyFields]) {
+    const p = profileSchema.parse({ ...profile(), country: "CA", fieldDefinitions });
+    expect(p.disability).toBe("No");
+    const fields = getProfileFields(p);
+    expect(fields.find(f => f.key === "country")).toMatchObject({ sync: true, sheetLabel: "Country" });
+    expect(fields.find(f => f.key === "disability")).toMatchObject({
+      tab: "Identity", type: "select", sync: true, options: ["No", "Yes", "Prefer not to say"],
+    });
+    expect(configuredInfoRows(p, secret, p, [])).toEqual(expect.arrayContaining([
+      ["Country", "CA"], ["Disability", "No"],
+    ]));
+
+    const edited = profileSchema.parse({
+      ...p,
+      disability: "Yes",
+      fieldDefinitions: fields.map(f =>
+        ["country", "disability"].includes(f.key) ? { ...f, sync: false } : f),
+    });
+    expect(edited.disability).toBe("Yes");
+    expect(configuredInfoRows(edited, secret, p, []).some(
+      ([label]) => label === "Country" || label === "Disability",
+    )).toBe(false);
+  }
+});

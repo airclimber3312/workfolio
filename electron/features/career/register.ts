@@ -103,7 +103,7 @@ const uuid = z.string().uuid(),
 /** Reconcile default synced fields on legacy saves, even without value edits. */
 function defaultInfoRows(profile: CareerProfile, rows: string[][]) {
   const result = rows.map(row => [...row]);
-  for (const key of ["citizenship", "ethnicity", "county", "sex", "transgender", "sexualOrientation", "veteranStatus"] as const) {
+  for (const key of ["citizenship", "ethnicity", "county", "country", "sex", "transgender", "sexualOrientation", "veteranStatus", "disability"] as const) {
     const field = getProfileFields(profile).find(f => f.key === key);
     if (!field?.sync) continue;
     const labels = [field.sheetLabel || field.label, ...field.aliases].map(normalizeInfoLabel);
