@@ -106,6 +106,11 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
       setError("");
     } catch (e) { setError((e as Error).message); }
   };
+  const existingDraft = !!draft && data.calls.some(call => call.id === draft.id);
+  const closeCallEditor = (returnTo?: string) => {
+    setDraft(undefined);
+    setFlowId(returnTo);
+  };
   const analyticsProfileCalls = useMemo(() => careerProfileCalls(data.calls, careerProfiles), [data.calls, careerProfiles]);
   const availableCalls = analytics ? analyticsProfileCalls : data.calls;
   const availableProfiles = analytics ? careerProfiles : profiles;
@@ -326,7 +331,25 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
       </div>
     </div>}
     {flowId && flow.byCall.has(flowId) && <InterviewFlow calls={flow.byCall.get(flowId)!} selectedId={flowId} profileName={profiles.find(p => p.id === flow.byCall.get(flowId)![0].profileId)?.name || "Profile"} zone={zone} onClose={() => setFlowId(undefined)} onOpen={call => { setFlowId(undefined); setDraft(call); }} onAdd={call => { setFlowId(undefined); add(today, 9 * 60, call); }}/> }
-    {draft && <CallEditor key={draft.id} initial={draft} relativeCall={data.calls.find(call => call.id === draft.relativeToCallId)} existing={data.calls.some(c => c.id === draft.id)} rounds={data.calls} onFlow={() => { setFlowId(draft.id); setDraft(undefined); }} profiles={profiles} defaultZone={zone} reminders={data.reminders} outcomeRules={data.outcomeRules} clipboardContext={{ companies: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.company))], jobTitles: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.title))] }} onClose={() => setDraft(undefined)} onAdd={call => add(today, 9 * 60, call)} onSave={async call => { await window.desktop.careerSaveCall(call, draft.relativeToCallId ? { relativeToCallId: draft.relativeToCallId } : undefined); await reload(); callCalendarChanged(); }} onDelete={async id => { await window.desktop.careerDeleteCall(id); await reload(); callCalendarChanged(); }}/>}
+    {draft && <CallEditor key={draft.id} initial={draft}
+      relativeCall={data.calls.find(call => call.id === draft.relativeToCallId)} existing={existingDraft}
+      rounds={data.calls} onFlow={() => closeCallEditor(draft.id)}
+      profiles={profiles} defaultZone={zone} reminders={data.reminders} outcomeRules={data.outcomeRules}
+      clipboardContext={{ companies: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.company))], jobTitles: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.title))] }}
+      onClose={() => closeCallEditor(existingDraft ? draft.id : draft.relativeToCallId)}
+      onAdd={call => add(today, 9 * 60, call)}
+      onSave={async call => {
+        await window.desktop.careerSaveCall(call, draft.relativeToCallId ? { relativeToCallId: draft.relativeToCallId } : undefined);
+        await reload();
+        callCalendarChanged();
+        closeCallEditor(call.id);
+      }}
+      onDelete={async id => {
+        await window.desktop.careerDeleteCall(id);
+        await reload();
+        callCalendarChanged();
+        closeCallEditor();
+      }}/>}
     {zoneDialog && <CallTimezoneDialog zones={zones} labels={data.preferences.timezoneLabels} busy={busy} error={error} onClose={() => { setZoneDialog(false); setError(""); }} onSave={next => { void run(() => window.desktop.careerSaveCalendarPreferences(next)).then(saved => { if (saved) { setZoneDialog(false); callCalendarChanged(); } }); }}/>}
     {blockDraft && <CalendarBlockDialog key={blockDraft.id} initial={blockDraft} existing={data.blocks.some(block => block.id === blockDraft.id)}
       profiles={profiles} onClose={() => setBlockDraft(undefined)}

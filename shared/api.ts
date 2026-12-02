@@ -4,7 +4,7 @@ import type {CareerAPI} from './career';
 import type {AudioRecordingFormat} from './recordingFormats';
 export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   renameJob(id:string,name:string):Promise<void>;
-  recordingToolbar(rows:{id:string;name:string;paused:boolean;busy:boolean}[]):Promise<void>;
+  recordingToolbar(rows:{id:string;name:string;paused:boolean;busy:boolean;microphoneMuted?:boolean}[]):Promise<void>;
   bootstrap(): Promise<{settings: Settings; jobs: Job[]; logs: LogEntry[]; tokenConfigured: boolean; storagePath: string}>;
   selectFiles(): Promise<MediaFile[]>;
   extractTranscriptAudio(id: string, format: AudioRecordingFormat): Promise<MediaFile | null>;
@@ -36,6 +36,6 @@ export interface DesktopAPI extends WorkspaceAPI,CareerAPI {
   saveTranscript(id: string, transcript: Transcript): Promise<void>;
   openPath(path: string, action: 'file' | 'folder' | 'copy'): Promise<void>;
   logs(action: 'clear' | 'copy' | 'save' | 'folder'): Promise<void>;
-  onUpdate(callback: (event: {notice?:string;noticeKind?:'success'|'info'|'error';recordingControl?:{id:string;action:'pause'|'resume'|'stop'};backupProgress?:{stage:string;done:number;total:number}|null;jobs?: Job[];job?: Job;log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;recordingsChanged?:boolean;notesChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
+  onUpdate(callback: (event: {notice?:string;noticeKind?:'success'|'info'|'error';recordingControl?:{id:string;action:'pause'|'resume'|'stop'|'mute'|'unmute'};backupProgress?:{stage:string;done:number;total:number}|null;jobs?: Job[];job?: Job;log?: LogEntry;download?:import('./workspace').ModelDownload;captureSourcesChanged?:boolean;recordingsChanged?:boolean;notesChanged?:boolean;captureSignal?:{sessionId:string;type:string;sdp?:string}}) => void): () => void;
 }
 declare global { interface Window { desktop: DesktopAPI } }

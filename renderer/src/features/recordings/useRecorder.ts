@@ -2,7 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import type { CaptureOptions, Recording } from '../../../../shared/workspace';
 import type { DesktopState } from '../../hooks/useDesktop';
 
-interface Running {failure?:string;recorder:MediaRecorder;streams:MediaStream[];context:AudioContext;node?:AudioWorkletNode;disk:Promise<void>;live:Promise<void>;pending:number;liveStopped:boolean;stopping:boolean;changingPause:boolean;flush?:()=>void;release?:()=>void}
+interface Running {failure?:string;recorder:MediaRecorder;streams:MediaStream[];microphoneTracks:MediaStreamTrack[];context:AudioContext;node?:AudioWorkletNode;disk:Promise<void>;live:Promise<void>;pending:number;liveStopped:boolean;stopping:boolean;changingPause:boolean;flush?:()=>void;pendingFlush?:Promise<void>;stopTimer?:number;release?:()=>void}
+
+interface RecordingControls {
+ microphoneMuted?: boolean;
+ stopAt?: number;
+}
+
+async function pauseWorklet(session:Running){
+ const node=session.node;
+ if(!node)return;
+ if(session.pendingFlush)return session.pendingFlush;
+ const pending=new Promise<void>(resolve=>{
+  const timeout=window.setTimeout(resolve,2000);
+  session.flush=()=>{window.clearTimeout(timeout);resolve();};
+  node.port.postMessage('pause');
+ });
+ session.pendingFlush=pending;
+ try{await pending;}finally{session.pendingFlush=undefined;session.flush=undefined;}
+}
 async function browserStream(sourceId:string,id:string):Promise<{stream:MediaStream;release:()=>void}>{
  // Chromium needs a media sink to pull remote audio into Web Audio; keep it muted.
  const peer=new RTCPeerConnection({iceServers:[]}),stream=new MediaStream(),sink=new Audio();sink.muted=true;sink.srcObject=stream;let unsubscribe=()=>{};
@@ -17,6 +35,7 @@ async function browserStream(sourceId:string,id:string):Promise<{stream:MediaStr
 }
 export function useRecorder(state:DesktopState){
  const [recordings,setRecordings]=useState<Recording[]>([]),[partials,setPartials]=useState<Record<string,string>>({}),[starting,setStarting]=useState(false),[finishing,setFinishing]=useState<string[]>([]),[changingPause,setChangingPause]=useState<string[]>([]);
+ const [controls,setControls]=useState<Record<string,RecordingControls>>({});
  const running=useRef(new Map<string,Running>());
  const refresh=async()=>{const incoming=await window.desktop.recordings();setRecordings(previous=>incoming.map(row=>{const live=previous.find(item=>item.id===row.id&&item.status==='recording');return live&&row.status==='recording'&&live.segments.length>row.segments.length?{...row,segments:live.segments}:row;}));};
  useEffect(()=>window.desktop.onUpdate(event=>{if(event.recordingsChanged)void state.run(refresh);}),[state.run]);
@@ -24,15 +43,28 @@ export function useRecorder(state:DesktopState){
  const patch=(id:string,change:Partial<Recording>)=>setRecordings(list=>list.map(r=>r.id===id?{...r,...change}:r));
  const stop=async(id:string)=>{
   const session=running.current.get(id);if(!session||session.stopping)return;session.stopping=true;setFinishing(ids=>[...ids,id]);
+  window.clearTimeout(session.stopTimer);
   try{
-   if(session.node)await new Promise<void>(resolve=>{session.flush=resolve;session.node!.port.postMessage('flush');setTimeout(resolve,2000);});
-   if(session.recorder.state!=='inactive')await new Promise<void>(resolve=>{session.recorder.addEventListener('stop',()=>resolve(),{once:true});session.recorder.stop();});
+   const mediaStopped=session.recorder.state==='inactive'?undefined:new Promise<void>(resolve=>{
+    session.recorder.addEventListener('stop',()=>resolve(),{once:true});
+    session.recorder.stop();
+   });
+   await Promise.all([mediaStopped,pauseWorklet(session)]);
    session.streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));session.node?.disconnect();await session.context.close();
    await session.disk;await session.live;
    const result=await window.desktop.finishRecording(id);patch(id,result);setPartials(p=>({...p,[id]:''}));
    if(result.error||session.failure)state.setError(result.error||session.failure!);else state.setNotice(result.notesPending?'Recording and live transcript saved. AI notes are generating.':result.options.transcribe?'Recording and live transcript saved.':'Recording saved.');
    if(result.notesPending)await refresh();
-  }finally{session.release?.();running.current.delete(id);setFinishing(ids=>ids.filter(v=>v!==id));}
+  }finally{
+   session.release?.();running.current.delete(id);setFinishing(ids=>ids.filter(v=>v!==id));
+   setControls(previous=>{const next={...previous};delete next[id];return next;});
+  }
+ };
+ const setMicrophoneMuted=(id:string,muted:boolean)=>{
+  const session=running.current.get(id);
+  if(!session?.microphoneTracks.length||session.stopping)return;
+  for(const track of session.microphoneTracks)track.enabled=!muted;
+  setControls(previous=>({...previous,[id]:{...previous[id],microphoneMuted:muted}}));
  };
  const setPaused=async(id:string,paused:boolean)=>{
   const session=running.current.get(id);if(!session||session.stopping||session.changingPause)return;
@@ -40,12 +72,16 @@ export function useRecorder(state:DesktopState){
   try{
    if(paused&&session.recorder.state==='recording'){
     session.recorder.pause();
-    if(session.node)await new Promise<void>(resolve=>{session.flush=resolve;session.node!.port.postMessage('pause');setTimeout(resolve,2000);});
+    await pauseWorklet(session);
    }else if(!paused&&session.recorder.state==='paused'){
     session.node?.port.postMessage('resume');session.recorder.resume();
    }
-   patch(id,await window.desktop.setRecordingPaused(id,paused));
+   if(!session.stopping){
+    const {pausedAt,pausedDuration}=await window.desktop.setRecordingPaused(id,paused);
+    if(!session.stopping)patch(id,{pausedAt,pausedDuration});
+   }
   }catch(error){
+   if(session.stopping)return;
    // A failed persistence update must not leave the UI and capture in different states.
    await stop(id);throw error;
   }finally{session.changingPause=false;setChangingPause(ids=>ids.filter(value=>value!==id));}
@@ -71,7 +107,8 @@ export function useRecorder(state:DesktopState){
    const preferred=options.screen?'video/webm;codecs=vp9,opus':'audio/webm;codecs=opus';const mimeType=[preferred,options.screen?'video/webm;codecs=vp8,opus':'audio/webm',options.screen?'video/webm':'audio/webm;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type));if(!mimeType)throw new Error('This runtime does not support the selected recording format.');
    if(!options.screen&&output.getVideoTracks().length)throw new Error('Audio-only capture must not contain video tracks.');
    const recorder=new MediaRecorder(output,{mimeType,...(options.screen?{videoBitsPerSecond:4000000}:{audioBitsPerSecond:128000})});
-   const session:Running={recorder,streams,context,release,disk:Promise.resolve(),live:Promise.resolve(),pending:0,liveStopped:false,stopping:false,changingPause:false};running.current.set(id,session);
+   const microphoneTracks=microphone?.getAudioTracks()??[];
+   const session:Running={recorder,streams,microphoneTracks,context,release,disk:Promise.resolve(),live:Promise.resolve(),pending:0,liveStopped:false,stopping:false,changingPause:false};running.current.set(id,session);
    recorder.ondataavailable=e=>{if(e.data.size)session.disk=session.disk.then(async()=>{await window.desktop.appendRecording(id,new Uint8Array(await e.data.arrayBuffer()));}).catch(error=>{session.failure='Recording could not be saved: '+error.message;state.setError(session.failure);void state.run(()=>stop(id));});};
    recorder.onerror=()=>{session.failure='Media recording failed. Captured data will be retained.';state.setError(session.failure);void state.run(()=>stop(id));};
    if(options.transcribe&&hasAudio){
@@ -85,13 +122,23 @@ export function useRecorder(state:DesktopState){
      session.live=session.live.then(async()=>{if(session.liveStopped)return;const result=await window.desktop.liveTranscribe(id,e.data);setPartials(p=>({...p,[id]:result.partial}));if(result.segments.length)setRecordings(list=>list.map(r=>r.id===id?{...r,segments:[...r.segments,...result.segments]}:r));}).catch(error=>{session.liveStopped=true;patch(id,{error:error.message});state.setError('Live transcription stopped: '+error.message);void window.desktop.haltLive(id,error.message).catch(()=>{});}).finally(()=>{session.pending--;});
     };
    }
-   microphone?.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{if(!session.stopping){void state.run(()=>stop(id)).then(()=>state.setError('The selected audio input disconnected. Captured media was retained.'));}},{once:true}));
-   recorder.start(1000);state.setNotice('Recording started.');if(options.screen)display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});else if(options.sourceAudio)display?.getAudioTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
+   microphoneTracks.forEach(track=>track.addEventListener('ended',()=>{if(!session.stopping){void state.run(()=>stop(id)).then(()=>state.setError('The selected audio input disconnected. Captured media was retained.'));}},{once:true}));
+   recorder.start(1000);
+   const stopAfterMs=options.stopAfterMinutes===undefined?undefined:options.stopAfterMinutes*60_000;
+   const stopAt=stopAfterMs===undefined?undefined:Date.now()+stopAfterMs;
+   if(stopAfterMs!==undefined)session.stopTimer=window.setTimeout(()=>void state.run(()=>stop(id)),stopAfterMs);
+   setControls(previous=>({...previous,[id]:{microphoneMuted:microphoneTracks.length?false:undefined,stopAt}}));
+   state.setNotice('Recording started.');if(options.screen)display?.getVideoTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});else if(options.sourceAudio)display?.getAudioTracks()[0]?.addEventListener('ended',()=>void state.run(()=>stop(id)),{once:true});return id;
   }catch(error){release?.();streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));if(context&&context.state!=='closed')await context.close();if(recording){running.current.delete(recording.id);await window.desktop.finishRecording(recording.id);await refresh();}throw error;}finally{setStarting(false);}
  };
- useEffect(()=>window.desktop.onUpdate(event=>{if(event.recordingControl){const {id,action}=event.recordingControl;void state.run(()=>action==='stop'?stop(id):setPaused(id,action==='pause'));}}));
- useEffect(()=>{void window.desktop.recordingToolbar(recordings.filter(row=>row.status==='recording'||finishing.includes(row.id)).map(row=>({id:row.id,name:row.name,paused:row.pausedAt!==undefined,busy:finishing.includes(row.id)||changingPause.includes(row.id)}))).catch(()=>{});},[recordings,finishing,changingPause,state.settings.floatingRecordingToolbar]);
+ useEffect(()=>window.desktop.onUpdate(event=>{
+  if(!event.recordingControl)return;
+  const {id,action}=event.recordingControl;
+  if(action==='mute'||action==='unmute')setMicrophoneMuted(id,action==='mute');
+  else void state.run(()=>action==='stop'?stop(id):setPaused(id,action==='pause'));
+ }));
+ useEffect(()=>{void window.desktop.recordingToolbar(recordings.filter(row=>controls[row.id]&&(row.status==='recording'||finishing.includes(row.id))).map(row=>({id:row.id,name:row.name,paused:row.pausedAt!==undefined,busy:finishing.includes(row.id)||changingPause.includes(row.id),microphoneMuted:controls[row.id].microphoneMuted}))).catch(()=>{});},[recordings,controls,finishing,changingPause,state.settings.floatingRecordingToolbar]);
  const setTags=async(id:string,tags:string[])=>{const saved=await window.desktop.setRecordingTags(id,tags);patch(id,{tags:saved});};
- return {setPaused,setTags,recordings,partials,starting,finishing,changingPause,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};
+ return {setPaused,setMicrophoneMuted,setTags,recordings,controls,partials,starting,finishing,changingPause,start,stop,refresh,active:recordings.filter(r=>r.status==='recording')};
 }
 export type RecorderState=ReturnType<typeof useRecorder>;

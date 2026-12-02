@@ -187,10 +187,21 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
   };
   const perform = async (action: () => Promise<void>) => {
     setBusy(true); setError("");
-    try { await action(); onClose(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { await action(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return <CallDialog title={relativeCall ? "Add call / step" : untimed ? existing ? "Step details" : "Add workflow step" : existing ? "Interview details" : "Schedule interview"} subtitle={untimed ? "Record a follow-up without a scheduled time." : draft.applicationId ? "Linked to this application." : "Plan a new interview or log a past call."} onClose={onClose} busy={busy} wide actions={!draft.applicationId && <button type="button" className="call-paste-button" disabled={busy} onClick={() => void pasteSheetRow()}><ClipboardPaste size={14}/>Paste sheet row</button>}>
-    <form className="call-editor-form" onSubmit={e => { e.preventDefault(); if (contextLoading) return; const call = untimed ? { ...draft, startsAt: "", duration: 0, recordedAt: initial.recordedAt || new Date().toISOString() } : { ...draft, startsAt: callTimeToIso(time, zone, preferred) }; void perform(async () => { const value = { ...call, outcome: callOutcomeAtTime(call), timezone: zone }; if (relativeCall) placeInterviewCall(rounds, value, relativeCall.id); await onSave(value); }); }}>
+    <form className="call-editor-form" onSubmit={event => {
+      event.preventDefault();
+      if (contextLoading) return;
+      void perform(async () => {
+        const call = untimed
+          ? { ...draft, startsAt: "", duration: 0, recordedAt: initial.recordedAt || new Date().toISOString() }
+          : { ...draft, startsAt: callTimeToIso(time, zone, preferred) };
+        const value = { ...call, outcome: callOutcomeAtTime(call), timezone: zone };
+        if (relativeCall) placeInterviewCall(rounds, value, relativeCall.id);
+        await onSave(value);
+      });
+    }}>
       <fieldset className="call-editor-fields" disabled={busy}>
         {importMessage && <p className="call-full-field call-help" role="status">{importMessage}</p>}
         {!existing && !relativeCall && ["Scheduled", "Awaiting feedback", "Passed"].includes(outcome) && <p className="call-full-field call-help">Saving this step marks earlier rounds for the same job as Passed only if they are awaiting feedback.</p>}
