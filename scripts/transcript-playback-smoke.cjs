@@ -39,11 +39,27 @@ const {readProfile}=require('./test-profile.cjs');
   await video.evaluate(node=>{node.currentTime=5;node.dispatchEvent(new Event('timeupdate'));});await expect.poll(()=>overlay().locator('#caption').textContent()).not.toBe(firstPage);
   await overlay().screenshot({path:path.join(root,'captions.png')});
 
+  const aligned=long.segments[1];
+  aligned.words=[
+   ...Array.from({length:24},(_,i)=>({word:'early',start:3+i*0.005})),
+   ...Array.from({length:20},(_,i)=>({word:'middle',start:3.2+i*0.01})),
+   ...Array.from({length:20},(_,i)=>({word:'ending',start:5.5+i*0.01})),
+  ];
+  aligned.text=aligned.words.map(word=>word.word).join(' ');
+  await page.evaluate(async({id,long})=>window.desktop.saveTranscript(id,long),{id,long});
+  const seek=time=>video.evaluate((node,time)=>{node.currentTime=time;node.dispatchEvent(new Event('timeupdate'));},time);
+  await seek(3.55);
+  await expect(overlay().locator('#caption')).toContainText('middle');
+  await seek(5.9);
+  await expect(overlay().locator('#caption')).toContainText('ending');
+  await seek(3.05);
+  await expect(overlay().locator('#caption')).toContainText('early');
+
   await page.evaluate(()=>document.exitFullscreen());await expect.poll(()=>app.windows().length).toBe(1);
   await page.evaluate(settings=>window.desktop.saveSettings(settings),{...settings,fullscreenCaptions:false});await page.getByRole('button',{name:'Fullscreen video',exact:true}).click();await expect.poll(()=>page.evaluate(()=>!!document.fullscreenElement)).toBe(true);expect(app.windows()).toHaveLength(1);await page.evaluate(()=>document.exitFullscreen());
   // The dialog selects a renamed source; transcript identity/text/tags remain unchanged.
   fs.renameSync(original,moved);await page.getByRole('navigation').getByRole('button',{name:'Overview',exact:true}).click();await page.getByRole('navigation').getByRole('button',{name:'Transcript',exact:true}).click();await expect(video).toHaveCount(0);await expect(page.getByRole('alert').filter({hasText:'could not be found'})).toBeVisible();await expect(page.getByRole('button',{name:'Fullscreen video',exact:true})).toHaveCount(0);await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},moved);
-  await page.getByRole('button',{name:'Locate media',exact:true}).click();await expect(page.locator('.media-source span')).toHaveText(moved,{timeout:60000});await expect.poll(()=>video.evaluate(node=>node.readyState),{timeout:60000}).toBeGreaterThanOrEqual(2);
+  await page.getByRole('button',{name:'Locate media',exact:true}).click();await expect(page.locator('.transcript-media-path')).toHaveText(moved,{timeout:60000});await expect.poll(()=>video.evaluate(node=>node.readyState),{timeout:60000}).toBeGreaterThanOrEqual(2);
   await video.evaluate(async node=>{await node.play();node.pause();});
   const saved=readProfile(root,'jobs')[0];expect(saved.id).toBe(id);expect(saved.media.path).toBe(moved);expect(saved.tags).toEqual(['meeting']);expect((await page.evaluate(id=>window.desktop.transcript(id),id)).segments[0].text).toBe('Opening caption');
   await page.getByRole('textbox',{name:'Transcript segment 1'}).fill('Edited after relink');await page.getByRole('button',{name:'Save edits',exact:true}).click();expect((await page.evaluate(id=>window.desktop.transcript(id),id)).segments[0].text).toBe('Edited after relink');
@@ -55,5 +71,5 @@ const {readProfile}=require('./test-profile.cjs');
    await expect(page.getByRole('button',{name:'Fullscreen video',exact:true})).toHaveCount(0);
   }
   console.log('PASS: compact/expanded video, actual HTML fullscreen, topmost captions and seek synchronization, overlay cleanup/setting, relink persistence, retained identity/text/tags and editable transcript after relink. '+root);
- }finally{await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(window=>window.destroy()));await app.close();}
+ }finally{await app.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,4 +1,4 @@
-import {captionPages} from '../../../shared/captions';
+import {captionPages,timeCaptionPages,type TimedCaptionPage} from '../../../shared/captions';
 import {BrowserWindow,screen,nativeTheme} from 'electron';
 import {z} from 'zod';
 import type {Settings,Transcript} from '../../../shared/schema';
@@ -9,14 +9,35 @@ type Handle=(channel:string,callback:(...args:any[])=>any)=>void;
 export function registerTranscriptPlayback(handle:Handle,settings:()=>Settings,read:(id:string)=>Transcript){
  let owner:BrowserWindow|undefined,overlay:BrowserWindow|undefined,fullscreen=false;
  let current:{id:string;time:number}|null=null,transcript:Transcript|undefined,last='',loaded=false;
- const close=()=>{overlay?.destroy();overlay=undefined;last='';loaded=false;};
+ let layout:{segment:Transcript['segments'][number];pages?:TimedCaptionPage[]}|undefined;
+ const close=()=>{overlay?.destroy();overlay=undefined;layout=undefined;last='';loaded=false;};
  const paint=()=>{
-  if(!overlay||overlay.isDestroyed()||!loaded)return;
-  const segment=transcript?.segments.find(segment=>current&&segment.start<=current.time&&current.time<segment.end);
-  const text=segment?(segment.speaker?`${transcript?.speakers[segment.speaker]||segment.speaker}: `:'')+segment.text:'';
-  const progress=segment?Math.max(0,Math.min(.999999,(current!.time-segment.start)/Math.max(.001,segment.end-segment.start))):0;
-  const key=text+'|'+progress;if(key===last)return;last=key;
-  void overlay.webContents.executeJavaScript(`(()=>{const node=document.getElementById('caption'),context=document.createElement('canvas').getContext('2d');context.font=getComputedStyle(node).font;const pages=(${captionPages.toString()})(${JSON.stringify(text)},value=>context.measureText(value).width,window.innerWidth-50);node.textContent=pages[Math.min(pages.length-1,Math.floor(${progress}*pages.length))]||'';})()`).catch(()=>{});
+  const target=overlay,time=current?.time;
+  if(!target||target.isDestroyed()||!loaded)return;
+  const segment=time===undefined?undefined:transcript?.segments.find(segment=>segment.start<=time&&time<segment.end);
+  const show=(text:string)=>{
+   if(text===last)return;
+   last=text;
+   void target.webContents.executeJavaScript(`document.getElementById('caption').textContent=${JSON.stringify(text)}`).catch(()=>{});
+  };
+  if(!segment||time===undefined){show('');return;}
+  if(layout?.segment!==segment){
+   const next:{segment:typeof segment;pages?:TimedCaptionPage[]}={segment};
+   layout=next;
+   const prefix=segment.speaker?`${transcript?.speakers[segment.speaker]||segment.speaker}: `:'';
+   show('');
+   void target.webContents.executeJavaScript(`(()=>{const node=document.getElementById('caption'),context=document.createElement('canvas').getContext('2d');context.font=getComputedStyle(node).font;return (${captionPages.toString()})(${JSON.stringify(prefix+segment.text)},value=>context.measureText(value).width,window.innerWidth-50);})()`).then(pages=>{
+    if(overlay!==target||layout!==next)return;
+    next.pages=timeCaptionPages(pages,segment,prefix.length);
+    paint();
+   }).catch(()=>{if(layout===next)layout=undefined;});
+   return;
+  }
+  const pages=layout.pages;
+  if(!pages)return;
+  let index=pages.length-1;
+  while(index>=0&&pages[index].start>time)index--;
+  show(pages[index]?.text??'');
  };
  const refresh=()=>{
   const config=settings();
@@ -35,12 +56,12 @@ export function registerTranscriptPlayback(handle:Handle,settings:()=>Settings,r
  };
  handle('transcript:playback',value=>{
   const next=z.object({id:z.string().uuid(),time:z.number().finite().min(0).max(1e9)}).strict().nullable().parse(value);
-  if(next?.id!==current?.id){transcript=next?read(next.id):undefined;last='';}
+  if(next?.id!==current?.id){transcript=next?read(next.id):undefined;layout=undefined;}
   current=next;refresh();
  });
  return {
   attach(window:BrowserWindow){owner=window;window.on('enter-html-full-screen',()=>{fullscreen=true;if(current)try{transcript=read(current.id);}catch{current=null;transcript=undefined;}refresh();});window.on('leave-html-full-screen',()=>{fullscreen=false;close();});window.on('closed',()=>{fullscreen=false;close();owner=undefined;});},
   settingsChanged(){close();refresh();},
-  transcriptChanged(id:string){if(current?.id===id){transcript=read(id);paint();}}
+  transcriptChanged(id:string){if(current?.id===id){transcript=read(id);layout=undefined;paint();}}
  };
 }
