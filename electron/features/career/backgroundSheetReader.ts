@@ -1,3 +1,4 @@
+import { profileRequestContext } from "./profileConcurrency";
 import { Worker } from "node:worker_threads";
 import path from "node:path";
 import fs from "node:fs";
@@ -10,6 +11,7 @@ export function backgroundSheetRead(
   permit: () => Promise<void>,
   createWorker?: (file: string, data: object) => Worker,
 ): Promise<SheetTabResult> {
+  const slots = profileRequestContext.getStore();
   const adjacent = path.join(__dirname, "sheetReadWorker.js");
   const file = fs.existsSync(adjacent)
     ? adjacent
@@ -30,6 +32,7 @@ export function backgroundSheetRead(
       error ? reject(error) : resolve(result!);
     };
     worker.on("message", (message) => {
+      if (message.type === "rateLimit" && !completed) slots?.rateLimited(message.retryAfterMs);
       if (message.type === "permit")
         void permit().then(
           () => {

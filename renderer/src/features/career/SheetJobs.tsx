@@ -579,7 +579,7 @@ export function SheetJobs({
               }); }} />
             Protect Google Sheets during generation
           </label>
-          <small>{batchMode ? "Applies to the selected profiles. " : "Applies to this profile. "}Temporarily protects Links during generation and document text syncing. Turn it off to release Workfolio’s lock. The sheet owner and service account can still edit.</small>
+          <small>{batchMode ? "Applies to the selected profiles. " : "Applies to this profile. "}Temporarily protects Links during generation and document text syncing. Turn it off to release Workfolioâ€™s lock. The sheet owner and service account can still edit.</small>
           <div className="button-row">
             <label className="native-check">
               <input
@@ -634,8 +634,8 @@ export function SheetJobs({
           {jobOptions.error && <p role="alert">{jobOptions.error}</p>}
           {aggressive && (
             <p className="muted">
-              Finishes each profile, including recoverable retries, before starting
-              the next. When protection is enabled, its Links sheet stays locked
+              Profiles run in parallel up to your Settings limit. When protection
+              is enabled, each profile?s Links sheet stays locked
               through retries, syncing and verification. Not Valid and permanent
               errors are excluded from retries.
             </p>

@@ -1,3 +1,4 @@
+import { profileRequestContext } from "./profileConcurrency";
 import {careerModelSelection, noteProvider} from "../../../shared/noteProviders";
 import { annualThousandsToDollars } from "../../../shared/careerSalary";
 import { parseAiObject } from "./aiJson";
@@ -81,6 +82,7 @@ export async function apiJson(
   init: RequestInit = {},
   attempt = 0,
   options: {
+    onRateLimit?: (retryAfterMs?: number) => void;
     beforeAttempt?: () => Promise<void>;
     maxRetries?: number;
     maxResponseBytes?: number;
@@ -127,6 +129,11 @@ export async function apiJson(
   diagnostic(
     `attempt ${attempt + 1}: HTTP ${response.status} headers after ${Math.round(performance.now() - sent)} ms`,
   );
+  if (response.status === 429) {
+    const retryAfter = retryAfterMillis(response.headers.get("retry-after"));
+    profileRequestContext.getStore()?.rateLimited(retryAfter);
+    options.onRateLimit?.(retryAfter);
+  }
   if (
     (response.status === 429 || response.status >= 500) &&
     attempt < (control ? 0 : (options.maxRetries ?? 2))
@@ -296,7 +303,7 @@ export async function generateSalary(
   raw = raw.data;
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw new CareerModelOutputError("Salary JSON must contain a data object.");
-  const currencyAliases:Record<string,string>={"$":"USD","US$":"USD","EUR":"EUR","Ã¢â€šÂ¬":"EUR","Ã‚Â£":"GBP","CA$":"CAD","C$":"CAD","A$":"AUD"};
+  const currencyAliases:Record<string,string>={"$":"USD","US$":"USD","EUR":"EUR","ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬":"EUR","Ãƒâ€šÃ‚Â£":"GBP","CA$":"CAD","C$":"CAD","A$":"AUD"};
   const currencyValue=String(raw.currency||"").trim().toUpperCase();
   const currency=currencyAliases[currencyValue]||currencyValue;
   if(!/^[A-Z]{3}$/.test(currency))throw new CareerModelOutputError("Salary currency must be a supported currency symbol or three-letter ISO code.");
@@ -355,7 +362,7 @@ export function normalizeCareerResponse(value: any, p: CareerProfile) {
         : typeof v === "string"
           ? v
               .split(/\n+/)
-              .map((s) => s.replace(/^[-*Ã¢â‚¬Â¢]\s*/, ""))
+              .map((s) => s.replace(/^[-*ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢]\s*/, ""))
               .filter(Boolean)
           : [];
     return {

@@ -494,6 +494,7 @@ export function CareerWorkspace({
           </button>
         ))}
       </nav>
+      {batch?.rateLimitWarning && <p className="warning-text" role="alert">{batch.rateLimitWarning}</p>}
       <div
         className="career-sheet-surface"
         aria-busy={busy && busyView === viewKey}

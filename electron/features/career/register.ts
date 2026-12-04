@@ -1,5 +1,6 @@
 import {registerBidProof} from "./bidProof";
 import { registerCareerLocalActions } from "./localHostActions";
+import { ProfileConcurrency } from "./profileConcurrency";
 import { registerCareerLocalReads, readUrlCleanerRules, urlCleanerSchema } from "./localReadService";
 import { registerInterviewCalendar } from "./calendarService";
 import { GenerationSheetProtection } from "./sheetProtection";
@@ -136,6 +137,7 @@ export function registerCareer(
   };
   const repo = new CareerRepository(db),
     notifications = new CareerNotificationsService(repo, emitLog),
+    profileSlots = new ProfileConcurrency(() => repo.config().profileConcurrency),
     google = new CareerGoogle(repo, debug),
     sheets = new NativeCareerSheets(repo, google, {
       report: emitLog, debug,
@@ -333,7 +335,7 @@ export function registerCareer(
   function locked<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const previous = queues.get(id) || Promise.resolve();
     busy.add(id);
-    const result = previous.catch(() => {}).then(fn),
+    const result = previous.catch(() => {}).then(() => profileSlots.run(id, fn)),
       finished = result.then(
         () => {},
         () => {},
@@ -368,7 +370,6 @@ export function registerCareer(
     value: unknown,
     action: (id: string) => Promise<string>,
   ): Promise<SheetActionResult[]> {
-    const results: SheetActionResult[] = [];
     const profiles = [...new Set(ids.parse(value))];
     const run = async (id: string): Promise<SheetActionResult> => {
       repo.profile(id);
@@ -384,9 +385,7 @@ export function registerCareer(
         return { profileId: id, message, error: message };
       }
     };
-    for (let start = 0; start < profiles.length; start += 3)
-      results.push(...await Promise.all(profiles.slice(start, start + 3).map(run)));
-    return results;
+    return Promise.all(profiles.map(run));
   }
   function choices() {
     const saved = db.connection
@@ -435,7 +434,7 @@ export function registerCareer(
     const id = uuid.parse(value),
       kind = z.enum(["Overview", "Blacklist", "Info", "Links"]).parse(tab);
     return kind === "Overview" || kind === "Blacklist"
-      ? sheets.refreshTab(id, kind)
+      ? profileSlots.run(id, () => sheets.refreshTab(id, kind))
       : locked(id, () => sheets.refreshTab(id, kind));
   });
   handle("career:formatting:refresh", (value, copiedJobs) => {
@@ -459,7 +458,7 @@ export function registerCareer(
     ),
   );
   handle("career:overview:read", (value) =>
-    sheets.readOverview(uuid.parse(value)),
+    profileSlots.run(uuid.parse(value), () => sheets.readOverview(uuid.parse(value))),
   );
   handle("career:jobs:search", (value, query, offset) => {
     const id = uuid.parse(value);
@@ -854,7 +853,7 @@ export function registerCareer(
     editorRead(
       uuid.parse(value),
       "blacklist",
-      () => sheets.readBlacklist(uuid.parse(value)),
+      () => profileSlots.run(uuid.parse(value), () => sheets.readBlacklist(uuid.parse(value))),
       true,
     ),
   );
@@ -1480,6 +1479,7 @@ export function registerCareer(
       .object({
         model: z.string().trim().max(200),
         generationConcurrency: careerGenerationConcurrencySchema.optional(),
+        profileConcurrency: careerGenerationConcurrencySchema.optional(),
         poeKey: z.string().trim().min(10).max(3000).optional(),
         removePoe: z.boolean().optional(),
       })
@@ -1492,6 +1492,7 @@ export function registerCareer(
       if (v.removePoe) repo.removeSecret("poe");
       repo.saveConfig({
         model: v.model,
+        profileConcurrency: v.profileConcurrency ?? repo.config().profileConcurrency,
         generationConcurrency:
           v.generationConcurrency ?? repo.config().generationConcurrency,
       });
@@ -1572,6 +1573,7 @@ export function registerCareer(
     });
   });
   const batch = registerCareerBatch(handle, repo, window, {
+    profileSlots,
     fillDocumentContents: (id, keys) => locked(id, () => sheets.fillDocumentContents(id, keys)),
     sheetResultsSynced: (id, updates) => {
       const hasLinks = updates.has("tailor");
@@ -1580,7 +1582,7 @@ export function registerCareer(
         updates.has("salary") && "Salary results",
         hasLinks && hasContents ? "Resume and cover letter links and contents" :
           hasLinks ? "Resume and cover letter links" : hasContents && "Resume and cover letter contents",
-      ].filter(Boolean).join(" · ");
+      ].filter(Boolean).join(" Â· ");
       notifications.publish(id, "sheet", summary, () => {
         const keys = new Set([
           ...(updates.get("tailor") ?? []),

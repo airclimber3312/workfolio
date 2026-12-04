@@ -162,7 +162,7 @@ it("removes legacy Google-user configuration and credentials on startup while pr
             .get()!.data,
         ),
       ),
-    ).toEqual({ model: "fixture-model", generationConcurrency: 30, lockSheetsDuringGeneration: false });
+    ).toEqual({ model: "fixture-model", generationConcurrency: 30, profileConcurrency: 10, lockSheetsDuringGeneration: false });
     expect(handlers.get("career:snapshot")!().config).toMatchObject({
       model: "fixture-model",
       poeConfigured: true,

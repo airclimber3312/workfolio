@@ -85,8 +85,8 @@ it("notifies once per profile when clipboard links start being added", async () 
     });
     const importLinks = handlers.get("career:batch:import")!;
     const pending = importLinks([first.id, second.id], "https://example.com/job1\nhttps://example.com/job2", "");
-    await vi.waitFor(() => expect(append).toHaveBeenCalledOnce());
-    expect(linksAdding).toHaveBeenCalledExactlyOnceWith(first.id, expect.arrayContaining([
+    await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(2));
+    expect(linksAdding).toHaveBeenNthCalledWith(1, first.id, expect.arrayContaining([
       expect.objectContaining({ url: "https://example.com/job1" }),
       expect.objectContaining({ url: "https://example.com/job2" }),
     ]));
@@ -722,7 +722,7 @@ it("runs salary and documents together, accepts another action while running, ex
       },
     );
     handlers.get("career:batch:start")!("salary", [p.id], [a.id]);
-    expect(salary).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(salary).toHaveBeenCalledTimes(1));
     handlers.get("career:batch:start")!("tailor", [p.id], [a.id]);
     // The existing salary worker claims the appended document task when another
     // worker is available; requests should not have to wait for salary completion.

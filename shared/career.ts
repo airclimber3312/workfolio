@@ -515,6 +515,7 @@ export interface CareerConfig {
   readiness?: Record<string, import("./careerReadiness").CareerReadiness>;
   workspace?: import("./careerWorkspacePreferences").CareerWorkspacePreferences;
   generationConcurrency?: number;
+  profileConcurrency?: number;
   lockSheetsDuringGeneration?: boolean;
   generationProtectionByProfile?: Record<string, boolean>;
   syncOnDateChange?: boolean;
@@ -670,6 +671,7 @@ export interface CareerAPI {
   careerConfig(value: {
     model: string;
     generationConcurrency?: number;
+    profileConcurrency?: number;
     poeKey?: string;
     removePoe?: boolean;
   }): Promise<CareerConfig>;
@@ -807,6 +809,7 @@ export type CareerRuleJob = Pick<CareerApplication, "id" | "profileId" | "title"
 export interface CareerBatchSnapshot {
   otherDateJobs?: CareerRuleJob[];
   stopReason?: string;
+  rateLimitWarning?: string;
   updatedApplications?: CareerApplication[];
   sheets?: Record<string, NativeSheetSummary>;
   profiles: CareerProfile[];

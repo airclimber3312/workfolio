@@ -560,6 +560,7 @@ export class CareerRepository {
       .get();
     const value = r ? JSON.parse(String(r.data)) : {};
     const concurrency = careerGenerationConcurrencySchema.safeParse(Number(value.generationConcurrency));
+    const profileConcurrency = careerGenerationConcurrencySchema.safeParse(value.profileConcurrency);
     const protection = value.generationProtectionByProfile;
     const overrides = protection && typeof protection === "object"
       ? Object.entries(protection).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean")
@@ -568,6 +569,7 @@ export class CareerRepository {
       model: String(value.model || ""),
       lockSheetsDuringGeneration: value.lockSheetsDuringGeneration === true,
       ...(overrides.length ? { generationProtectionByProfile: Object.fromEntries(overrides) } : {}),
+      profileConcurrency: profileConcurrency.success ? profileConcurrency.data : 10,
       generationConcurrency: concurrency.success ? concurrency.data : 30,
     };
   }

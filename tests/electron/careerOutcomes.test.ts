@@ -25,6 +25,7 @@ import {
   canRetryGeneration,
 } from "../../electron/features/career/generationControl";
 import {
+  apiJson,
   generateCareer,
   generateSalary,
 } from "../../electron/features/career/poe";
@@ -1719,13 +1720,55 @@ it.each(["Paused","Retired","Archived"] as const)("rejects direct batch generati
 });
 
 
+it.each([2, 3])("caps concurrent jobs across %i parallel profile slots and reduces new starts after HTTP 429", async profileConcurrency => {
+  const f = fixture();
+  const started: string[] = [];
+  const finish = new Map<string, () => void>();
+  const unlock = vi.fn();
+  try {
+    f.repo.saveConfig({ model: "", profileConcurrency, generationConcurrency: 2, lockSheetsDuringGeneration: true });
+    const profiles = [f.profile, ...["Second", "Third"].map(name =>
+      f.repo.saveProfile({ ...f.profile, id: randomUUID(), name }))];
+    const jobs = [f.apps[0], ...profiles.slice(1).map(p =>
+      f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: p.id }))];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 429 })));
+    const batch = registerCareerBatch((k, fn) => f.handlers.set(k, fn), f.repo, () => null as any, {
+      unlocked: () => {}, locked: async (_id, fn) => fn(),
+      protectGeneration: async () => {}, releaseProtection: async id => { unlock(id); },
+      salary: async id => {
+        started.push(id);
+        if (id === profiles[0].id) {
+          await expect(apiJson("https://example.com/test")).rejects.toThrow("HTTP 429");
+        }
+        if (id !== profiles[2].id) await new Promise<void>(resolve => finish.set(id, resolve));
+      },
+      generate: async () => ({}), sync: async () => {},
+    });
+    f.handlers.get("career:batch:start")!("salary", profiles.map(p => p.id), jobs.map(j => j.id));
+    await vi.waitFor(() => expect(finish.size).toBe(2));
+    expect(started).toEqual(profiles.slice(0, 2).map(p => p.id));
+    expect(f.handlers.get("career:batch:snapshot")!(false).rateLimitWarning).toContain("to 1");
+    finish.get(profiles[1].id)!();
+    await vi.waitFor(() => expect(unlock).toHaveBeenCalledWith(profiles[1].id));
+    expect(started).toHaveLength(2);
+    finish.get(profiles[0].id)!();
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(started).toEqual(profiles.map(p => p.id));
+    expect(unlock).toHaveBeenCalledTimes(3);
+    expect(f.repo.config().profileConcurrency).toBe(profileConcurrency);
+  } finally {
+    for (const resolve of finish.values()) resolve();
+    f.close();
+  }
+});
+
 it("unlocks each profile after its own results and verification, before starting the next profile", async () => {
   const f = fixture();
   const events: string[] = [];
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
   try {
-    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+    f.repo.saveConfig({ profileConcurrency: 1, model: "", lockSheetsDuringGeneration: true });
     const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
     const job = f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
     const batch = registerCareerBatch((k, fn) => f.handlers.set(k, fn), f.repo, () => null as any, {
@@ -1760,7 +1803,7 @@ it.each([true, false])("finishes aggressive workflow retries for one profile bef
   let attempts = 0, finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
   try {
-    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration, generationConcurrency: 2 });
+    f.repo.saveConfig({ profileConcurrency: 1, model: "", lockSheetsDuringGeneration, generationConcurrency: 2 });
     const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
     f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
     const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
@@ -1812,7 +1855,7 @@ it.each([
   const f = fixture(), events: string[] = [], held = new Set<string>();
   let attempts = 0;
   try {
-    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true, generationConcurrency: 2 });
+    f.repo.saveConfig({ profileConcurrency: 1, model: "", lockSheetsDuringGeneration: true, generationConcurrency: 2 });
     const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
     f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
     const failStartup = (id: string, step: string) => {
@@ -1857,7 +1900,7 @@ it.each(["salary", "workflow"])("holds protection during aggressive %s backoff a
   const f = fixture(), held = new Set<string>(), events: string[] = [];
   let attempts = 0;
   try {
-    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true, generationConcurrency: 2 });
+    f.repo.saveConfig({ profileConcurrency: 1, model: "", lockSheetsDuringGeneration: true, generationConcurrency: 2 });
     const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
     f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
     const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
@@ -1894,7 +1937,7 @@ it("keeps recoverable result-sync and readback retries under the same profile's 
   const f = fixture(), events: string[] = [], held = new Set<string>();
   let writes = 0, reads = 0;
   try {
-    f.repo.saveConfig({ model: "", lockSheetsDuringGeneration: true });
+    f.repo.saveConfig({ profileConcurrency: 1, model: "", lockSheetsDuringGeneration: true });
     const second = f.repo.saveProfile({ ...f.profile, id: randomUUID(), name: "Second" });
     f.repo.saveApplication({ ...f.apps[0], id: randomUUID(), profileId: second.id });
     const batch = registerCareerBatch((key, fn) => f.handlers.set(key, fn), f.repo, () => null as any, {
