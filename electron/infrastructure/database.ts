@@ -56,6 +56,9 @@ export class WorkspaceDatabase {
    this.connection.exec(`CREATE TABLE IF NOT EXISTS career_profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)), private_data TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS career_applications (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES career_profiles(id) ON DELETE CASCADE, data TEXT NOT NULL CHECK(json_valid(data)));
     CREATE INDEX IF NOT EXISTS career_application_profile ON career_applications(profile_id);
+    CREATE INDEX IF NOT EXISTS career_application_date ON career_applications(
+      profile_id,json_extract(data,'$.date'),id,json_extract(data,'$.archived'),json_extract(data,'$.excluded'),
+      json_extract(data,'$.title'),json_extract(data,'$.company'),json_extract(data,'$.url'),json_extract(data,'$.createdAt'),json_extract(data,'$.stack'));
     CREATE TABLE IF NOT EXISTS career_documents (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES career_profiles(id) ON DELETE CASCADE, application_id TEXT NOT NULL REFERENCES career_applications(id) ON DELETE CASCADE, data TEXT NOT NULL CHECK(json_valid(data)));
     CREATE INDEX IF NOT EXISTS career_document_profile ON career_documents(profile_id);
     CREATE TABLE IF NOT EXISTS career_templates (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES career_profiles(id) ON DELETE CASCADE, data TEXT NOT NULL CHECK(json_valid(data)));

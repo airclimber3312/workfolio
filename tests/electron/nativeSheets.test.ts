@@ -2840,6 +2840,37 @@ it("reuses a cached date after checking the remote revision and refreshes change
   expect(f.request.mock.calls.length).toBeGreaterThan(1);
 });
 
+it("syncs a changed date using a combined header and date-index read and keeps other dates lightweight", async () => {
+  const f = fixture();
+  await f.service.pull(f.p.id);
+  const date = "2026-10-24";
+  const current = f.service.applications(f.p.id, false, date);
+  const other = f.service.applications(f.p.id).filter(app => app.date !== date);
+  expect(current.length).toBeGreaterThan(0);
+  expect(other.length).toBeGreaterThan(0);
+  const historical = f.repo.saveApplication({ ...current[0], id: randomUUID() });
+  f.transport.mutate("native-sheet", (tables: Record<string, any[][]>) => {
+    tables[f.names[2]][2][5] = "Edited in Sheets";
+  });
+  f.request.mockClear();
+  const reads = vi.spyOn(f.repo, "applications");
+  await f.service.syncDate(f.p.id, date, true);
+  const updated = f.service.applications(f.p.id, false, date);
+  expect(updated.map(app => app.id)).toEqual(current.map(app => app.id));
+  expect(updated.some(app => app.description === "Edited in Sheets")).toBe(true);
+  expect(reads.mock.calls.every(call => call[2] === date)).toBe(true);
+  const otherDateJobs = f.service.otherDateJobs(f.p.id, date);
+  expect(otherDateJobs.map(app => app.id).sort()).toEqual(other.map(app => app.id).sort());
+  expect(otherDateJobs.every(app => !("description" in app))).toBe(true);
+  expect(f.repo.application(f.p.id, historical.id)).toBeDefined();
+  const indexReads = f.request.mock.calls.filter(call => decodeURIComponent(call[1]).includes("!B1:B"));
+  expect(indexReads).toHaveLength(1);
+  expect(new URL(indexReads[0][1]).searchParams.getAll("ranges")).toHaveLength(4);
+  reads.mockClear();
+  expect(await f.service.syncDate(f.p.id, date, true)).toBe(current.length);
+  expect(reads).not.toHaveBeenCalled();
+});
+
 it("caches empty dates as loaded instead of resyncing them on every date change", async () => {
   const f = fixture();
   expect(await f.service.syncDate(f.p.id, "2026-10-22", true)).toBe(0);

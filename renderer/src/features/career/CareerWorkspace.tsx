@@ -14,6 +14,7 @@ import {
 } from "react";
 import type {
   CareerBatchSnapshot,
+  CareerJobScope,
   CareerFormattingUpdate,
   CareerSnapshot,
   CareerProfile,
@@ -162,17 +163,30 @@ export function CareerWorkspace({
         : previous,
     );
   }, []);
+  const jobScope = useRef<CareerJobScope | undefined>(undefined);
+  const jobReadSequence = useRef(0);
+  const loadJobScope = useCallback(async (scope: CareerJobScope, read = true) => {
+    jobScope.current = scope;
+    const sequence = ++jobReadSequence.current;
+    if (!read) return;
+    const queue = await window.desktop.careerBatchSnapshot(true, scope);
+    if (alive.current && sequence === jobReadSequence.current)
+      setBatch(queue);
+  }, []);
   const refresh = useCallback(async (includeJobs?: boolean) => {
     const withJobs =
       includeJobs ??
       (viewRef.current.startsWith("batch:") ||
         viewRef.current.endsWith(":links"));
     const requested = currentRef.current;
+    const scope = jobScope.current;
+    const loadJobs = withJobs && !!scope;
+    const sequence = loadJobs ? ++jobReadSequence.current : jobReadSequence.current;
     const [snap, queue] = await Promise.all([
       window.desktop.careerSnapshot(requested || undefined, {
         includeApplications: false,
       }),
-      window.desktop.careerBatchSnapshot(withJobs),
+      window.desktop.careerBatchSnapshot(loadJobs, loadJobs ? scope : undefined),
     ]);
     if (!alive.current || requested !== currentRef.current) return;
     if (!initialized.current) {
@@ -200,7 +214,8 @@ export function CareerWorkspace({
     );
     setBatch((previous) => ({
       ...queue,
-      applications: withJobs
+      otherDateJobs: loadJobs && sequence === jobReadSequence.current ? queue.otherDateJobs : previous?.otherDateJobs,
+      applications: loadJobs && sequence === jobReadSequence.current
         ? queue.applications
         : previous?.applications || [],
     }));
@@ -286,6 +301,7 @@ export function CareerWorkspace({
             );
             return {
               ...queue,
+              otherDateJobs: previous?.otherDateJobs,
               applications: (previous?.applications || []).map(
                 (a) => updates.get(a.id) || a,
               ),
@@ -349,11 +365,8 @@ export function CareerWorkspace({
     );
     void perform(
       "",
-      () =>
-        refresh(
-          nextMode === "batch" ||
-            (nextMode === "profile" && section === "links"),
-        ),
+      // A newly mounted Links view requests its own profiles and date.
+      () => refresh(key === viewRef.current && (nextMode === "batch" || section === "links")),
       key,
     );
   };
@@ -561,6 +574,8 @@ export function CareerWorkspace({
                 readiness={snapshot.config.readiness}
                 profiles={targets}
                 onFormatting={updateFormatting}
+                onJobScope={loadJobScope}
+                otherDateJobs={batch?.otherDateJobs}
                 applications={targetJobs}
                 tasks={batch?.tasks || []}
                 busy={busy}
@@ -738,6 +753,8 @@ export function CareerWorkspace({
                   onDateChange={setLinksDate}
                   profiles={currentProfiles}
                   onFormatting={updateFormatting}
+                  onJobScope={loadJobScope}
+                  otherDateJobs={batch?.otherDateJobs}
                   applications={currentJobs}
                   tasks={batch?.tasks || []}
                   busy={busy}
@@ -891,7 +908,7 @@ export function CareerWorkspace({
                         <span>
                           {(batch.applications || []).find(
                             (a) => a.id === t.applicationId,
-                          )?.title || "Job"}
+                          )?.title || batch.otherDateJobs?.find(a => a.id === t.applicationId)?.title || batch.updatedApplications?.find(a => a.id === t.applicationId)?.title || "Job"}
                           {" / "}
                           {t.action === "tailor"
                             ? "Resume & cover letter"

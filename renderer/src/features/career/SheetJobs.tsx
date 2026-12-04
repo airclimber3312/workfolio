@@ -20,6 +20,8 @@ import {
   type AtsAssessment,
   type GeneratedDocumentSummary,
   type CareerApplication,
+  type CareerJobScope,
+  type CareerRuleJob,
   type CareerFormattingUpdate,
   type CareerBatchTask,
   type CareerProfile,
@@ -33,6 +35,8 @@ const JOBS_PER_PAGE = 20;
 export function SheetJobs({
   profiles,
   visible: workspaceVisible = true,
+  onJobScope,
+  otherDateJobs,
   applications,
   tasks,
   busy: externalBusy,
@@ -52,6 +56,8 @@ export function SheetJobs({
   generationProtectionByProfile?: Record<string, boolean>;
   visible?: boolean;
   profiles: CareerProfile[];
+  onJobScope: (scope: CareerJobScope, read?: boolean) => Promise<void>;
+  otherDateJobs?: CareerRuleJob[];
   applications: CareerApplication[];
   tasks: CareerBatchTask[];
   busy: boolean;
@@ -158,7 +164,17 @@ export function SheetJobs({
   const ids = allIds;
   const protectedProfileCount = ids.filter(id => generationProtectionByProfile?.[id] ?? protectDuringGeneration).length;
   const allProfilesProtected = ids.length > 0 && protectedProfileCount === ids.length;
-  const rules = useJobRules(profiles, applications);
+  const profileKey = allIds.join("|");
+  const queryDate = searchAcrossDates ? undefined : date;
+  const syncingScope = useRef("");
+  useEffect(() => {
+    if (!workspaceVisible || !jobOptions.ready) return;
+    const profileIds = profileKey && queryDate !== "" ? profileKey.split("|") : [];
+    if (syncingScope.current === JSON.stringify([profileKey, queryDate])) return;
+    void onJobScope({profileIds, date: queryDate || undefined}).catch(error => setSearchError(error.message));
+  }, [profileKey, queryDate, onJobScope, workspaceVisible, jobOptions.ready]);
+  const ruleJobs = useMemo(() => [...applications, ...(otherDateJobs || [])], [applications, otherDateJobs]);
+  const rules = useJobRules(profiles, ruleJobs);
   const searchScope = [...visibleIds].sort().join("|") + "\n";
   const currentSearch =
     searchResult?.key.startsWith(searchScope) ? searchResult : undefined;
@@ -739,20 +755,27 @@ export function SheetJobs({
                   setSelected([]);
                   if (autoSync && /^\d{4}-\d{2}-\d{2}$/.test(nextDate))
                     void perform("", async () => {
-                      await Promise.all(
-                        visibleProfiles
-                          .filter((profile) => profile.sheetId)
-                          .map((profile) =>
-                            window.desktop.careerSyncDate(
-                              profile.id,
-                              nextDate,
-                              {
-                                ifChanged: true,
-                              },
+                      const key = JSON.stringify([profileKey, nextDate]);
+                      syncingScope.current = key;
+                      await onJobScope({profileIds: allIds, date: nextDate}, false);
+                      try {
+                        await Promise.all(
+                          visibleProfiles
+                            .filter((profile) => profile.sheetId)
+                            .map((profile) =>
+                              window.desktop.careerSyncDate(
+                                profile.id,
+                                nextDate,
+                                {
+                                  ifChanged: true,
+                                },
+                              ),
                             ),
-                          ),
-                      );
-                      await refresh();
+                        );
+                        await refresh();
+                      } finally {
+                        if (syncingScope.current === key) syncingScope.current = "";
+                      }
                     });
                 }}
               />

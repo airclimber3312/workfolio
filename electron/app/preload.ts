@@ -99,8 +99,8 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:blacklist:write", id, rows, expected),
   careerRemoveRed: (ids, apps) =>
     ipcRenderer.invoke("career:sheet:removeRed", ids, apps),
-  careerBatchSnapshot: (includeApplications) =>
-    ipcRenderer.invoke("career:batch:snapshot", includeApplications),
+  careerBatchSnapshot: (includeApplications, scope) =>
+    ipcRenderer.invoke("career:batch:snapshot", includeApplications, scope),
   careerBatchImport: (ids, text, html, date) =>
     ipcRenderer.invoke("career:batch:import", ids, text, html, date),
   careerBatchStart: (action, ids, apps, scope) =>

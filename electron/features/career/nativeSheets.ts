@@ -250,17 +250,17 @@ export class NativeCareerSheets {
       )
       .run("native-sheet:" + id, JSON.stringify({ ...summary, overview: [] }));
   }
-  applications(id: string, omitDescription = false) {
+  applications(id: string, omitDescription = false, date?: string, selected?: string[]) {
     const summary = this.summary(id);
     if (
       !summary ||
       (summary.sourceSheetId && summary.sourceSheetId !== this.sheet(id))
     )
       return [];
-    const ids = new Set(summary.applicationIds);
+    const selectedIds = selected && new Set(selected);
+    const ids = selectedIds ? summary.applicationIds.filter(key => selectedIds.has(key)) : summary.applicationIds;
     return this.repo
-      .applications(id, omitDescription)
-      .filter((a) => ids.has(a.id))
+      .applications(id, omitDescription, date, ids)
       .sort(
         (a, b) =>
           b.date.localeCompare(a.date) ||
@@ -268,7 +268,24 @@ export class NativeCareerSheets {
           a.sheetRow - b.sheetRow,
       );
   }
-  async tabs(id: string, includeNamedRanges = false, readLinkHeaders = true) {
+  otherDateJobs(id: string, date: string) {
+    const summary = this.summary(id);
+    if (!summary || (summary.sourceSheetId && summary.sourceSheetId !== this.sheet(id))) return [];
+    // Duplicate/company rules span dates. Read their small inputs from the index
+    // without opening unrelated application records (which contain the full JD).
+    const rows = this.repo.db.connection.prepare(
+      `SELECT id,json_extract(data,'$.title') AS title,json_extract(data,'$.company') AS company,
+              json_extract(data,'$.url') AS url,json_extract(data,'$.createdAt') AS createdAt,
+              json_extract(data,'$.stack') AS stack,json_extract(data,'$.excluded') AS excluded
+       FROM career_applications INDEXED BY career_application_date WHERE profile_id=? AND json_extract(data,'$.date') IS NOT ?
+       AND id IN (SELECT value FROM json_each(?))`
+    ).all(id, date, JSON.stringify(summary.applicationIds));
+    return rows.map(row => ({
+      id: String(row.id), profileId: id, title: String(row.title ?? ""), company: String(row.company ?? ""),
+      url: String(row.url ?? ""), createdAt: Number(row.createdAt), stack: String(row.stack ?? ""), excluded: !!row.excluded,
+    }));
+  }
+  async tabs(id: string, includeNamedRanges = false, readLinkHeaders = true, dateIndexRevision?: string) {
     this.trace(id, "loading workbook tab metadata");
     const metadata = await this.google.request(
         id,
@@ -291,7 +308,28 @@ export class NativeCareerSheets {
     const titles = [names.Links, names["Links - old"]].filter(Boolean);
     const params = new URLSearchParams({ fields: "valueRanges(values)" });
     for (const title of titles) params.append("ranges", quotedTab(title) + "!A1:Q1");
-    const headers = await this.google.request(id, this.url(id) + "/values:batchGet?" + params);
+    // A live date refresh needs both headers and date indexes. Fetch the first
+    // missing index page for each Links tab in the same Google request.
+    const headerQuery = params.toString();
+    const indexes: {title: string; end: number}[] = [];
+    if (dateIndexRevision) for (const title of titles) {
+      const end = Math.min(this.property(id, title)?.gridProperties?.rowCount || 1000, 20000);
+      if (this.cache.get(id, this.sheet(id), title, "values:B:B", 1, end, dateIndexRevision) !== undefined) continue;
+      indexes.push({title, end});
+      params.append("ranges", quotedTab(title) + "!B1:B" + end);
+    }
+    let headers;
+    try {
+      headers = await this.google.request(id, this.url(id) + "/values:batchGet?" + params);
+    } catch (error) {
+      if (!indexes.length || !/API response exceeds/.test((error as Error).message)) throw error;
+      // The existing bounded range reader splits oversized index pages.
+      headers = await this.google.request(id, this.url(id) + "/values:batchGet?" + headerQuery);
+    }
+    for (const [i, page] of indexes.entries()) {
+      const result = headers.valueRanges?.[titles.length + i];
+      if (result) this.cache.put(id, this.sheet(id), page.title, "values:B:B", 1, page.end, dateIndexRevision!, strings(result.values || []));
+    }
     for (const [i, title] of titles.entries()) {
       const header = strings(headers.valueRanges?.[i]?.values || [])[0] || [];
       if (header.some(cell => ["resumecontent", "coverlettercontent"].includes(headerKey(cell))) &&
@@ -1449,11 +1487,12 @@ export class NativeCareerSheets {
         id,
         `DATE SYNC ${date}: unchanged revision ${checkedRevision}; using cached links without downloading rows`,
       );
-      return this.applications(id, true).filter((app) => app.date === date)
-        .length;
+      return Number(this.repo.db.connection.prepare(
+        "SELECT count(*) AS n FROM career_applications WHERE profile_id=? AND json_extract(data,'$.date')=? AND id IN (SELECT value FROM json_each(?))"
+      ).get(id, date, JSON.stringify(saved.applicationIds))?.n);
     }
     const [context, revision] = await Promise.all([
-      this.tabs(id),
+      this.tabs(id, false, true, checkedRevision),
       checkedRevision === undefined
         ? this.version(id)
         : Promise.resolve(checkedRevision),
@@ -1467,9 +1506,14 @@ export class NativeCareerSheets {
     let indexesDone = 0;
     let indexMs = 0;
     const before = saved;
-    const existing = this.repo.applications(id, true);
+    const existing = this.repo.applications(id, true, date);
     const liveIds = new Set(before && (!before.sourceSheetId || before.sourceSheetId === this.sheet(id)) ? before.applicationIds : []);
-    const old = existing.filter(app => liveIds.has(app.id));
+    // Only membership and totals from other dates are needed. The date index covers this query.
+    const retained = this.repo.db.connection.prepare(
+      `SELECT id,json_extract(data,'$.archived') AS archived,json_extract(data,'$.excluded') AS excluded
+       FROM career_applications INDEXED BY career_application_date WHERE profile_id=?
+       AND json_extract(data,'$.date') IS NOT ? AND id IN (SELECT value FROM json_each(?))`
+    ).all(id, date, JSON.stringify([...liveIds]));
     const selected: CareerApplication[] = [];
     const selectedIds = new Set<string>();
     // Historical/inactive duplicates must not steal IDs returned by clipboard insertion.
@@ -1481,7 +1525,7 @@ export class NativeCareerSheets {
     );
     this.trace(
       id,
-      `DATE SYNC ${date}: loaded ${existing.length} existing job identities and ${old.length} cached jobs in ${Math.round(performance.now() - metadataDone)} ms`,
+      `DATE SYNC ${date}: loaded ${existing.length} existing job identities and ${liveIds.size} cached jobs in ${Math.round(performance.now() - metadataDone)} ms`,
     );
     this.loading.set(id, { tab: "Links / " + date, rows: 0, total: 0 });
     try {
@@ -1590,7 +1634,7 @@ export class NativeCareerSheets {
         const parsed = importLogRows(
           id,
           rows,
-          existing.filter(a => a.date === date && !selectedIds.has(a.id)),
+          existing.filter(a => !selectedIds.has(a.id)),
           { preserveRows: true, allowLarge: true, date, sheetTitle: title },
         );
         const bindings = this.bind(rows, parsed, title),
@@ -1622,7 +1666,7 @@ export class NativeCareerSheets {
       await this.writeCacheChanges(
         selected.map((app) => () => this.repo.saveApplication(app)),
       );
-      const all = [...old.filter((a) => a.date !== date), ...selected];
+      const all = [...retained.map(row => ({id: String(row.id), archived: !!row.archived, excluded: !!row.excluded})), ...selected];
       this.trace(
         id,
         `DATE SYNC ${date}: local job writes complete in ${Math.round(performance.now() - cacheBegan)} ms; storing summary for ${all.length} total cached jobs`,
@@ -1692,7 +1736,7 @@ export class NativeCareerSheets {
   ) {
     await this.syncDate(id, date);
     const revision = this.context(id).revision;
-    const apps = this.applications(id, true).filter((a) => a.date === date);
+    const apps = this.applications(id, true, date);
     const requests: unknown[] = [],
       titles = [...new Set(apps.map((a) => a.sheetTab))];
     for (const title of titles) {
@@ -3604,8 +3648,7 @@ export class NativeCareerSheets {
   }
 
   async removeWorkflowRed(id: string, ids: string[], progress?: (stage: string) => void) {
-    const selected = new Set(ids);
-    const targets = this.applications(id, true).filter(app => selected.has(app.id));
+    const targets = this.applications(id, true, undefined, ids);
     if (!targets.length) return 0;
     const remove = () => this.remove(id, ids, true, progress);
     if (targets.some(app => app.excluded || !app.sheetTab || app.sheetRow < 2)) return remove();

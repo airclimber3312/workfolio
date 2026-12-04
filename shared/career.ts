@@ -708,6 +708,7 @@ export interface CareerAPI {
   ): Promise<SheetActionResult[]>;
   careerBatchSnapshot(
     includeApplications?: boolean,
+    scope?: CareerJobScope,
   ): Promise<CareerBatchSnapshot>;
   careerBatchImport(
     profiles: string[],
@@ -801,7 +802,10 @@ export interface CareerBatchTask {
   state: "Queued" | "Running" | "Done" | "Error" | "Cancelled" | "Not Valid";
   error: string;
 }
+export type CareerJobScope = { profileIds: string[]; date?: string };
+export type CareerRuleJob = Pick<CareerApplication, "id" | "profileId" | "title" | "company" | "url" | "stack" | "excluded" | "createdAt">;
 export interface CareerBatchSnapshot {
+  otherDateJobs?: CareerRuleJob[];
   stopReason?: string;
   updatedApplications?: CareerApplication[];
   sheets?: Record<string, NativeSheetSummary>;

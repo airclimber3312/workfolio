@@ -234,13 +234,26 @@ export class CareerRepository {
   applications(
     profileId: string,
     omitDescription = false,
+    date?: string,
+    currentIds?: string[],
   ): CareerApplication[] {
     this.profile(profileId);
+    const where = ["profile_id=?"];
+    const args = [profileId];
+    if (date !== undefined) {
+      where.push("json_extract(data,'$.date')=?");
+      args.push(date);
+    }
+    if (currentIds) {
+      if (!currentIds.length) return [];
+      where.push("id IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(currentIds));
+    }
     return this.db.connection
       .prepare(
-        `SELECT ${omitDescription ? "json_set(data,'$.description','')" : "data"} AS data FROM career_applications WHERE profile_id=? ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.createdAt') DESC`,
+        `SELECT ${omitDescription ? "json_set(data,'$.description','')" : "data"} AS data FROM career_applications WHERE ${where.join(" AND ")} ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.createdAt') DESC,rowid ASC`,
       )
-      .all(profileId)
+      .all(...args)
       .map((r) => {
         const raw = JSON.parse(String(r.data));
         return applicationSchema.parse({

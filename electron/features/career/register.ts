@@ -1611,6 +1611,7 @@ export function registerCareer(
     debug,
     responseLogger,
     summary: (id) => sheets.summary(id),
+    otherDateJobs: (id, date) => sheets.otherDateJobs(id, date),
     unlocked,
     locked,
     validateDocuments: (id) => {
@@ -1685,8 +1686,8 @@ export function registerCareer(
           true,
         );
       }),
-    applications: (id, omitDescription) =>
-      sheets.applications(id, omitDescription),
+    applications: (id, omitDescription, date) =>
+      sheets.applications(id, omitDescription, date),
     append: (id, apps) => sheets.append(id, apps),
     importDuplicates: (id) => sheets.importDuplicates(id),
     remove: (id, apps) => {

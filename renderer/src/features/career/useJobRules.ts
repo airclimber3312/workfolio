@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import type {
-  CareerApplication,
+  CareerRuleJob,
   CareerProfile,
 } from "../../../../shared/career";
 
 /** Restriction checks must not pause navigation, typing or sheet loading. */
 export function useJobRules(
   profiles: CareerProfile[],
-  applications: CareerApplication[],
+  applications: CareerRuleJob[],
 ) {
   const [rules, setRules] = useState(new Map<string, string[]>());
   useEffect(() => {

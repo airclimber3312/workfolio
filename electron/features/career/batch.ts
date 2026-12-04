@@ -15,6 +15,7 @@ import type {
   CareerApplication,
   CareerBatchTask,
   CareerImportMatch,
+  CareerRuleJob,
 } from "../../../shared/career";
 import { jobRuleReasons, normalizedJobUrl } from "../../../shared/careerRules";
 import { profileToday } from "../../../shared/careerWorkbook";
@@ -84,17 +85,19 @@ export function registerCareerBatch(
     applications?: (
       id: string,
       omitDescription?: boolean,
+      date?: string,
     ) => CareerApplication[];
     append?: (id: string, apps: CareerApplication[]) => Promise<number>;
     importDuplicates?: (id: string) => CareerImportMatch[];
     remove?: (id: string, ids: string[]) => Promise<number>;
     summary?: (id: string) => unknown;
+    otherDateJobs?: (id: string, date: string) => CareerRuleJob[];
     prepared?: (id: string, app: CareerApplication) => Promise<void>;
   },
 ) {
-  const applicationsFor = (id: string, omitDescription = false) =>
-    ops.applications?.(id, omitDescription) ||
-    repo.applications(id, omitDescription);
+  const applicationsFor = (id: string, omitDescription = false, date?: string) =>
+    ops.applications?.(id, omitDescription, date) ||
+    repo.applications(id, omitDescription, date);
   const needsGeneration = (
     id: string,
     app: CareerApplication,
@@ -414,48 +417,53 @@ export function registerCareerBatch(
     }
     return result;
   };
-  handle("career:batch:snapshot", (includeApplications = true) => ({
-    sheets: Object.fromEntries(
-      repo
-        .profiles()
-        .map((p) => [p.id, ops.summary?.(p.id)])
-        .filter(([, value]) => value),
-    ),
-    profiles: repo.profiles(),
-    applications:
-      includeApplications === false
-        ? []
-        : repo.profiles().flatMap((p) =>
-            applicationsFor(p.id, true).map((app) => ({
-              ...app,
-              description: "",
-            })),
-          ),
-    updatedApplications:
-      includeApplications === false
-        ? [
-            ...new Map(
-              tasks
-                .filter((t) => t.applicationId && t.state !== "Queued")
-                .map((t) => {
-                  try {
-                    const app = repo.application(
-                      t.profileId,
-                      t.applicationId,
-                      true,
-                    );
-                    return [app.id, { ...app, description: "" }] as const;
-                  } catch {
-                    return ["", undefined] as const;
-                  }
-                }),
-            ).values(),
-          ].filter(Boolean)
-        : undefined,
-    tasks,
-    running,
-    stopReason,
-  }));
+  handle("career:batch:snapshot", (includeApplications = true, rawScope) => {
+    const scope = z.object({profileIds: z.array(uuid), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()}).optional().parse(rawScope);
+    const profiles = repo.profiles();
+    const selected = scope ? profiles.filter(p => scope.profileIds.includes(p.id)) : profiles;
+    return {
+      sheets: Object.fromEntries(
+        profiles.map((p) => [p.id, ops.summary?.(p.id)])
+          .filter(([, value]) => value),
+      ),
+      profiles,
+      otherDateJobs: includeApplications && scope?.date && ops.otherDateJobs
+        ? selected.flatMap(p => ops.otherDateJobs!(p.id, scope.date!)) : undefined,
+      applications:
+        includeApplications === false
+          ? []
+          : selected.flatMap((p) =>
+              applicationsFor(p.id, true, scope?.date).map((app) => ({
+                ...app,
+                description: "",
+              })),
+            ),
+      updatedApplications:
+        includeApplications === false
+          ? [
+              ...new Map(
+                tasks
+                  .filter((t) => t.applicationId && t.state !== "Queued")
+                  .map((t) => {
+                    try {
+                      const app = repo.application(
+                        t.profileId,
+                        t.applicationId,
+                        true,
+                      );
+                      return [app.id, { ...app, description: "" }] as const;
+                    } catch {
+                      return ["", undefined] as const;
+                    }
+                  }),
+              ).values(),
+            ].filter(Boolean)
+          : undefined,
+      tasks,
+      running,
+      stopReason,
+    };
+  });
   async function run() {
     if (running) return;
     running = true;
@@ -632,7 +640,7 @@ export function registerCareerBatch(
             )
             .map((task) => task.applicationId),
         );
-        const invalid = applicationsFor(workflow.profileId, true).filter(
+        const invalid = applicationsFor(workflow.profileId, true, scope.date).filter(
           (app) =>
             (app.processingStatus === "Not Valid" ||
               rejected.has(app.id) ||
@@ -834,7 +842,7 @@ export function registerCareerBatch(
                           const dates = scope.date
                             ? [scope.date]
                             : [...new Set(applicationsFor(t.profileId, true).filter(inScope).map(a => a.date))];
-                          const readScope = () => applicationsFor(t.profileId, true).filter(inScope);
+                          const readScope = () => applicationsFor(t.profileId, true, scope.date).filter(inScope);
                           const fresh = await ops.locked(t.profileId, async () => {
                             signal.throwIfAborted();
                             let formattingSince = performance.now();

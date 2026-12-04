@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { CareerReadiness } from "../../../../shared/careerReadiness";
 import type {
   CareerApplication,
+  CareerJobScope,
+  CareerRuleJob,
   CareerFormattingUpdate,
   CareerProfile,
   CareerBatchTask,
@@ -12,6 +14,8 @@ import type { Perform } from "./SheetSetup";
 export function BatchWorkspace({
   profiles,
   visible,
+  onJobScope,
+  otherDateJobs,
   applications,
   tasks,
   busy,
@@ -28,6 +32,8 @@ export function BatchWorkspace({
   generationProtectionByProfile?: Record<string, boolean>;
   visible?: boolean;
   profiles: CareerProfile[];
+  onJobScope: (scope: CareerJobScope, read?: boolean) => Promise<void>;
+  otherDateJobs?: CareerRuleJob[];
   applications: CareerApplication[];
   tasks: CareerBatchTask[];
   busy: boolean;
@@ -53,6 +59,8 @@ export function BatchWorkspace({
         generationProtectionByProfile={generationProtectionByProfile}
         readiness={readiness}
         profiles={profiles}
+        onJobScope={onJobScope}
+        otherDateJobs={otherDateJobs}
         applications={applications}
         tasks={tasks}
         busy={busy}
