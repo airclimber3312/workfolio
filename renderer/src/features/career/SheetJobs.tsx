@@ -579,7 +579,7 @@ export function SheetJobs({
               }); }} />
             Protect Google Sheets during generation
           </label>
-          <small>{batchMode ? "Applies to the selected profiles. " : "Applies to this profile. "}Temporarily protects Links during generation and document text syncing. Turn it off to release Workfolioâ€™s lock. The sheet owner and service account can still edit.</small>
+          <small>{batchMode ? "Applies to the selected profiles. " : "Applies to this profile. "}Temporarily protects Links during generation and document text syncing. Turn it off to release the Workfolio lock. The sheet owner and service account can still edit.</small>
           <div className="button-row">
             <label className="native-check">
               <input
