@@ -7,6 +7,7 @@ import { type CareerCall } from "../../../../shared/careerCalls";
 import { CallCalendar } from "./CallCalendar";
 import { profileReadOnly } from "../../../../shared/careerReadiness";
 import { matchesSearch } from "../../../../shared/search";
+import { WorkflowActivity } from "./WorkflowActivity";
 import { ProfileLinkFilter } from "./ProfileLinkFilter";
 import { useJobPreferences } from "./useJobPreferences";
 import { workflowMissing, type CareerReadiness } from "../../../../shared/careerReadiness";
@@ -549,29 +550,9 @@ export function SheetJobs({
             </p>
           )}
           {!!activeTasks.length && (
-            <div
-              className="native-section-heading"
-              role="status"
-              aria-live="polite"
-            >
-              <span>
-                {activeTasks.filter((t) => t.state === "Running").length}{" "}
-                running,{" "}
-                {activeTasks.filter((t) => t.state === "Queued").length} queued.
-                {[...new Set(activeTasks.filter(t => t.state === "Running" && t.stage).map(t => t.stage))].join(" / ")}
-              </span>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void perform(
-                    "Cancellation requested. Completed results are kept.",
-                    () => window.desktop.careerBatchCancel(),
-                  )
-                }
-              >
-                Cancel generation
-              </button>
-            </div>
+            <WorkflowActivity tasks={activeTasks} busy={busy} onCancel={() =>
+              void perform("Cancellation requested. Completed results are kept.", () => window.desktop.careerBatchCancel())
+            } />
           )}
           <label className="native-check">
             <input type="checkbox" checked={allProfilesProtected} disabled={busy || !ids.length}

@@ -1209,6 +1209,32 @@
   margin: -4px 0 12px;
 }
 
+.workflow-activity {
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin: 12px 0 16px;
+  padding: 10px 14px;
+}
+.workflow-activity-header, .workflow-counts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.workflow-activity-header { justify-content: space-between; }
+.workflow-counts { font-size: 13px; color: var(--muted); }
+.workflow-counts span { white-space: nowrap; }
+.workflow-counts strong { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--text); }
+.workflow-counts span:first-child strong { color: var(--accent); }
+.workflow-activity-header button { font-size: 12px; padding: 5px 10px; }
+.workflow-single-stage, .workflow-stage-list { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.workflow-stage-list summary { cursor: pointer; width: fit-content; color: var(--accent); }
+.workflow-stage-list dl { max-width: 32rem; margin: 8px 0 0; padding-top: 4px; border-top: 1px solid var(--border); }
+.workflow-stage-list dl > div { display: grid; grid-template-columns: 1fr auto; gap: 16px; padding: 4px 0; }
+.workflow-stage-list dt, .workflow-single-stage { overflow-wrap: anywhere; }
+.workflow-stage-list dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+
 .career-profile-status {
   border: 1px solid var(--border);
   border-radius: 999px;
