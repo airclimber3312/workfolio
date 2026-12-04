@@ -234,10 +234,14 @@ it.each([false, true])("fills saved document text and keeps shifted status colum
   await f.service.fillDocumentContents(f.p.id, [app.id]);
   const row = f.tables[f.names[2]][app.sheetRow - 1];
   expect(row.slice(12,14)).toEqual(["Resume\n\n=SUM(1,2)", "Dear team & hiring manager"]);
+  f.request.mockClear();
   await f.service.updateApplications(f.p.id, [{ ...f.repo.application(f.p.id, app.id), processingStatus: "Done", error: "" }], [12,13,14], undefined, true);
+  expect(f.request.mock.calls.some(call => call[1].includes("/drive/v3/"))).toBe(false);
   expect(row[16]).toBe("Done");
   expect(row[12]).toContain("=SUM(1,2)");
   await f.service.syncDate(f.p.id, "2026-10-24");
+  const requestedRanges = f.request.mock.calls.flatMap(call => new URL(call[1]).searchParams.getAll("ranges"));
+  expect(requestedRanges.some(range => /!O\d+:Q\d+$/.test(range))).toBe(true);
   expect(f.repo.application(f.p.id, app.id).processingStatus).toBe("Done");
   await f.service.clearGenerationResults(f.p.id, [app.id], "salary");
   expect(row[12]).toContain("=SUM(1,2)");

@@ -55,7 +55,7 @@ export function SheetJobs({
   tasks: CareerBatchTask[];
   busy: boolean;
   perform: Perform;
-  refresh: () => Promise<void>;
+  refresh: (includeJobs?: boolean) => Promise<void>;
   onFormatting?: (updates: CareerFormattingUpdate[]) => void;
   batchMode?: boolean;
   selectedDate?: string;
@@ -364,7 +364,7 @@ export function SheetJobs({
       await window.desktop.careerBatchStart(
         failed ? "retry" : action,
         ids,
-        [...new Set(targets)],
+        action === "workflow" && !failed && !searchAcrossDates && date && !selected.length ? undefined : [...new Set(targets)],
         {
           aggressive,
           removeNotValid,
@@ -379,8 +379,8 @@ export function SheetJobs({
             : {}),
         },
       );
-      await refresh();
-    });
+      await refresh(false);
+    }, undefined, action === "workflow" ? "Queuing workflow for the selected profiles..." : "Queuing jobs...");
   const importRows = async (value: string, html = "") => {
     const result = await window.desktop.careerBatchImport(
       allIds,
@@ -398,7 +398,8 @@ export function SheetJobs({
           error.message,
       ),
     );
-    if (result.applications.length) {
+    const scheduleFormatting = () => {
+      if (!result.applications.length) return;
       setFormattingPending(true);
       setFormattingError("");
       window.setTimeout(() => {
@@ -434,14 +435,14 @@ export function SheetJobs({
             if (mounted.current) setFormattingPending(false);
           });
       }, 5000);
-    }
+    };
     if (runAfterCopy && !missingTemplates && !missingWorkflowSetup && result.applications.length) {
       const failedProfiles = new Set(
         (result.errors || []).map((e) => e.profileId),
       );
       const targets = allIds.filter((id) => !failedProfiles.has(id));
-      if (targets.length)
-        await window.desktop.careerBatchStart(
+      try {
+        if (targets.length) await window.desktop.careerBatchStart(
           "workflow",
           targets,
           undefined,
@@ -455,7 +456,12 @@ export function SheetJobs({
             evaluateAts,
           },
         );
-    }
+      } catch (error) {
+        scheduleFormatting();
+        throw error;
+      }
+      if (result.errors?.length) scheduleFormatting();
+    } else scheduleFormatting();
     await refresh();
     return result.errors?.length
       ? "Some Google Sheets could not receive the copied links. See the per-profile errors."
@@ -552,7 +558,7 @@ export function SheetJobs({
                 {activeTasks.filter((t) => t.state === "Running").length}{" "}
                 running,{" "}
                 {activeTasks.filter((t) => t.state === "Queued").length} queued.
-                Salary and documents can run together.
+                {[...new Set(activeTasks.filter(t => t.state === "Running" && t.stage).map(t => t.stage))].join(" / ")}
               </span>
               <button
                 disabled={busy}

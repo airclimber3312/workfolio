@@ -247,3 +247,16 @@ it("resolves and caches independently assigned service accounts", async () => {
   expect(google.connected("pinned")).toBe(false);
   await expect(google.token("pinned")).rejects.toThrow("service-account JSON key");
 });
+
+it("shares the read budget by authenticated account across default and pinned profiles", async () => {
+  const google = new CareerGoogle({
+    profile: (id: string) => ({ googleServiceAccount: id === "default" ? "" : id }),
+    secret: (key: string) => JSON.stringify({ client_email: key.endsWith(":b") ? "b" : "a", private_key_id: key }),
+  } as any);
+  vi.mocked(serviceAccessToken).mockResolvedValue("test");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+  const permits = vi.spyOn(GoogleSheetsQuota.prototype, "take").mockResolvedValue();
+  for (const id of ["default", "a", "b"]) await google.request(id, "https://sheets.googleapis.com/v4/spreadsheets/example");
+  expect(permits.mock.contexts[0]).toBe(permits.mock.contexts[1]);
+  expect(permits.mock.contexts[0]).not.toBe(permits.mock.contexts[2]);
+});

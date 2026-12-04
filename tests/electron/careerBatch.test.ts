@@ -1111,12 +1111,14 @@ it("refreshes the selected date, removes red jobs, then generates only fresh row
         removeRed,
       },
     );
+    const listReads = vi.spyOn(repo, "applications");
     handlers.get("career:batch:start")!("workflow", [p.id], [old.id, red.id], {
       date: "2026-10-17",
       allForDate: true,
     });
     expect(salary).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
+    expect(listReads).not.toHaveBeenCalled();
     release();
     await vi.waitFor(
       () =>

@@ -32,7 +32,7 @@ export function BatchWorkspace({
   tasks: CareerBatchTask[];
   busy: boolean;
   perform: Perform;
-  refresh: () => Promise<void>;
+  refresh: (includeJobs?: boolean) => Promise<void>;
   onFormatting?: (updates: CareerFormattingUpdate[]) => void;
   autoWorkflowAfterCopy?: boolean;
   syncOnDateChange?: boolean;

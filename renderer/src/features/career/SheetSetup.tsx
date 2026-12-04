@@ -9,6 +9,7 @@ export type Perform = (
   message: string,
   action: () => Promise<unknown>,
   viewKey?: string,
+  loadingLabel?: string,
 ) => Promise<void>;
 export function SheetSetup({
   profile,

@@ -369,20 +369,23 @@ export function registerCareer(
     action: (id: string) => Promise<string>,
   ): Promise<SheetActionResult[]> {
     const results: SheetActionResult[] = [];
-    for (const id of [...new Set(ids.parse(value))]) {
+    const profiles = [...new Set(ids.parse(value))];
+    const run = async (id: string): Promise<SheetActionResult> => {
       repo.profile(id);
       try {
         const message = await locked(id, () => action(id));
-        results.push({ profileId: id, message });
+        return { profileId: id, message };
       } catch (error) {
         const message = (error as Error).message;
         repo.saveProfile({
           ...repo.profile(id),
           syncError: message.slice(0, 500),
         });
-        results.push({ profileId: id, message, error: message });
+        return { profileId: id, message, error: message };
       }
-    }
+    };
+    for (let start = 0; start < profiles.length; start += 3)
+      results.push(...await Promise.all(profiles.slice(start, start + 3).map(run)));
     return results;
   }
   function choices() {
@@ -1691,7 +1694,7 @@ export function registerCareer(
       return sheets.remove(id, apps);
     },
     sync: (id) => sheets.pull(id),
-    syncDate: (id, date) => sheets.syncDate(id, date),
+    syncDate: (id, date) => sheets.syncDate(id, date, true),
     removeRed: (id, ids, progress) => sheets.removeWorkflowRed(id, ids, progress),
     prepared: async (id, app) => {
       await sheets.updateApplications(id, [app], [2, 3, 5, 6, 7, 13, 14]);

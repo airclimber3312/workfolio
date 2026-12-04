@@ -268,7 +268,7 @@ export class NativeCareerSheets {
           a.sheetRow - b.sheetRow,
       );
   }
-  async tabs(id: string, includeNamedRanges = false) {
+  async tabs(id: string, includeNamedRanges = false, readLinkHeaders = true) {
     this.trace(id, "loading workbook tab metadata");
     const metadata = await this.google.request(
         id,
@@ -286,6 +286,7 @@ export class NativeCareerSheets {
       );
     const context: Context = { metadata, names, revision: "" };
     this.contexts.set(id, context);
+    if (!readLinkHeaders) return context;
     context.contentTabs = new Set<string>();
     const titles = [names.Links, names["Links - old"]].filter(Boolean);
     const params = new URLSearchParams({ fields: "valueRanges(values)" });
@@ -391,6 +392,16 @@ export class NativeCareerSheets {
     }
     try {
       const extended = this.hasContent(id, title) && columnIndex(last) <= 14;
+      if (extended && columnIndex(first) < 12 && columnIndex(last) >= 12) {
+        const tab = quotedTab(title) + "!";
+        const [left, right] = await this.applicationRanges(id, [
+          tab + first + start + ":L" + end,
+          tab + "O" + start + ":" + columnName(this.physicalColumn(id, title, columnIndex(last))) + end,
+        ], render);
+        const width = 12 - columnIndex(first);
+        return Array.from({length: Math.max(left.length, right.length)}, (_, i) =>
+          right[i]?.length ? [...Array.from({length: width}, (_, k) => left[i]?.[k] || ""), ...right[i]] : left[i] || []);
+      }
       const result = await this.google.request(
         id,
         this.url(id) +
@@ -1455,16 +1466,12 @@ export class NativeCareerSheets {
     const metadataDone = performance.now();
     let indexesDone = 0;
     let indexMs = 0;
-    const before = this.summary(id),
-      existing = this.repo
-        .applications(id, true)
-        .sort(
-          (a, b) =>
-            a.sheetTab.localeCompare(b.sheetTab) || a.sheetRow - b.sheetRow,
-        ),
-      old = this.applications(id, true),
-      selected: CareerApplication[] = [];
-    const liveIds = new Set(old.map((app) => app.id));
+    const before = saved;
+    const existing = this.repo.applications(id, true);
+    const liveIds = new Set(before && (!before.sourceSheetId || before.sourceSheetId === this.sheet(id)) ? before.applicationIds : []);
+    const old = existing.filter(app => liveIds.has(app.id));
+    const selected: CareerApplication[] = [];
+    const selectedIds = new Set<string>();
     // Historical/inactive duplicates must not steal IDs returned by clipboard insertion.
     existing.sort(
       (a, b) =>
@@ -1583,7 +1590,7 @@ export class NativeCareerSheets {
         const parsed = importLogRows(
           id,
           rows,
-          existing.filter((a) => !selected.some((b) => b.id === a.id)),
+          existing.filter(a => a.date === date && !selectedIds.has(a.id)),
           { preserveRows: true, allowLarge: true, date, sheetTitle: title },
         );
         const bindings = this.bind(rows, parsed, title),
@@ -1600,6 +1607,7 @@ export class NativeCareerSheets {
             excluded: red.has(sheetRow),
           };
           selected.push(saved);
+          selectedIds.add(saved.id);
         }
         this.trace(
           id,
@@ -1798,7 +1806,7 @@ export class NativeCareerSheets {
     if (tab === "Overview" || tab === "Blacklist")
       return (await this.readIsolatedTab(id, tab)).rows.length;
     if (tab === "Links") return this.pull(id, true, true);
-    const context = await this.tabs(id);
+    const context = await this.tabs(id, false, false);
     context.editor = true;
     context.revision = await this.version(id);
     const title = context.names.Info;
@@ -1834,7 +1842,7 @@ export class NativeCareerSheets {
     return rows.length;
   }
   private async editorContext(id: string, includeNamedRanges = false) {
-    const context = await this.tabs(id, includeNamedRanges);
+    const context = await this.tabs(id, includeNamedRanges, false);
     context.editor = true;
     this.loading.delete(id);
     context.revision = await this.version(id);
@@ -1908,6 +1916,15 @@ export class NativeCareerSheets {
       bytes += size;
     }
     await flush();
+    if (!revision) {
+      const titles = new Set<string>([context.names.Overview]);
+      for (const change of data) {
+        const match = /^'((?:[^']|'')+)'!/.exec(change.range);
+        if (match) titles.add(match[1].replace(/''/g, "'"));
+      }
+      this.changedLocally(id, [...titles]);
+      return;
+    }
     for (const change of data) {
       const match = /^'((?:[^']|'')+)'!([A-Z]+)(\d+)/.exec(change.range);
       if (match && this.hasContent(id, match[1].replace(/''/g, "'"))) this.cache.invalidate(id, this.sheet(id), [match[1].replace(/''/g, "'")]);
@@ -1972,7 +1989,7 @@ export class NativeCareerSheets {
   /** Refresh only the opened job so comments and salary match its current sheet row. */
   async readApplication(id: string, key: string) {
     const current = this.repo.application(id, key);
-    if (!this.contexts.has(id)) await this.tabs(id);
+    if (!this.contexts.get(id)?.contentTabs) await this.tabs(id);
     let row =
       (
         await this.range(
@@ -2396,10 +2413,11 @@ export class NativeCareerSheets {
   private async applicationRanges(
     id: string,
     ranges: string[],
+    render = "FORMATTED_VALUE",
   ): Promise<string[][][]> {
     const read = async (selected: string[]): Promise<string[][][]> => {
       const query = new URLSearchParams({
-        valueRenderOption: "FORMATTED_VALUE",
+        valueRenderOption: render,
         fields: "valueRanges(values)",
       });
       for (const range of selected) query.append("ranges", range);
@@ -2455,10 +2473,10 @@ export class NativeCareerSheets {
       }
     });
     if (!prepared.length) return;
-    await this.tabs(id);
+    const context = await this.tabs(id);
     await this.ensureContentColumns(id);
     // Validate all row identities in bounded batches before writing any content.
-    await this.updateApplications(id, prepared.map(item => this.repo.application(id, item.applicationId)), [], undefined, true);
+    await this.updateApplications(id, prepared.map(item => this.repo.application(id, item.applicationId)), [], undefined, true, context);
     const data = prepared.map(item => {
       const app = this.repo.application(id, item.applicationId);
       return { range: quotedTab(app.sheetTab) + (includeLinks ? "!K" : "!M") + app.sheetRow + ":N" + app.sheetRow,
@@ -2477,12 +2495,14 @@ export class NativeCareerSheets {
     fields: number[] = Array.from({ length: 14 }, (_, i) => i + 1),
     expected?: CareerApplication[],
     verifyBatch = false,
+    existingContext?: Context,
   ) {
     if (!apps.length) return;
     // An intentional cell edit validates its row directly; a changed Drive revision
     // is not a reason to download the entire date before writing one field.
-    const context = await this.tabs(id);
-    context.revision = await this.version(id);
+    const context = existingContext || await this.tabs(id);
+    // Verified batches check live row identities and invalidate their cached ranges after writing.
+    context.revision = verifyBatch ? "" : await this.version(id);
     const urlOnly = fields.length === 1 && fields[0] === 4;
     const identityOnly =
       (!expected && fields.every((column) => column >= 6)) || urlOnly;
@@ -2522,9 +2542,11 @@ export class NativeCareerSheets {
     };
     const data: { range: string; values: unknown[][] }[] = [];
     const identityIndexes = new Map<string, string[][]>();
+    const expectedById = expected && new Map(expected.map(app => [app.id, app]));
+    const profile = this.repo.profile(id);
     for (const app of apps) {
       let located = this.repo.application(id, app.id),
-        identity = expected?.find((a) => a.id === app.id) || located;
+        identity = expectedById?.get(app.id) || located;
       let row = await readRow(located);
       if (
         [4, 10, 11].some(
@@ -2570,8 +2592,9 @@ export class NativeCareerSheets {
             "This job moved or changed in Google Sheets. Read the Sheet before saving.",
           );
       }
-      const values = applicationRow(app, 0, this.repo.profile(id)),
-        old = expected?.find((a) => a.id === app.id),
+      if (!fields.length) continue;
+      const values = applicationRow(app, 0, profile),
+        old = expectedById?.get(app.id),
         oldValues = old
           ? applicationRow(old, 0, this.repo.profile(id))
           : undefined;
@@ -2602,7 +2625,6 @@ export class NativeCareerSheets {
       }
     }
     if (urlOnly && verifyBatch && data.length) {
-      const revision = context.revision;
       for (let offset = 0; offset < data.length; offset += 100) {
         const requests = data.slice(offset, offset + 100).map((cell) => {
           const match = /^'((?:[^']|'')+)'!E(\d+)$/.exec(cell.range)!;
@@ -2642,7 +2664,7 @@ export class NativeCareerSheets {
       this.cache.invalidate(id, this.sheet(id), [
         ...new Set(apps.map((app) => app.sheetTab)),
       ]);
-      await this.changed(id, revision);
+      this.changedLocally(id, [context.names.Overview]);
     } else await this.write(id, data);
     if (urlOnly && verifyBatch && data.length) {
       for (let offset = 0; offset < data.length; offset += 50) {
@@ -2689,6 +2711,7 @@ export class NativeCareerSheets {
           "Google Sheets did not confirm the generated results. Results are saved locally; retry syncing.",
         );
     }
+    if (!fields.length) return;
     for (const app of apps) {
       const location = this.repo.application(id, app.id);
       const keys: Record<number, (keyof CareerApplication)[]> = {
@@ -3585,8 +3608,8 @@ export class NativeCareerSheets {
     const targets = this.applications(id, true).filter(app => selected.has(app.id));
     if (!targets.length) return 0;
     const remove = () => this.remove(id, ids, true, progress);
-    if (!this.contexts.has(id) || targets.some(app => app.excluded || !app.sheetTab || app.sheetRow < 2))
-      return remove();
+    if (targets.some(app => app.excluded || !app.sheetTab || app.sheetRow < 2)) return remove();
+    if (!this.contexts.get(id)?.contentTabs) await this.tabs(id);
 
     // Workflow preparation just refreshed these jobs. Check their known rows
     // after the formatting delay before building a tab-wide deletion index.

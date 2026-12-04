@@ -361,7 +361,7 @@ export function importLogRows(
       : exact || (urlMatches?.length === 1 ? urlMatches[0] : undefined);
     if (options.preserveRows)
       old =
-        existing.find(
+        urlMatches?.find(
           (a) =>
             !seenIds.has(a.id) &&
             a.url === raw &&

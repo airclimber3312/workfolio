@@ -8,10 +8,11 @@ import { apiJson } from "./poe";
 import {serviceAccountKey} from "./serviceAccountKey";
 import { serviceAccessToken } from "./serviceAccount";
 
+type GoogleSession = { token: string; expiresAt: number; quota: GoogleSheetsQuota };
 export class CareerGoogle {
-  private quota = new GoogleSheetsQuota();
-  private serviceTokens = new Map<string,{token:string;expiresAt:number}>();
-  private pending = new Map<string,Promise<string>>();
+  private quotas = new Map<string, GoogleSheetsQuota>();
+  private serviceTokens = new Map<string, GoogleSession>();
+  private pending = new Map<string, Promise<GoogleSession>>();
   private requestSequence = 0;
   constructor(
     private repo: CareerRepository,
@@ -28,6 +29,9 @@ export class CareerGoogle {
     return this.repo.hasSecret(serviceAccountKey(this.repo.profile(id).googleServiceAccount));
   }
   async token(id: string): Promise<string> {
+    return (await this.session(id)).token;
+  }
+  private async session(id: string): Promise<GoogleSession> {
     const source = this.repo.secret(serviceAccountKey(this.repo.profile(id).googleServiceAccount));
     if (!source)
       throw new Error("Import your Google service-account JSON key first.");
@@ -35,12 +39,16 @@ export class CareerGoogle {
     const now = Date.now();
     for (const [key, value] of this.serviceTokens) if (value.expiresAt <= now) this.serviceTokens.delete(key);
     const cached = this.serviceTokens.get(signature);
-    if (cached) return cached.token;
+    if (cached) return cached;
     const existing = this.pending.get(signature);
     if (existing) return existing;
     const promise=serviceAccessToken(source).then(token=>{
-      this.serviceTokens.set(signature,{token,expiresAt:Date.now()+50*60000});
-      return token;
+      const account = source.trimStart().startsWith("{") ? JSON.parse(source).client_email || signature : signature;
+      const quota = this.quotas.get(account) || new GoogleSheetsQuota();
+      this.quotas.set(account, quota);
+      const session = { token, quota, expiresAt: Date.now() + 50 * 60000 };
+      this.serviceTokens.set(signature, session);
+      return session;
     });
     this.pending.set(signature,promise);
     try {return await promise;}
@@ -71,7 +79,7 @@ export class CareerGoogle {
     const trace = (message: string) => this.trace(`${label} ${message}`);
     trace(`${method} ${describe}: start; authenticating`);
     try {
-      const token = await this.token(id);
+      const {token, quota} = await this.session(id);
       trace(
         `authentication ready after ${Math.round(performance.now() - began)} ms`,
       );
@@ -91,7 +99,7 @@ export class CareerGoogle {
             ? {
                 beforeAttempt: async () => {
                   const queued = performance.now();
-                  await this.quota.take(
+                  await quota.take(
                     method === "GET" ? "read" : "write",
                     generationControl.getStore()?.signal,
                     (ms) =>
@@ -200,9 +208,9 @@ export class CareerGoogle {
     );
   }
   async readTab(id: string, tab: "Overview" | "Blacklist") {
-    const token = await this.token(id);
+    const {token, quota} = await this.session(id);
     return backgroundSheetRead(this.repo.profile(id).sheetId, tab, token, () =>
-      this.quota.take("read"),
+      quota.take("read"),
     );
   }
   async validateFolder(id: string) {

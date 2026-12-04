@@ -101,9 +101,7 @@ export function registerCareerBatch(
     kind: "salary" | "tailor",
   ) => {
     if (app.processingStatus === "Not Valid") return false;
-    const previous = [...tasks]
-      .reverse()
-      .find(
+    const previous = [...tasks].reverse().find(
         (task) =>
           task.profileId === id &&
           task.applicationId === app.id &&
@@ -218,7 +216,7 @@ export function registerCareerBatch(
     string,
     Pick<CareerApplication, "processingStatus" | "error" | "lastRunAt">
   >();
-  let statusFlush = Promise.resolve();
+  const statusFlushes = new Map<string, Promise<void>>();
   const flushStatuses = (profileId?: string, progress = false) => {
     // Publish progress before generation; final outcomes wait until results are synced.
     const changes = [...pendingStatus].map(([id, keys]): [string, Set<string>] => [id, new Set([...keys].filter(key =>
@@ -239,8 +237,9 @@ export function registerCareerBatch(
       for (const key of keys) pending.delete(key);
       if (!pending.size) pendingStatus.delete(id);
     }
-    statusFlush = statusFlush.catch(() => {}).then(async () => {
-      for (const [id, keys] of changes) {
+    for (const [id, keys] of changes) {
+      const previous = statusFlushes.get(id) || Promise.resolve();
+      const flush = previous.catch(() => {}).then(async () => {
         const apps = [...keys].flatMap((key) => {
           try {
             const desired = desiredStatuses.get(id + ":" + key);
@@ -250,7 +249,7 @@ export function registerCareerBatch(
             return [];
           }
         });
-        if (!apps.length || !ops.generationStatuses) continue;
+        if (!apps.length || !ops.generationStatuses) return;
         let remaining = apps;
         while (remaining.length) {
           try {
@@ -310,9 +309,14 @@ export function registerCareerBatch(
             );
           }
         }
-      }
-    });
-    return statusFlush;
+      });
+      statusFlushes.set(id, flush);
+      const clear = () => {
+        if (statusFlushes.get(id) === flush) statusFlushes.delete(id);
+      };
+      void flush.then(clear, clear);
+    }
+    return profileId ? statusFlushes.get(profileId) || Promise.resolve() : Promise.all(statusFlushes.values()).then(() => {});
   };
   const publishStatuses = () => {
     const grouped = new Map<string, CareerBatchTask[]>();
@@ -393,8 +397,8 @@ export function registerCareerBatch(
     if (pendingStatus.get(id)?.has(applicationId) && desiredStatuses.get(id + ":" + applicationId)?.processingStatus === "Processing")
       await flushProgress(id, applicationId);
   };
-  const persist = () => {
-    publishStatuses();
+  const persist = (statusesChanged = true) => {
+    if (statusesChanged) publishStatuses();
     repo.db.connection
       .prepare(
         "INSERT INTO career_settings(key,data) VALUES('batch_queue',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
@@ -755,9 +759,11 @@ export function registerCareerBatch(
                 }
                 t.state = "Running";
                 touched.add(t);
+                let starting = true;
                 const progress = (stage: string) => {
                   t.stage = stage;
-                  persist();
+                  persist(starting);
+                  starting = false;
                 };
                 progress(
                   t.action === "salary"
@@ -786,8 +792,10 @@ export function registerCareerBatch(
                         progress("Checking Google Sheet protection");
                         await ops.protectGeneration(t.profileId);
                       }
-                      if (ops.generationStatuses && t.applicationId && ["salary", "tailor", "contents"].includes(t.action))
+                      if (ops.generationStatuses && t.applicationId && ["salary", "tailor", "contents"].includes(t.action)) {
+                        progress("Publishing job processing status to Sheets");
                         await flushProgress(t.profileId, t.applicationId);
+                      }
                       context.logResponse = (body, status) =>
                         ops.responseLogger?.(
                           t.profileId,
@@ -817,50 +825,40 @@ export function registerCareerBatch(
                         if (t.action === "workflow") {
                           progress("Refreshing Links before generation");
                           const scope = t.workflowScope || {};
-                          const originals = applicationsFor(
-                            t.profileId,
-                            true,
-                          ).filter(
-                            (a) =>
-                              !scope.applicationIds ||
-                              scope.applicationIds.includes(a.id),
-                          );
+                          const selectedIds = scope.applicationIds && new Set(scope.applicationIds);
+                          const inScope = (app: CareerApplication) =>
+                            (!scope.date || app.date === scope.date) && (!selectedIds || selectedIds.has(app.id));
                           ops.debug?.(
                             `[Workflow / ${t.profileId}] START; date=${scope.date || "selected job dates"}; scope=${scope.applicationIds ? scope.applicationIds.length + " selected/copied IDs" : "all date rows"}; onlyEmptyOrFailed=${!!t.onlyMissingOrFailed}`,
                           );
                           const dates = scope.date
                             ? [scope.date]
-                            : [...new Set(originals.map((a) => a.date))];
-                          await ops.locked(t.profileId, async () => {
+                            : [...new Set(applicationsFor(t.profileId, true).filter(inScope).map(a => a.date))];
+                          const readScope = () => applicationsFor(t.profileId, true).filter(inScope);
+                          const fresh = await ops.locked(t.profileId, async () => {
                             signal.throwIfAborted();
+                            let formattingSince = performance.now();
                             if (ops.syncDate && dates.length)
                               for (const date of dates) {
                                 signal.throwIfAborted();
+                                progress("Reading job rows and formatting for " + date);
                                 await ops.syncDate(t.profileId, date);
                               }
-                            else await ops.sync(t.profileId);
+                            else {
+                              await ops.sync(t.profileId);
+                              // A full pull can move archived rows and restart recalculation.
+                              formattingSince = performance.now();
+                            }
                             signal.throwIfAborted();
-                            if (ops.removeRed) {
-                              progress(
-                                "Waiting 5 seconds for Google Sheets conditional formatting",
-                              );
-                              ops.debug?.(
-                                `[Workflow / ${t.profileId}] waiting 5000 ms before reading current red-row formatting`,
-                              );
-                              await waitGenerationDelay(5000, signal);
+                            let candidates = readScope();
+                            if (ops.removeRed && candidates.length) {
+                              const remaining = Math.ceil(5000 - (performance.now() - formattingSince));
+                              if (remaining > 0) {
+                                progress("Waiting for Google Sheets conditional formatting");
+                                await waitGenerationDelay(remaining, signal);
+                              }
                               signal.throwIfAborted();
-                              progress(
-                                "Refreshing formatting and removing red rows before generation",
-                              );
-                              const candidates = applicationsFor(
-                                t.profileId,
-                                true,
-                              ).filter(
-                                (a) =>
-                                  (!scope.date || a.date === scope.date) &&
-                                  (!scope.applicationIds ||
-                                    scope.applicationIds.includes(a.id)),
-                              );
+                              progress("Checking current formatting on " + candidates.length + " job rows");
                               const removed = await ops.removeRed(
                                 t.profileId,
                                 candidates.map((a) => a.id),
@@ -869,17 +867,9 @@ export function registerCareerBatch(
                               ops.debug?.(
                                 `[Workflow / ${t.profileId}] red cleanup complete; checked ${candidates.length} scoped rows; removed ${removed}`,
                               );
+                              if (removed !== 0) candidates = readScope();
                             }
-                            const invalid = applicationsFor(
-                              t.profileId,
-                              true,
-                            ).filter(
-                              (a) =>
-                                a.processingStatus === "Not Valid" &&
-                                (!scope.date || a.date === scope.date) &&
-                                (!scope.applicationIds ||
-                                  scope.applicationIds.includes(a.id)),
-                            );
+                            const invalid = candidates.filter(a => a.processingStatus === "Not Valid");
                             if (
                               invalid.length &&
                               ops.remove &&
@@ -892,18 +882,11 @@ export function registerCareerBatch(
                                 t.profileId,
                                 invalid.map((a) => a.id),
                               );
+                              candidates = readScope();
                             }
+                            return candidates;
                           });
                           signal.throwIfAborted();
-                          const fresh = applicationsFor(
-                            t.profileId,
-                            true,
-                          ).filter(
-                            (a) =>
-                              (!scope.date || a.date === scope.date) &&
-                              (!scope.applicationIds ||
-                                scope.applicationIds.includes(a.id)),
-                          );
                           preparedWorkflows.set(t.id, t);
                           if (!fresh.length) {
                             progress(
@@ -1417,9 +1400,10 @@ export function registerCareerBatch(
         );
       if (mode === "workflow") {
         for (const id of targets) {
-          const chosen = selected?.filter((key) =>
-            applicationsFor(id, true).some((a) => a.id === key),
-          );
+          const memberIds = !scope?.allForDate && selected
+            ? new Set(applicationsFor(id, true).map(app => app.id))
+            : undefined;
+          const chosen = memberIds && selected?.filter(key => memberIds.has(key));
           if (!scope?.allForDate && chosen && !chosen.length) continue;
           pending.push({
             id: randomUUID(),
@@ -1531,8 +1515,9 @@ export function registerCareerBatch(
           imported += added;
           skipped += pending.length - added;
           duplicates.push(...(ops.importDuplicates?.(id) || []));
+          const copiedIds = new Set<string>(pending.map(app => app.id));
           for (const row of applicationsFor(id, true))
-            if (pending.some((a) => a.id === row.id)) applications.push(row.id);
+            if (copiedIds.has(row.id)) applications.push(row.id);
         } else {
           ops.linksAdding?.(id, pending);
           for (const row of pending) {

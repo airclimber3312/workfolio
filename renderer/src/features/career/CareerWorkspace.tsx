@@ -206,13 +206,13 @@ export function CareerWorkspace({
     }));
   }, []);
   const perform: Perform = useCallback(
-    async (message, action, operationKey = viewRef.current) => {
+    async (message, action, operationKey = viewRef.current, loadingLabel) => {
       if (working.current.has(operationKey)) return;
       working.current.add(operationKey);
       setBusyViews((previous) => ({
         ...previous,
         [operationKey]:
-          operationLabels.current.get(operationKey) || "Saving changes...",
+          loadingLabel || operationLabels.current.get(operationKey) || "Saving changes...",
       }));
       try {
         state.setError("");
@@ -501,7 +501,7 @@ export function CareerWorkspace({
               {mode === "profile" && section === "ai" ? (
                 <p>Opening this profile’s generation settings.</p>
               ) : (
-                <p>This sheet is busy. You can view another tab or profile.</p>
+                <p>{batch?.tasks.find(t => t.state === "Running" && t.stage && (mode === "batch" ? selected.includes(t.profileId) : current === t.profileId))?.stage || "You can view another tab or profile."}</p>
               )}
             </div>
           </div>
