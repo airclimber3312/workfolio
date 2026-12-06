@@ -52,6 +52,7 @@ export interface WorkspaceAPI {
  attachNoteAssets(id:string):Promise<NoteAsset[]>;
  openNoteAsset(id:string):Promise<void>;
  noteProviders():Promise<{provider:string;configured:boolean}[]>;
+ noteProviderBalance(provider:'poe'|'openrouter'):Promise<number|null>;
  saveNoteProvider(value:{provider:string;key?:string;remove?:boolean}):Promise<{provider:string;configured:boolean}[]>;
  noteProviderModels(provider:string):Promise<string[]>;
  assistNote(input:{text:string;titled?:boolean;recordingId?:string;transcriptJobId?:string;action:NoteAction;instruction:string;model:string;device:string}):Promise<{text:string;provider:string}>;

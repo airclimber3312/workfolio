@@ -19,6 +19,7 @@ export function registerNotes(handle:(channel:string,callback:(...args:any[])=>a
  const cloud=new CloudNotes(new CareerRepository(database));
  handle('notes:providers',()=>cloud.status());
  handle('notes:providerSave',value=>cloud.save(value));
+ handle('notes:providerBalance',provider=>cloud.balance(provider));
  handle('notes:providerModels',value=>cloud.models(value));
  let assets=database.list<Asset>('assets');
  const uuid=z.string().uuid();

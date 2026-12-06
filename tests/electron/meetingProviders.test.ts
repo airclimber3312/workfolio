@@ -5,6 +5,26 @@ import {noteModelSchema,noteModels} from '../../shared/noteModels';
 import {liveModels} from '../../shared/liveModels';
 const setup=()=>{const secrets=new Map<string,string>();const repo={secret:(key:string)=>secrets.get(key)||'',hasSecret:(key:string)=>secrets.has(key),setSecret:(key:string,value:string)=>secrets.set(key,value),removeSecret:(key:string)=>secrets.delete(key)};return {cloud:new CloudNotes(repo as any),secrets};};
 afterEach(()=>vi.unstubAllGlobals());
+it.each([
+  ['poe', {current_point_balance: 0}, 0, 'https://api.poe.com/usage/current_balance'],
+  ['openrouter', {data: {limit_remaining: 1.2345}}, 1.2345, 'https://openrouter.ai/api/v1/key'],
+  ['openrouter', {data: {limit_remaining: null}}, null, 'https://openrouter.ai/api/v1/key'],
+] as const)('reads the saved %s balance', async (provider, body, expected, url) => {
+  const {cloud} = setup();
+  cloud.save({provider, key:'saved-key'});
+  const fetcher = vi.fn(async () => Response.json(body));
+  vi.stubGlobal('fetch', fetcher);
+  expect(await cloud.balance(provider)).toBe(expected);
+  expect(fetcher).toHaveBeenCalledWith(url, expect.objectContaining({
+    headers: expect.objectContaining({Authorization:'Bearer saved-key'}), redirect:'error',
+  }));
+});
+it('treats missing balance data as an error', async () => {
+  const {cloud} = setup();
+  cloud.save({provider:'openrouter', key:'saved-key'});
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({data:{}})));
+  await expect(cloud.balance('openrouter')).rejects.toThrow('Balance unavailable');
+});
 it('offers the requested local models and accepts cloud model IDs without accepting arbitrary endpoints',()=>{
  expect(noteModels.map(m=>m.id)).toEqual(['ollama:phi4-mini','ollama:phi4:14b']);
  expect(liveModels.map(m=>m.id)).toEqual(['nemotron-streaming']);

@@ -30,6 +30,7 @@
 .provider-credential-row .button-row {
   margin: 0;
 }
+.provider-balance { grid-column: 1 / -1; align-items: center; flex-wrap: wrap; }
 .workspace-navigation-settings h3 { margin: 16px 0 6px; }
 .workspace-navigation-settings .form-grid { margin-top: 8px; }
 

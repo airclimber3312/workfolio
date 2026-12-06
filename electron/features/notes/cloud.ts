@@ -12,6 +12,18 @@ export class CloudNotes {
  private headers(provider:Exclude<NoteProvider,'local'>):Record<string,string>{const key=this.key(provider);if(!key)throw new Error('Save the '+provider+' API key in Settings first.');return provider==='claude'?{'x-api-key':key,'anthropic-version':'2023-06-01','Content-Type':'application/json'}:{Authorization:'Bearer '+key,'Content-Type':'application/json'};}
  status(){return providerSchema.options.map(provider=>({provider,configured:this.repo.hasSecret(cloudCredential(provider))}));}
  save(value:unknown){const {provider,key,remove}=z.object({provider:providerSchema,key:z.string().trim().min(1).max(4000).optional(),remove:z.boolean().optional()}).parse(value);const name=cloudCredential(provider);if(remove)this.repo.removeSecret(name);else if(key)this.repo.setSecret(name,key);return this.status();}
+ async balance(value:unknown):Promise<number|null>{
+   const provider = z.enum(['poe', 'openrouter']).parse(value);
+   const url = provider === 'poe' ? 'https://api.poe.com/usage/current_balance' : endpoints.openrouter + '/key';
+   const headers = this.headers(provider);
+   try {
+     const result = await apiJson(url, {headers, redirect:'error'}, 0, {maxRetries:0, timeoutMs:10000, maxResponseBytes:65536});
+     if (provider === 'poe') return z.number().int().parse(result.current_point_balance);
+     return z.number().finite().nullable().parse(result.data?.limit_remaining);
+   } catch {
+     throw new Error('Balance unavailable. Check the saved key and try again.');
+   }
+ }
  async models(value:unknown){
    const provider=providerSchema.parse(value),models:string[]=[];
    let after='';

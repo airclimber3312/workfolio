@@ -184,6 +184,7 @@ const api: DesktopAPI = {
   prepareNoteModel: (model) => ipcRenderer.invoke("notes:modelPrepare", model),
   noteProviders: () => ipcRenderer.invoke("notes:providers"),
   saveNoteProvider: (value) => ipcRenderer.invoke("notes:providerSave", value),
+  noteProviderBalance: (provider) => ipcRenderer.invoke("notes:providerBalance", provider),
   noteProviderModels: (provider) =>
     ipcRenderer.invoke("notes:providerModels", provider),
   assistNote: (input) => ipcRenderer.invoke("note:assist", input),
