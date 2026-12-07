@@ -9,6 +9,7 @@ import type { WorkspaceDatabase } from "../../infrastructure/database";
 import {
   profileSchema,
   careerGenerationConcurrencySchema,
+  defaultCareerProfileConcurrency,
   privateSchema,
   applicationSchema,
   documentSchema,
@@ -569,7 +570,7 @@ export class CareerRepository {
       model: String(value.model || ""),
       lockSheetsDuringGeneration: value.lockSheetsDuringGeneration === true,
       ...(overrides.length ? { generationProtectionByProfile: Object.fromEntries(overrides) } : {}),
-      profileConcurrency: profileConcurrency.success ? profileConcurrency.data : 10,
+      profileConcurrency: profileConcurrency.success ? profileConcurrency.data : defaultCareerProfileConcurrency,
       generationConcurrency: concurrency.success ? concurrency.data : 30,
     };
   }
