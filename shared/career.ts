@@ -11,7 +11,8 @@ const text = z.string().max(10000),
   short = z.string().trim().max(500),
   linkText = z.string().max(50000);
 export const careerGenerationConcurrencySchema = z.number().int().positive().safe();
-export const defaultCareerProfileConcurrency = 5;
+export const defaultCareerProfileConcurrency = 10;
+export const careerProfileRateLimitThreshold = 5;
 const templateSelection = z.union([z.literal(""), z.string().uuid()]).default("");
 export const profileGenerationSettingsSchema = z.object({
   aiRequests: aiRequestsSchema.optional(),

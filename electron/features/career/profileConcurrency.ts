@@ -1,9 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { careerProfileRateLimitThreshold } from "../../../shared/career";
 
 // HTTP requests can retry internally before their caller sees the 429.
 export const profileRequestContext = new AsyncLocalStorage<() => void>();
-
-const rateLimitThreshold = 10;
 
 export class ProfileConcurrency {
   private active = new Map<string, number>();
@@ -44,13 +43,13 @@ export class ProfileConcurrency {
     let finished = false;
     return {
       rateLimited: () => {
-        if (finished || ++responses !== rateLimitThreshold) return;
+        if (finished || ++responses !== careerProfileRateLimitThreshold) return;
         this.reduceLimit();
       },
       finish: (cancelled: boolean) => {
         finished = true;
         this.batchActive = false;
-        if (!cancelled && responses < rateLimitThreshold)
+        if (!cancelled && responses < careerProfileRateLimitThreshold)
           this.lowerBound = undefined;
       },
     };

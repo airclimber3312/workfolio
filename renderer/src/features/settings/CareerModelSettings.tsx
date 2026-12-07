@@ -3,7 +3,7 @@ import {Card,Field} from '../../components/Controls';
 import type {DesktopState} from '../../hooks/useDesktop';
 import {NoteModelPicker} from '../notes/NoteModelPicker';
 import {careerModelSelection} from '../../../../shared/noteProviders';
-import {careerGenerationConcurrencySchema,defaultCareerProfileConcurrency} from '../../../../shared/career';
+import {careerGenerationConcurrencySchema,careerProfileRateLimitThreshold,defaultCareerProfileConcurrency} from '../../../../shared/career';
 
 export function CareerModelSettings({state}:{state:DesktopState}) {
   const [model,setModel]=useState(''),[concurrency,setConcurrency]=useState(30),[profiles,setProfiles]=useState(defaultCareerProfileConcurrency),[busy,setBusy]=useState(true);
@@ -23,7 +23,7 @@ export function CareerModelSettings({state}:{state:DesktopState}) {
       <Field label="Parallel profiles"><input type="number" min={1} step={1} value={profiles||''} disabled={busy} onChange={event=>setProfiles(Number(event.target.value))}/></Field>
       <Field label="Concurrent career tasks"><input type="number" min={1} step={1} value={concurrency||''} disabled={busy} onChange={event=>setConcurrency(Number(event.target.value))}/></Field>
     </div>
-    <p className="muted">Sheet sync and workflows share the profile limit. Workflows reduce it after 10 HTTP 429 responses in one batch.</p>
+    <p className="muted">Sheet sync and workflows share the profile limit. The limit drops after {careerProfileRateLimitThreshold} HTTP 429 responses in one batch.</p>
     <div className="button-row"><button className="primary" disabled={busy||!careerGenerationConcurrencySchema.safeParse(concurrency).success||!careerGenerationConcurrencySchema.safeParse(profiles).success} onClick={()=>void state.run(async()=>{
       setBusy(true);
       try{await window.desktop.careerConfig({model,generationConcurrency:concurrency,profileConcurrency:profiles});state.setNotice('Career AI settings saved.');}

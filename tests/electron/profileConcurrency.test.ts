@@ -5,7 +5,7 @@ const sendRateLimits = (report: () => void, count: number) => {
   for (let i = 0; i < count; i++) report();
 };
 
-it("adjusts once per batch and lets in-flight profiles finish after the tenth 429", async () => {
+it("adjusts once per batch and lets in-flight profiles finish after the fifth 429", async () => {
   const slots = new ProfileConcurrency(() => 10);
   const batch = slots.beginBatch();
   const finish = new Map<number, () => void>();
@@ -13,7 +13,7 @@ it("adjusts once per batch and lets in-flight profiles finish after the tenth 42
     () => new Promise<void>(resolve => finish.set(id, resolve))));
   expect(finish.size).toBe(10);
 
-  sendRateLimits(batch.rateLimited, 9);
+  sendRateLimits(batch.rateLimited, 4);
   expect(slots.warning).toBe("");
   expect(slots.allowsTask("9")).toBe(true);
   batch.rateLimited();
@@ -60,15 +60,15 @@ it("tries 8, then 7 and 6, and halves from 6 if a later batch reaches the thresh
     expect(slots.warning).toBe(displayedWarning);
   };
 
-  await runBatch(10, 10, "10 to 5");
-  await runBatch(8, 10, "8 to 7");
-  await runBatch(7, 10, "7 to 6");
+  await runBatch(10, 5, "10 to 5");
+  await runBatch(8, 5, "8 to 7");
+  await runBatch(7, 5, "7 to 6");
   await runBatch(6, 0);
-  await runBatch(6, 9);
-  await runBatch(6, 10, "6 to 3");
+  await runBatch(6, 4);
+  await runBatch(6, 5, "6 to 3");
   await runBatch(5, 0, "", true);
-  await runBatch(5, 10, "5 to 4");
-  await runBatch(4, 10, "4 to 3");
+  await runBatch(5, 5, "5 to 4");
+  await runBatch(4, 5, "4 to 3");
 
   configured = 9;
   await runBatch(9, 0);
