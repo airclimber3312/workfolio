@@ -36,6 +36,29 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(flow).toBeVisible();
     await flow.getByRole("button", { name: "Close dialog" }).click();
     console.log("PASS: saving and closing call details opens the selected interview flow.");
+
+    const slot = page.getByRole("button", { name: /^Schedule interview .* 10:30 / }).first();
+    await slot.click();
+    const time = await newCall.getByLabel("Date & time").inputValue();
+    expect(time).toMatch(/T10:30$/);
+    await newCall.getByLabel("Duration (min)", { exact: true }).fill("45");
+    await newCall.getByLabel("Company", { exact: true }).fill("Interview draft");
+    await newCall.getByRole("checkbox", { name: "Block time" }).check();
+    const block = page.getByRole("dialog", { name: "Block calendar time" });
+    await expect(block.getByLabel("Starts at")).toHaveValue(time);
+    await expect(block.getByLabel("Duration (min)", { exact: true })).toHaveValue("45");
+    await expect(block.getByLabel("Company", { exact: true })).toHaveCount(0);
+    await block.getByRole("checkbox", { name: "Block time" }).uncheck();
+    await expect(newCall.getByLabel("Company", { exact: true })).toHaveValue("Interview draft");
+    await newCall.getByRole("checkbox", { name: "Block time" }).check();
+    await block.getByLabel("Title", { exact: true }).fill("Focus time");
+    await block.getByRole("button", { name: "Save block", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Blocked: Focus time", exact: true })).toBeVisible();
+    const calendar = await page.evaluate(() => window.desktop.careerCallCalendar());
+    expect(calendar.calls).toHaveLength(1);
+    expect(calendar.blocks).toHaveLength(1);
+    expect(calendar.blocks[0]).toMatchObject({ title: "Focus time", duration: 45, profileId: calendar.calls[0].profileId });
+    console.log("PASS: a calendar slot can be saved as a block, and switching back restores the interview draft.");
   } finally {
     await app.close();
   }

@@ -191,6 +191,11 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
     const startsAt = callTimeToIso(anchor + "T09:00", zone);
     setBlockDraft({ id: crypto.randomUUID(), profileId: profile.id, title: "", startsAt, duration: 60, timezone: zone, repeat: "none" });
   };
+  const saveBlock = async (block: CalendarBlock) => {
+    await window.desktop.careerSaveCalendarBlock(block);
+    await reload();
+    callCalendarChanged();
+  };
   const move = (direction: number) => {
     if (calendarView === "Month") {
       const d = new Date(anchor + "T12:00:00Z"); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + direction); setAnchor(d.toISOString().slice(0, 10));
@@ -338,6 +343,7 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
       clipboardContext={{ companies: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.company))], jobTitles: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.title))] }}
       onClose={() => closeCallEditor(existingDraft ? draft.id : draft.relativeToCallId)}
       onAdd={call => add(today, 9 * 60, call)}
+      onSaveBlock={!job && !existingDraft && !draft.relativeToCallId && profiles.length ? saveBlock : undefined}
       onSave={async call => {
         await window.desktop.careerSaveCall(call, draft.relativeToCallId ? { relativeToCallId: draft.relativeToCallId } : undefined);
         await reload();
@@ -351,10 +357,10 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
         closeCallEditor();
       }}/>}
     {zoneDialog && <CallTimezoneDialog zones={zones} labels={data.preferences.timezoneLabels} busy={busy} error={error} onClose={() => { setZoneDialog(false); setError(""); }} onSave={next => { void run(() => window.desktop.careerSaveCalendarPreferences(next)).then(saved => { if (saved) { setZoneDialog(false); callCalendarChanged(); } }); }}/>}
-    {blockDraft && <CalendarBlockDialog key={blockDraft.id} initial={blockDraft} existing={data.blocks.some(block => block.id === blockDraft.id)}
+    {blockDraft && <CalendarBlockDialog key={blockDraft.id} initial={blockDraft}
       profiles={profiles} onClose={() => setBlockDraft(undefined)}
-      onSave={async block => { await window.desktop.careerSaveCalendarBlock(block); await reload(); callCalendarChanged(); }}
-      onDelete={async id => { await window.desktop.careerDeleteCalendarBlock(id); await reload(); callCalendarChanged(); }}/>}
+      onSave={saveBlock}
+      onDelete={data.blocks.some(block => block.id === blockDraft.id) ? async id => { await window.desktop.careerDeleteCalendarBlock(id); await reload(); callCalendarChanged(); } : undefined}/>}
     {reminderDialog && <CallRemindersDialog initial={data.reminders} onClose={() => setReminderDialog(false)} onSave={async value => { await window.desktop.careerSaveCallReminderSettings(value); await reload(); callCalendarChanged(); }}/>}
     {settingsDialog === "menu" && <CallDialog title="Interview settings" subtitle="Choose what you want to manage." onClose={() => setSettingsDialog(undefined)}><div className="call-dialog-body call-settings-choices"><button type="button" aria-label="Prompt library" onClick={() => setSettingsDialog("prompts")}><BookOpen size={18}/><span><strong>Prompt library</strong><small>Templates, variables and default preparation prompt</small></span><ChevronRight size={16}/></button><button type="button" aria-label="Outcome rules" onClick={() => setSettingsDialog("rules")}><Settings2 size={18}/><span><strong>Outcome rules</strong><small>Awaiting feedback and automatic failure timing</small></span><ChevronRight size={16}/></button></div></CallDialog>}
     {settingsDialog === "prompts" && <CallPromptLibraryDialog initial={data.reminders} onClose={() => setSettingsDialog(undefined)} onSave={async value => { await window.desktop.careerSaveCallReminderSettings(value); await reload(); callCalendarChanged(); }}/>}

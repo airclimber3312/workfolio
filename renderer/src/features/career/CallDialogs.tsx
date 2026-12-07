@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, ClipboardPaste, Copy, FileText, Globe2, Plus, Trash2, X } from "lucide-react";
 import type { CareerProfile } from "../../../../shared/career";
 import { interviewStages, isPhoneInterview, type CareerCall, type CallCalendarPreferences } from "../../../../shared/careerCalls";
@@ -8,45 +7,12 @@ import { callOutcomeAtTime, callOutcomesAtTime, type CallOutcomeRules } from "..
 import { canAddUntimedStep, isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
 import { canScheduleNextRound, interviewJourneys, placeInterviewCall } from "../../../../shared/careerInterviewFlow";
 import { callTimeCandidates, callTimeLabel, callTimeToIso, callZoneLabel, zonedCallInput } from "../../../../shared/careerCallTime";
-import { commonProfileTimezones, otherProfileTimezones } from "../../../../shared/careerTimezones";
+import type { CalendarBlock } from "../../../../shared/careerCalendarBlocks";
+import { CallDialog, CallTimezoneOptions } from "./CallDialog";
+import { CalendarBlockForm } from "./CalendarBlockDialog";
 import { interviewClipboardValues, parseInterviewClipboard, type InterviewClipboardContext } from "../../../../shared/careerInterviewClipboard";
 
-export function CallTimezoneOptions({ exclude = [] }: { exclude?: string[] }) {
-  return <>
-    <optgroup label="Common timezones">{commonProfileTimezones.filter(([id]) => !exclude.includes(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</optgroup>
-    <optgroup label="All timezones">{otherProfileTimezones.filter(id => !exclude.includes(id)).map(id => <option key={id} value={id}>{id.replaceAll("_", " ")}</option>)}</optgroup>
-  </>;
-}
-
-export function CallDialog({ title, subtitle, children, onClose, busy = false, wide = false, actions }: {
-  title: string; subtitle?: string; children: ReactNode; onClose: () => void; busy?: boolean; wide?: boolean; actions?: ReactNode;
-}) {
-  const panel = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose), busyRef = useRef(busy);
-  closeRef.current = onClose; busyRef.current = busy;
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panel.current?.focus();
-    const keydown = (event: KeyboardEvent) => {
-      const dialogs = document.querySelectorAll(".call-dialog");
-      if (dialogs[dialogs.length - 1] !== panel.current) return;
-      if (event.key === "Escape" && !busyRef.current) { event.preventDefault(); closeRef.current(); }
-      if (event.key !== "Tab") return;
-      const elements = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]') || [])].filter(el => el.getClientRects().length);
-      const first = elements[0], last = elements.at(-1);
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel.current)) { event.preventDefault(); first?.focus(); }
-    };
-    document.addEventListener("keydown", keydown);
-    return () => { document.removeEventListener("keydown", keydown); previous?.focus(); };
-  }, []);
-  return createPortal(<div className="modal-backdrop call-dialog-backdrop">
-    <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={`call-dialog ${wide ? "call-dialog-wide" : ""}`}>
-      <header className="call-dialog-heading"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{actions}<button type="button" className="call-icon-button" aria-label="Close dialog" onClick={onClose} disabled={busy}><X size={18}/></button></header>
-      {children}
-    </div>
-  </div>, document.body);
-}
+export { CallDialog } from "./CallDialog";
 
 export function CallTimezoneDialog({ zones, labels, busy, error, onSave, onClose }: {
   zones: string[]; labels: Record<string, string>; busy: boolean; error: string; onSave: (value: CallCalendarPreferences) => void; onClose: () => void;
@@ -70,12 +36,13 @@ export function CallTimezoneDialog({ zones, labels, busy, error, onSave, onClose
   </CallDialog>;
 }
 
-export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onDelete, onAdd, relativeCall, onClose, onFlow, rounds = [] }: {
+export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onSaveBlock, onDelete, onAdd, relativeCall, onClose, onFlow, rounds = [] }: {
   initial: CareerCall; existing: boolean; profiles: CareerProfile[]; defaultZone: string;
   reminders: CallReminderSettings;
   outcomeRules: CallOutcomeRules;
   clipboardContext?: InterviewClipboardContext;
   onSave: (call: CareerCall) => Promise<void>; onDelete: (id: string) => Promise<void>;
+  onSaveBlock?: (block: CalendarBlock) => Promise<void>;
   onAdd: (call: CareerCall) => void; onClose: () => void;
   relativeCall?: CareerCall; onFlow?: () => void; rounds?: CareerCall[];
 }) {
@@ -100,6 +67,7 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
   const [time, setTime] = useState(() => zonedCallInput(initial.startsAt || new Date().toISOString(), initial.timezone || defaultZone));
   const [preferred, setPreferred] = useState(initial.startsAt);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [block, setBlock] = useState<CalendarBlock>();
   const [contextLoading, setContextLoading] = useState(!!initial.applicationId);
   const [resumeSource, setResumeSource] = useState(initial.resumeText ? "Saved interview text" : "");
   const [resumeTruncated, setResumeTruncated] = useState(false), [resumeCopied, setResumeCopied] = useState(false);
@@ -189,8 +157,24 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
     setBusy(true); setError("");
     try { await action(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  return <CallDialog title={relativeCall ? "Add call / step" : untimed ? existing ? "Step details" : "Add workflow step" : existing ? "Interview details" : "Schedule interview"} subtitle={untimed ? "Record a follow-up without a scheduled time." : draft.applicationId ? "Linked to this application." : "Plan a new interview or log a past call."} onClose={onClose} busy={busy} wide actions={!draft.applicationId && <button type="button" className="call-paste-button" disabled={busy} onClick={() => void pasteSheetRow()}><ClipboardPaste size={14}/>Paste sheet row</button>}>
-    <form className="call-editor-form" onSubmit={event => {
+  const startBlock = () => setBlock({
+    id: initial.id,
+    profileId: profiles.find(profile => profile.id === draft.profileId)?.id
+      || profiles.find(profile => profile.id === initial.profileId)?.id || profiles[0].id,
+    title: "",
+    startsAt: timedCall.startsAt,
+    duration: draft.duration >= 5 && draft.duration <= 1440 ? draft.duration : initial.duration,
+    timezone: zone,
+    repeat: "none",
+  });
+  return <CallDialog title={block ? "Block calendar time" : relativeCall ? "Add call / step" : untimed ? existing ? "Step details" : "Add workflow step" : existing ? "Interview details" : "Schedule interview"} subtitle={block ? undefined : untimed ? "Record a follow-up without a scheduled time." : draft.applicationId ? "Linked to this application." : "Plan a new interview or log a past call."} onClose={onClose} busy={busy} wide actions={<>
+    {onSaveBlock && <label className="call-block-toggle"><input type="checkbox" checked={!!block} disabled={busy} onChange={event => {
+      if (event.target.checked) startBlock();
+      else setBlock(undefined);
+    }}/>Block time</label>}
+    {!block && !draft.applicationId && <button type="button" className="call-paste-button" disabled={busy} onClick={() => void pasteSheetRow()}><ClipboardPaste size={14}/>Paste sheet row</button>}
+  </>}>
+    {block && onSaveBlock ? <CalendarBlockForm initial={block} profiles={profiles} onSave={onSaveBlock} onClose={onClose} busy={busy} setBusy={setBusy}/> : <form className="call-editor-form" onSubmit={event => {
       event.preventDefault();
       if (contextLoading) return;
       void perform(async () => {
@@ -252,6 +236,6 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
         <span/>
         <button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy || contextLoading || !!placementError || !untimed && !candidates.length} className="primary">{busy ? "Saving..." : untimed ? "Save step" : pastSchedule ? "Save past call" : "Save interview"}</button>
       </footer>
-    </form>
+    </form>}
   </CallDialog>;
 }
