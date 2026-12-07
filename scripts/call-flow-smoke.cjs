@@ -1,4 +1,4 @@
-// Verify call editor transitions against the real Electron calendar and database.
+// Verify call editor and history flows against the real Electron calendar and database.
 const { _electron: electron, expect } = require("@playwright/test");
 const fs = require("node:fs"), path = require("node:path");
 const { defaults } = require("../dist-electron/shared/schema.js");
@@ -59,6 +59,44 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     expect(calendar.blocks).toHaveLength(1);
     expect(calendar.blocks[0]).toMatchObject({ title: "Focus time", duration: 45, profileId: calendar.calls[0].profileId });
     console.log("PASS: a calendar slot can be saved as a block, and switching back restores the interview draft.");
+
+    await page.evaluate(async original => {
+      const day = 24 * 60 * 60 * 1000;
+      await window.desktop.careerSaveCall({
+        ...original, startsAt: new Date(Date.now() - 3 * day).toISOString(), outcome: "Passed", notes: "Initial screening notes",
+      });
+      await window.desktop.careerSaveCall({
+        ...original, id: crypto.randomUUID(), previousCallId: original.id, stage: "Technical",
+        startsAt: new Date(Date.now() + 7 * day).toISOString(), outcome: "Scheduled", notes: "Upcoming technical notes",
+      });
+      await window.desktop.careerSaveCall({ ...original, id: crypto.randomUUID(), company: "Other company" });
+      window.dispatchEvent(new Event("workfolio:calls-changed"));
+    }, calendar.calls[0]);
+    await page.getByRole("button", { name: "Call history", exact: true }).click();
+    const history = page.locator(".call-history");
+    const group = history.locator(".call-history-group").filter({ hasText: "Flow fixture" });
+    const otherGroup = history.locator(".call-history-group").filter({ hasText: "Other company" });
+    const search = page.getByRole("searchbox", { name: "Search interviews" });
+    const latest = page.getByRole("checkbox", { name: "Match latest step only" });
+    await expect(otherGroup).toBeVisible();
+    await search.fill("initial screening");
+    await expect(otherGroup).toHaveCount(0);
+    await expect(group.locator("summary")).toContainText("2 steps");
+    await latest.check();
+    await expect(group).toHaveCount(0);
+    await search.fill("upcoming technical");
+    await expect(group).toBeVisible();
+    await page.getByLabel("Filter interview type").selectOption("Intro");
+    await expect(group).toHaveCount(0);
+    await page.getByLabel("Filter interview type").selectOption("Technical");
+    await page.getByRole("button", { name: "Upcoming", exact: true }).click();
+    await group.locator("summary").click();
+    await expect(group.getByText("Initial screening notes")).toBeVisible();
+    await expect(group.getByText("Upcoming technical notes")).toBeVisible();
+    await expect(history.getByText("Select all (2)", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Past", exact: true }).click();
+    await expect(group).toHaveCount(0);
+    console.log("PASS: Call History can match the latest step and still display all steps of a matching interview.");
   } finally {
     await app.close();
   }

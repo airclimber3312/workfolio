@@ -49,6 +49,7 @@
 .call-toolbar h3 { font-size: 13px; flex: 1; margin: 0; font-weight: 600; white-space: nowrap; }
 .call-calendar-views { margin-left: auto; }
 .call-filters { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.call-latest-step-filter { flex-shrink: 0; font-size: 11px; white-space: nowrap; }
 .call-workspace .call-filters > select { width: 155px; max-width: 180px; flex: 0 1 155px; padding: 8px 26px 8px 9px; font-size: 11px; height: 34px; }
 .call-search { display: flex; align-items: center; min-width: 150px; flex: 1 1 200px; height: 34px; border: 1px solid var(--border); border-radius: 6px; padding: 0 9px; background: var(--input); color: var(--muted); gap: 7px; }
 .call-search:focus-within { border-color: var(--accent); }
