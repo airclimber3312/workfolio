@@ -1720,11 +1720,14 @@ it.each(["Paused","Retired","Archived"] as const)("rejects direct batch generati
 });
 
 
-it.each([2, 3])("caps concurrent jobs across %i parallel profile slots and reduces new starts after HTTP 429", async profileConcurrency => {
+it.each([2, 3])("caps concurrent jobs across %i parallel profile slots and reduces new starts after ten HTTP 429 responses", async profileConcurrency => {
   const f = fixture();
   const started: string[] = [];
   const finish = new Map<string, () => void>();
   const unlock = vi.fn();
+  let reachedNine = false;
+  let sendTenth!: () => void;
+  const beforeTenth = new Promise<void>(resolve => { sendTenth = resolve; });
   try {
     f.repo.saveConfig({ model: "", profileConcurrency, generationConcurrency: 2, lockSheetsDuringGeneration: true });
     const profiles = [f.profile, ...["Second", "Third"].map(name =>
@@ -1738,6 +1741,10 @@ it.each([2, 3])("caps concurrent jobs across %i parallel profile slots and reduc
       salary: async id => {
         started.push(id);
         if (id === profiles[0].id) {
+          for (let i = 0; i < 9; i++)
+            await expect(apiJson("https://example.com/test")).rejects.toThrow("HTTP 429");
+          reachedNine = true;
+          await beforeTenth;
           await expect(apiJson("https://example.com/test")).rejects.toThrow("HTTP 429");
         }
         if (id !== profiles[2].id) await new Promise<void>(resolve => finish.set(id, resolve));
@@ -1745,6 +1752,9 @@ it.each([2, 3])("caps concurrent jobs across %i parallel profile slots and reduc
       generate: async () => ({}), sync: async () => {},
     });
     f.handlers.get("career:batch:start")!("salary", profiles.map(p => p.id), jobs.map(j => j.id));
+    await vi.waitFor(() => expect(reachedNine).toBe(true));
+    expect(f.handlers.get("career:batch:snapshot")!(false).rateLimitWarning).toBe("");
+    sendTenth();
     await vi.waitFor(() => expect(finish.size).toBe(2));
     expect(started).toEqual(profiles.slice(0, 2).map(p => p.id));
     expect(f.handlers.get("career:batch:snapshot")!(false).rateLimitWarning).toContain("to 1");
@@ -1757,6 +1767,7 @@ it.each([2, 3])("caps concurrent jobs across %i parallel profile slots and reduc
     expect(unlock).toHaveBeenCalledTimes(3);
     expect(f.repo.config().profileConcurrency).toBe(profileConcurrency);
   } finally {
+    sendTenth();
     for (const resolve of finish.values()) resolve();
     f.close();
   }

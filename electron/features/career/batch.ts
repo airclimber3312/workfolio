@@ -2,7 +2,6 @@ import { ProfileConcurrency, profileRequestContext } from "./profileConcurrency"
 import { assertProfileWritable } from "../../../shared/careerReadiness";
 import {
   isCareerNotValid,
-  isRateLimitError,
   CareerNotValidError,
   generationControl,
   waitGenerationRetry,
@@ -443,6 +442,7 @@ export function registerCareerBatch(
       running,
       stopReason,
       rateLimitWarning: slots.warning,
+      rateLimitWarningId: slots.warningId,
     };
   });
   async function run() {
@@ -451,6 +451,10 @@ export function registerCareerBatch(
     cancelled = false;
     stopReason = "";
     controller = new AbortController();
+    const batch = slots.beginBatch();
+    await profileRequestContext.run(batch.rateLimited, () => runBatch(batch));
+  }
+  async function runBatch(batch: ReturnType<ProfileConcurrency["beginBatch"]>) {
     const touched = new Set<CareerBatchTask>();
     const syncedTasks = new Set<string>();
     const verifiedTasks = new Set<string>();
@@ -739,7 +743,7 @@ export function registerCareerBatch(
         drains.set(id, drain);
         activeTasks++;
         drain.active++;
-        void profileRequestContext.run(slots, () => generationControl.exit(drain.work)).catch(error => {
+        void profileRequestContext.run(batch.rateLimited, () => generationControl.exit(drain.work)).catch(error => {
           drain.failure = { cause: error };
         }).finally(() => { activeTasks--; drain.active--; pump(); });
       }
@@ -1002,7 +1006,6 @@ export function registerCareerBatch(
                 });
                 break;
               } catch (error) {
-                if (isRateLimitError(error)) slots.rateLimited((error as {retryAfterMs?: number}).retryAfterMs);
                 if (
                   cancelled ||
                   context.signal.aborted ||
@@ -1262,6 +1265,7 @@ export function registerCareerBatch(
         catch (error) { stopReason = (error as Error).message + ". Uncheck Protect Google Sheets during generation to retry unlocking."; }
       }
       for (const id of sheetUpdates.keys()) publishSheetUpdates(id);
+      batch.finish(cancelled);
       running = false;
       // Completed history stays visible, but must not republish over a later Sheet refresh.
       const stillActive = new Set(

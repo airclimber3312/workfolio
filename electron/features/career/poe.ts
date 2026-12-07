@@ -131,7 +131,7 @@ export async function apiJson(
   );
   if (response.status === 429) {
     const retryAfter = retryAfterMillis(response.headers.get("retry-after"));
-    profileRequestContext.getStore()?.rateLimited(retryAfter);
+    profileRequestContext.getStore()?.();
     options.onRateLimit?.(retryAfter);
   }
   if (

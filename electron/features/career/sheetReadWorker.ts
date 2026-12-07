@@ -26,7 +26,7 @@ void readSheetTab(workerData.sheet, workerData.tab, (url) =>
     0,
     {
       beforeAttempt,
-      onRateLimit: retryAfterMs => port.postMessage({ type: "rateLimit", retryAfterMs }),
+      onRateLimit: () => port.postMessage({ type: "rateLimit" }),
       maxRetries: 5,
       maxResponseBytes: 2000000,
       timeoutMs: 185000,

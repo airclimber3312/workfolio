@@ -810,6 +810,7 @@ export interface CareerBatchSnapshot {
   otherDateJobs?: CareerRuleJob[];
   stopReason?: string;
   rateLimitWarning?: string;
+  rateLimitWarningId?: number;
   updatedApplications?: CareerApplication[];
   sheets?: Record<string, NativeSheetSummary>;
   profiles: CareerProfile[];

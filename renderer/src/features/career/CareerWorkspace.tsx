@@ -2,7 +2,7 @@ import {BidProofPanel} from "./BidProofPanel";
 import { UrlCleanerPanel } from "./UrlCleanerPanel";
 import { RenderErrorBoundary } from "../../components/RenderErrorBoundary";
 import { workflowMissing, activeBatchProfiles, profileReadOnly } from "../../../../shared/careerReadiness";
-import { ChevronDown, GripVertical, TriangleAlert } from "lucide-react";
+import { ChevronDown, GripVertical, TriangleAlert, X } from "lucide-react";
 import {
   startTransition,
   useCallback,
@@ -52,6 +52,7 @@ export function CareerWorkspace({
 }) {
   const [snapshot, setSnapshot] = useState<CareerSnapshot>(),
     [batch, setBatch] = useState<CareerBatchSnapshot>(),
+    [dismissedRateLimitWarning, setDismissedRateLimitWarning] = useState<number | null>(null),
     [activityExpanded, setActivityExpanded] = useState(false),
     [current, setCurrent] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
@@ -494,7 +495,20 @@ export function CareerWorkspace({
           </button>
         ))}
       </nav>
-      {batch?.rateLimitWarning && <p className="warning-text" role="alert">{batch.rateLimitWarning}</p>}
+      {batch?.rateLimitWarning && dismissedRateLimitWarning !== (batch.rateLimitWarningId ?? 0) && (
+        <div className="alert warning-text">
+          <span role="alert">{batch.rateLimitWarning}</span>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Dismiss rate-limit notice"
+            title="Dismiss rate-limit notice"
+            onClick={() => setDismissedRateLimitWarning(batch.rateLimitWarningId ?? 0)}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <div
         className="career-sheet-surface"
         aria-busy={busy && busyView === viewKey}
