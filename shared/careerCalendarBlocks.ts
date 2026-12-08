@@ -80,8 +80,3 @@ export function calendarBlockOccurrences(blocks: readonly CalendarBlock[], start
   }
   return result.sort((a, b) => a.start - b.start);
 }
-
-export function calendarBlockConflict(blocks: readonly CalendarBlock[], profileId: string, startsAt: string, duration: number) {
-  const start = Date.parse(startsAt);
-  return calendarBlockOccurrences(blocks.filter(block => block.profileId === profileId), start, start + duration * 60000)[0];
-}

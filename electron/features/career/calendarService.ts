@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { WorkspaceDatabase } from "../../infrastructure/database";
 import { CareerRepository } from "./repository";
 import { callCalendarSchema, callCalendarPreferencesSchema, callSaveOptionsSchema, callSchema } from "../../../shared/careerCalls";
-import { calendarBlockConflict, calendarBlockSchema } from "../../../shared/careerCalendarBlocks";
+import { calendarBlockSchema } from "../../../shared/careerCalendarBlocks";
 import { callReminderSettingsSchema } from "../../../shared/careerCallReminders";
 import { interviewJobContext, interviewReminderPayload } from "./reminderData";
 import { applyCallOutcomeRules, callOutcomeAtTime, callOutcomeRulesSchema, passPreviousCallRounds } from "../../../shared/careerCallOutcomes";
@@ -137,11 +137,6 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
       call.profileId = guest.id; call.profileName = guest.name;
     } else delete call.profileName;
     call.outcome = callOutcomeAtTime(call);
-    if (call.outcome === "Scheduled" && (existing?.outcome !== "Scheduled" || existing.profileId !== call.profileId ||
-        Date.parse(existing.startsAt) !== Date.parse(call.startsAt) || existing.duration !== call.duration)) {
-      const conflict = calendarBlockConflict(data.blocks, call.profileId, call.startsAt, call.duration);
-      if (conflict) throw new Error(`This interview overlaps the calendar block “${conflict.block.title}”. Choose another time.`);
-    }
     if (call.outcome !== "Failed") delete call.autoFailed;
     if (call.applicationId && (!call.jobDescription || !call.jobUrl)) {
       try {

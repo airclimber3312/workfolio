@@ -37,7 +37,7 @@ it("expands selected weekdays in alternating weeks from the series start", () =>
   expect(calendarBlockSchema.safeParse({ ...block, repeatDays: [] }).success).toBe(false);
 });
 
-it("blocks new and moved interviews for the owning profile and backs up the block series", () => {
+it("saves new and rescheduled interviews during calendar blocks and backs up the block series", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "calendar-blocks-")), db = new WorkspaceDatabase(root);
   const repo = new CareerRepository(db), handlers = new Map<string, (...args: any[]) => any>();
   try {
@@ -50,14 +50,19 @@ it("blocks new and moved interviews for the owning profile and backs up the bloc
     const block = { id: randomUUID(), profileId: profiles[0].id, title: "Company call", startsAt: at(0), duration: 60, repeat: "weekly", timezone: "UTC" };
     saveBlock(block);
     const call = { id: randomUUID(), profileId: profiles[0].id, company: "Example", stage: "HR", duration: 30, outcome: "Scheduled" };
-    expect(() => saveCall({ ...call, startsAt: at(-15) })).toThrow("Company call");
-    expect(() => saveCall({ ...call, startsAt: at(7 * 1440 + 5) })).toThrow("Company call");
+    saveCall({ ...call, startsAt: at(-15) });
+    const recurringCall = { ...call, id: randomUUID(), startsAt: at(7 * 1440 + 5) };
+    saveCall(recurringCall);
     saveCall({ ...call, startsAt: at(60) });
-    expect(() => saveCall({ ...call, startsAt: at(20) })).toThrow("Company call");
+    saveCall({ ...call, startsAt: at(20) });
     saveCall({ ...call, id: randomUUID(), profileId: profiles[1].id, startsAt: at(20) });
     saveCall({ ...call, id: randomUUID(), startsAt: at(20), outcome: "Cancelled" });
     const backup = calendarBackup(db);
     expect(backup.blocks).toEqual([block]);
+    expect(backup.calls).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: call.id, startsAt: at(20), outcome: "Scheduled" }),
+      expect.objectContaining(recurringCall),
+    ]));
     handlers.get("career:calls:block:delete")!(block.id);
     expect(calendarBackup(db).blocks).toEqual([]);
     restoreCallCalendar(db, backup);
