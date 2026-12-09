@@ -29,9 +29,16 @@ import {
 import { isHttpsJobLink } from "../../../../shared/careerRules";
 import { displayDate, profileToday } from "../../../../shared/careerWorkbook";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
+import { generationSteps, generationStepStatus, type GenerationStep } from "../../../../shared/careerGeneration";
 import { importResultMessage } from "../../../../shared/careerImport";
 import type { Perform } from "./SheetSetup";
 const JOBS_PER_PAGE = 20;
+const generationStepLabels = { salary: "Salary", tailor: "Resume & cover letter" };
+const hasGenerationIssue = (job: CareerApplication, tasks: ReadonlyMap<string, CareerBatchTask>) =>
+  generationSteps.some(step => {
+    const status = generationStepStatus(job, step, tasks.get(job.id + ":" + step));
+    return status === "Failed" || status === "Missing";
+  });
 export function SheetJobs({
   profiles,
   visible: workspaceVisible = true,
@@ -180,6 +187,16 @@ export function SheetJobs({
     searchResult?.key.startsWith(searchScope) ? searchResult : undefined;
   const activeSearch = searchAcrossDates ? currentSearch : undefined;
   const liveJobs=useMemo(()=>new Map(applications.map(job=>[job.id,job])),[applications]);
+  const generationTasks = useMemo(() => {
+    const latest = new Map<string, CareerBatchTask>();
+    for (const task of tasks) {
+      if (task.action === "salary" || task.action === "tailor")
+        latest.set(task.applicationId + ":" + task.action, task);
+    }
+    return latest;
+  }, [tasks]);
+  const statusFor = (job: CareerApplication, step: GenerationStep) =>
+    generationStepStatus(job, step, generationTasks.get(job.id + ":" + step));
   const search=useDebouncedValue(query);
   const rows=useMemo(()=>{
     const scope=new Set(searchScope.trim().split("|"));
@@ -190,9 +207,9 @@ export function SheetJobs({
     }):applications;
     return searched.filter(job=>scope.has(job.profileId)&&
       (activeSearch||job.date===date)&&
-      (!onlyFailed||job.processingStatus==="Failed"||failed.has(job.id))&&
+      (!onlyFailed || failed.has(job.id) || hasGenerationIssue(job, generationTasks)) &&
       (searchAcrossDates||matchesSearch(search,[job.title,job.company,job.stack,job.url])));
-  },[applications,activeSearch,date,liveJobs,onlyFailed,search,searchAcrossDates,searchScope,tasks]);
+  },[applications,activeSearch,date,generationTasks,liveJobs,onlyFailed,search,searchAcrossDates,searchScope,tasks]);
   useEffect(()=>{
     if(!searchAcrossDates){setPage(0);setSelected(previous=>previous.length?[]:previous);}
   },[search,searchAcrossDates]);
@@ -364,7 +381,7 @@ export function SheetJobs({
                 (t) => t.state === "Error" && t.applicationId === id,
               ) ||
               applications.some(
-                (a) => a.id === id && a.processingStatus === "Failed",
+                (a) => a.id === id && hasGenerationIssue(a, generationTasks),
               ),
           )
         : selection;
@@ -498,6 +515,12 @@ export function SheetJobs({
     });
   return (
     <>
+      {tasks.filter(task => task.action === "workflow" && task.state === "Error" &&
+        allIds.includes(task.profileId) && (!task.workflowScope?.date || task.workflowScope.date === date)).map(task => (
+        <p key={task.id} className="warning-text" role="alert">
+          {profiles.find(profile => profile.id === task.profileId)?.label} · Last complete workflow · {task.error}
+        </p>
+      ))}
       {!!importErrors.length && (
         <section className="card" role="alert">
           <h3>Some profile sheets could not receive links</h3>
@@ -686,7 +709,7 @@ export function SheetJobs({
                       (t) => t.state === "Error" && t.applicationId === id,
                     ) ||
                     applications.some(
-                      (a) => a.id === id && a.processingStatus === "Failed",
+                      (a) => a.id === id && hasGenerationIssue(a, generationTasks),
                     ),
                 )
               }
@@ -893,7 +916,7 @@ export function SheetJobs({
                   setPage(0);
                 }}
               />
-              <span>Failed jobs only</span>
+              <span>Failed or missing results only</span>
             </label>
           </div>
         </div>
@@ -1270,20 +1293,26 @@ export function SheetJobs({
                           {a.comment || "\u2014"}
                         </td>
                         <td>
-                          <span
-                            className={
-                              "native-generation " +
-                              a.processingStatus
-                                .toLowerCase()
-                                .replace(/\s+/g, "-")
-                            }
-                          >
-                            {a.processingStatus}
-                          </span>
+                          <div className="job-generation-status">
+                            {generationSteps.map(step => {
+                              const status = statusFor(a, step);
+                              const task = generationTasks.get(a.id + ":" + step);
+                              const detail = status === "Failed" || status === "Cancelled" ? task?.error :
+                                status === "In progress" ? task?.stage : undefined;
+                              return (
+                                <div key={step} className="job-generation-step">
+                                  <span>{generationStepLabels[step]}</span>
+                                  <span className={"native-generation " + status.toLowerCase().replace(/\s+/g, "-")}>{status}</span>
+                                  {detail && <small className={status === "Failed" ? "warning-text" : "muted"}>{detail}</small>}
+                                </div>
+                              );
+                            })}
+                          </div>
                           {tasks
                             .filter(
                               (t) =>
                                 t.applicationId === a.id &&
+                                t.action !== "salary" && t.action !== "tailor" &&
                                 [
                                   "Queued",
                                   "Running",
@@ -1293,16 +1322,12 @@ export function SheetJobs({
                             )
                             .map((t) => (
                               <small key={t.id} role="status">
-                                {t.action === "salary"
-                                  ? "Salary"
-                                  : t.action === "tailor"
-                                    ? "Resume & cover"
-                                    : t.action === "ats" ? "ATS" : t.action}
+                                {t.action === "ats" ? "ATS" : t.action}
                                 : {t.stage || t.state}
                                 {t.error ? " - " + t.error : ""}
                               </small>
                             ))}
-                          {a.error && (
+                          {a.error && !generationSteps.some(step => generationTasks.get(a.id + ":" + step)?.error === a.error && statusFor(a, step) !== "Not Valid") && (
                             <small role="status" className="warning-text">
                               {a.error}
                             </small>

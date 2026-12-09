@@ -32,6 +32,8 @@ import {
 import { CareerSheetIdentityError } from "../../electron/features/career/nativeSheets";
 import { birthdayForSheet } from "../../shared/careerIdentity";
 afterEach(() => vi.unstubAllGlobals());
+const salaryResult = { salaryText: "120k" };
+const documentLinks = { resumeUrl: "https://example.com/resume", coverUrl: "https://example.com/cover" };
 function fixture(count = 1) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-outcomes-"));
   const db = new WorkspaceDatabase(root);
@@ -231,6 +233,7 @@ it("never retries Not Valid, cancels its parallel task, retries Failed, and remo
         throw new CareerNotValidError("Not eligible for this profile");
       if (id === f.apps[2].id && attempts.get(id) === 1)
         throw new CareerModelOutputError("Temporary model failure");
+      f.repo.saveApplication({ ...f.repo.application(_p, id), ...documentLinks });
       return {};
     });
     const salary = vi.fn(
@@ -243,6 +246,7 @@ it("never retries Not Valid, cancels its parallel task, retries Failed, and remo
                 once: true,
               });
           });
+        f.repo.saveApplication({ ...f.repo.application(_p, id), ...salaryResult });
       },
     );
     const removed: string[] = [];
@@ -315,6 +319,7 @@ it("uses Pending only for queued jobs and Processing for active jobs, then coale
           processingStatus: app.processingStatus,
         });
     });
+    for (const app of f.apps) f.repo.saveApplication({ ...app, ...documentLinks });
     registerCareerBatch(
       (k, fn) => f.handlers.set(k, fn),
       f.repo,
@@ -323,7 +328,10 @@ it("uses Pending only for queued jobs and Processing for active jobs, then coale
         unlocked: () => {},
         locked: async (_id, fn) => fn(),
         generate: async () => ({}),
-        salary: async () => gate,
+        salary: async (id, key) => {
+          await gate;
+          f.repo.saveApplication({ ...f.repo.application(id, key), ...salaryResult });
+        },
         sync: async () => {},
         generationStatuses: statuses,
       },
@@ -431,8 +439,9 @@ it("skips already invalid jobs and resets the job-wide invalid latch when either
   const f = fixture();
   let invalid = true;
   try {
-    const salary = vi.fn(async () => {
+    const salary = vi.fn(async (id: string, key: string) => {
       if (invalid) throw new CareerNotValidError("EUR-only posting");
+      f.repo.saveApplication({ ...f.repo.application(id, key), ...salaryResult });
     });
     const batch = registerCareerBatch(
       (name, fn) => f.handlers.set(name, fn),
@@ -483,9 +492,9 @@ it("skips already invalid jobs and resets the job-wide invalid latch when either
       [f.apps[0].id],
     );
     await vi.waitFor(() => expect(batch.running()).toBe(false));
-    expect(
-      f.repo.application(f.profile.id, f.apps[0].id).processingStatus,
-    ).toBe("Done");
+    expect(f.repo.application(f.profile.id, f.apps[0].id)).toMatchObject({
+      processingStatus: "Ready", ...salaryResult,
+    });
   } finally {
     f.close();
   }
@@ -769,8 +778,13 @@ it("isolates a status row identity conflict while parallel salary and document j
           .map((app) => app.id),
       );
     });
-    const salary = vi.fn(async () => {}),
-      generate = vi.fn(async () => ({}));
+    const salary = vi.fn(async (id: string, key: string) => {
+        f.repo.saveApplication({ ...f.repo.application(id, key), ...salaryResult });
+      }),
+      generate = vi.fn(async (id: string, key: string) => {
+        f.repo.saveApplication({ ...f.repo.application(id, key), ...documentLinks });
+        return {};
+      });
     const batch = registerCareerBatch(
       (k, fn) => f.handlers.set(k, fn),
       f.repo,
@@ -924,6 +938,7 @@ it("syncs results once per profile and generation kind while other groups keep r
     );
     const other = f.repo.saveApplication({
       ...f.apps[0],
+      ...documentLinks,
       id: randomUUID(),
       profileId: second.id,
     });
@@ -960,7 +975,7 @@ it("syncs results once per profile and generation kind while other groups keep r
           await covers;
           f.repo.saveApplication({
             ...f.repo.application(id, key),
-            resumeUrl: "https://example.com/resume",
+            ...documentLinks,
           });
           return {};
         },
@@ -1022,7 +1037,10 @@ it("flushes completed results after cancellation without waiting for unstarted j
         generate: async () => ({}),
         salary: async (_id, key, signal) => {
           started++;
-          if (key === f.apps[0].id) return;
+          if (key === f.apps[0].id) {
+            f.repo.saveApplication({ ...f.repo.application(_id, key), ...salaryResult, ...documentLinks });
+            return;
+          }
           await new Promise<void>((_, reject) =>
             signal!.addEventListener("abort", () => reject(signal!.reason), {
               once: true,
@@ -1070,11 +1088,15 @@ it("cleans newly Not Valid workflow rows after both result groups and final read
         locked: async (_id, fn) => fn(),
         sync: async () => {},
         syncDate: async () => {},
-        salary: async (_id, key) => {
+        salary: async (id, key) => {
           if (key === rejected.id)
             throw new CareerNotValidError("Wrong currency");
+          f.repo.saveApplication({ ...f.repo.application(id, key), ...salaryResult });
         },
-        generate: async () => ({}),
+        generate: async (id, key) => {
+          f.repo.saveApplication({ ...f.repo.application(id, key), ...documentLinks });
+          return {};
+        },
         generationResults: async (_id, kind) => {
           events.push("results:" + kind);
         },
@@ -1171,10 +1193,11 @@ it.each(["salary", "tailor", "workflow"])(
     const f = fixture(2);
     try {
       const counts = { salary: 0, tailor: 0 };
-      const work = (action: "salary" | "tailor") => async () => {
+      const work = (action: "salary" | "tailor") => async (id: string, key: string) => {
         counts[action]++;
         if (counts[action] <= 4)
           throw Object.assign(new Error("HTTP 502"), { status: 502 });
+        f.repo.saveApplication({ ...f.repo.application(id, key), ...(action === "salary" ? salaryResult : documentLinks) });
         return {};
       };
       registerCareerBatch(
@@ -1202,7 +1225,7 @@ it.each(["salary", "tailor", "workflow"])(
       expect(counts.tailor).toBe(kind === "salary" ? 0 : 5);
       expect(
         f.repo.application(f.profile.id, f.apps[0].id).processingStatus,
-      ).toBe("Done");
+      ).toBe(kind === "workflow" ? "Done" : "Ready");
       expect(
         f.repo.application(f.profile.id, f.apps[1].id).processingStatus,
       ).toBe("Ready");
@@ -1324,9 +1347,12 @@ it("aggressive workflow retains a successful salary while repeating only failed 
   vi.useFakeTimers();
   const f = fixture();
   try {
-    const salary = vi.fn(async () => {});
-    const generate = vi.fn(async () => {
+    const salary = vi.fn(async (id: string, key: string) => {
+      f.repo.saveApplication({ ...f.repo.application(id, key), ...salaryResult });
+    });
+    const generate = vi.fn(async (id: string, key: string) => {
       if (generate.mock.calls.length <= 4) throw new CareerModelOutputError();
+      f.repo.saveApplication({ ...f.repo.application(id, key), ...documentLinks });
       return {};
     });
     registerCareerBatch(
@@ -1882,8 +1908,15 @@ it.each([
       },
       releaseProtection: async id => { events.push("unlock:" + id); held.delete(id); },
       sync: async id => { events.push("sync:" + id); failStartup(id, "refresh"); },
-      salary: async id => { events.push("salary:" + id); },
-      generate: async id => { events.push("documents:" + id); return {}; },
+      salary: async (id, key) => {
+        events.push("salary:" + id);
+        f.repo.saveApplication({ ...f.repo.application(id, key), ...salaryResult });
+      },
+      generate: async (id, key) => {
+        events.push("documents:" + id);
+        f.repo.saveApplication({ ...f.repo.application(id, key), ...documentLinks });
+        return {};
+      },
       generationResults: async id => { events.push("results:" + id); },
       reconcile: async id => { events.push("verify:" + id); },
     });

@@ -787,6 +787,7 @@ export interface CareerAPI {
   careerOpenUrl(url: string): Promise<void>;
 }
 export interface CareerBatchTask {
+  awaitingResultSync?: boolean;
   fillDocumentContents?: boolean;
   evaluateAts?: boolean;
   aggressive?: boolean;

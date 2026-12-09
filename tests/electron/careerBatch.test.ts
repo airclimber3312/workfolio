@@ -25,6 +25,8 @@ import { CareerRepository } from "../../electron/features/career/repository";
 import { registerCareerBatch } from "../../electron/features/career/batch";
 import { normalizeCareerResponse } from "../../electron/features/career/poe";
 import { renderDocument } from "../../electron/features/career/documents";
+import { generationStepStatus } from "../../shared/careerGeneration";
+const documentLinks = { resumeUrl: "https://example.com/resume", coverUrl: "https://example.com/cover" };
 const profile = () =>
   profileSchema.parse({
     id: randomUUID(),
@@ -41,7 +43,11 @@ it.each([
     const p = repo.saveProfile(profile());
     const app = repo.saveApplication({ ...job(p.id), salaryText: "120k", resumeUrl: complete ? "https://example.com/resume" : "", coverUrl: complete ? "https://example.com/cover" : "" });
     let generated = complete;
-    const generate = vi.fn(async () => { generated = true; return {}; });
+    const generate = vi.fn(async () => {
+      repo.saveApplication({ ...repo.application(p.id, app.id), ...documentLinks });
+      generated = true;
+      return {};
+    });
     const contents = vi.fn(async (id: string, keys: string[]) => { expect(id).toBe(p.id); expect(keys).toEqual([app.id]); expect(generated).toBe(true); });
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, { unlocked: () => {}, locked: async (_, fn) => fn(), generate, salary: async () => {}, sync: async () => {}, fillDocumentContents: contents,
       generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); } });
@@ -63,6 +69,45 @@ const job = (p: string, i = 0) =>
     createdAt: i + 1,
     updatedAt: 1,
   });
+it("flags an incomplete workflow and retries only the missing generation step", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-missing-result-"));
+  const db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db, { seal: s => s, open: s => s });
+  const handlers = new Map<string, Function>();
+  try {
+    const p = repo.saveProfile(profile());
+    const app = repo.saveApplication({ ...job(p.id), ...documentLinks, processingStatus: "Done" });
+    let saveSalary = false;
+    const salary = vi.fn(async (_id, key) => {
+      if (saveSalary) repo.saveApplication({ ...repo.application(p.id, key), salaryText: "120k" });
+    });
+    const generate = vi.fn(async () => ({}));
+    const batch = registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
+      unlocked: () => {}, locked: async (_, fn) => fn(), salary, generate, sync: async () => {},
+    });
+    const start = handlers.get("career:batch:start")!;
+    const snapshot = handlers.get("career:batch:snapshot")!;
+    expect(generationStepStatus(app, "salary")).toBe("Missing");
+    start("workflow", [p.id], undefined, { date: app.date, onlyMissingOrFailed: true });
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(snapshot().tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "workflow", state: "Error", stage: "Workflow incomplete" }),
+    ]));
+    const saved = repo.application(p.id, app.id);
+    expect(saved.processingStatus).toBe("Failed");
+    expect(generationStepStatus(saved, "tailor")).toBe("Done");
+    expect(generationStepStatus(saved, "salary", snapshot().tasks.find((t: any) => t.action === "salary"))).toBe("Missing");
+    saveSalary = true;
+    start("retry", [p.id], [app.id]);
+    await vi.waitFor(() => expect(batch.running()).toBe(false));
+    expect(salary).toHaveBeenCalledTimes(2);
+    expect(generate).not.toHaveBeenCalled();
+    expect(repo.application(p.id, app.id).processingStatus).toBe("Done");
+  } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 it("notifies once per profile when clipboard links start being added", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "career-link-import-notification-"));
   const db = new WorkspaceDatabase(root);
@@ -175,7 +220,13 @@ it.each([
     });
     registerCareerBatch((key, fn) => handlers.set(key, fn), repo, () => null as any, {
       unlocked: () => {}, locked: async (_, fn) => fn(), protectGeneration: protect, releaseProtection: release,
-      generate: async (_id, key) => { generated.add(key); return {}; }, salary: async () => {}, sync: async () => {},
+      generate: async (id, key) => {
+        repo.saveApplication({ ...repo.application(id, key), ...documentLinks });
+        generated.add(key);
+        return {};
+      },
+      salary: async (id, key) => { repo.saveApplication({ ...repo.application(id, key), salaryText: "120k" }); },
+      sync: async () => {},
       fillDocumentContents: contents, reconcile: async () => { expect(held).toBe(enabled); },
       generationResults: async (id, _kind, _keys, contentKeys) => { if (contentKeys?.length) await contents(id, contentKeys); },
     });
@@ -229,7 +280,11 @@ it("waits for Processing on the sheet before generating and combines content wit
   let sheetStatus = "";
   try {
     const p = repo.saveProfile(profile()), app = repo.saveApplication(job(p.id));
-    const generate = vi.fn(async () => { expect(sheetStatus).toBe("Processing"); return {}; });
+    const generate = vi.fn(async () => {
+      expect(sheetStatus).toBe("Processing");
+      repo.saveApplication({ ...repo.application(p.id, app.id), ...documentLinks });
+      return {};
+    });
     const contents = vi.fn(async () => {});
     const results = vi.fn(async (_id: string, kind: string, keys: string[], contentKeys?: string[]) => {
       expect(kind).toBe("tailor"); expect(keys).toEqual([app.id]); expect(contentKeys).toEqual([app.id]);
@@ -245,7 +300,7 @@ it("waits for Processing on the sheet before generating and combines content wit
     finish();
     await vi.waitFor(() => expect(handlers.get("career:batch:snapshot")!().running).toBe(false));
     expect(generate).toHaveBeenCalledTimes(1); expect(results).toHaveBeenCalledTimes(1);
-    expect(contents).not.toHaveBeenCalled(); expect(sheetStatus).toBe("Done");
+    expect(contents).not.toHaveBeenCalled(); expect(sheetStatus).toBe("Ready");
   } finally { finish(); db.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 it.each([false, true])("leaves completed jobs' generation status and last run untouched when adding links (whole-date scope: %s)", async wholeDate => {
@@ -416,8 +471,11 @@ it("pastes once into selected profiles with unique identities, preserves duplica
     const p = repo.saveProfile(profile()),
       q = repo.saveProfile(profile()),
       untouched = repo.saveProfile(profile());
-    const salary = vi.fn(async () => {}),
-      generate = vi.fn(async () => ({})),
+    const salary = vi.fn(async (id: string, key: string) => { repo.saveApplication({ ...repo.application(id, key), salaryText: "120k" }); }),
+      generate = vi.fn(async (id: string, key: string) => {
+        repo.saveApplication({ ...repo.application(id, key), ...documentLinks });
+        return {};
+      }),
       sync = vi.fn(async () => {});
     registerCareerBatch(
       (key, fn) => handlers.set(key, fn),

@@ -350,6 +350,20 @@
   color: #247049;
   background: #e8f7ed;
 }
+.job-generation-status {
+  display: grid;
+  gap: 3px;
+  min-width: 180px;
+}
+.job-generation-step {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 6px;
+}
+.job-generation-step small { grid-column: 1 / -1; }
+.job-generation-step .missing,
+.job-generation-step .in-progress { color: var(--warning); }
 .native-empty {
   padding: 40px;
   text-align: center;

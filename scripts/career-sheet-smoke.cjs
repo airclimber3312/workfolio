@@ -2833,7 +2833,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.getByRole("checkbox", {name: "Aggressive mode", exact: true}).check();
     await page.getByRole("checkbox", {name: "Remove Not Valid jobs", exact: true}).uncheck();
     await page.getByRole("checkbox", {name: "Generate only empty / failed results", exact: true}).check();
-    await page.getByRole("checkbox", {name: "Failed jobs only", exact: true}).check();
+    await page.getByRole("checkbox", {name: "Failed or missing results only", exact: true}).check();
     await page.getByRole("checkbox", {name: "Search across all dates", exact: true}).check();
     await expect.poll(() => page.evaluate(() => window.desktop.careerReadJobPreferences())).toEqual({aggressive:true, removeNotValid:false, onlyMissingOrFailed:true, onlyFailed:true, searchAcrossDates:true});
     await page.getByRole("button", {name: "Open profile Beta", exact: true}).click();
@@ -2846,7 +2846,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.getByRole("checkbox", {name: "Aggressive mode", exact: true})).toBeChecked();
     await expect(page.getByRole("checkbox", {name: "Remove Not Valid jobs", exact: true})).not.toBeChecked();
     await expect(page.getByRole("checkbox", {name: "Generate only empty / failed results", exact: true})).toBeChecked();
-    await expect(page.getByRole("checkbox", {name: "Failed jobs only", exact: true})).toBeChecked();
+    await expect(page.getByRole("checkbox", {name: "Failed or missing results only", exact: true})).toBeChecked();
     await expect(page.getByRole("checkbox", {name: "Search across all dates", exact: true})).toBeChecked();
     await page.getByRole("navigation").getByRole("button", {name: "Settings", exact: true}).click();
     await page.getByRole("navigation", {name: "Settings sections"}).getByRole("button", {name: "AI", exact: true}).click();
@@ -2896,7 +2896,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.getByRole("navigation", {name:"Google Sheet profile sections"}).getByRole("button", {name:"Links",exact:true}).click();
     const autoAfterCopy=page.getByRole("checkbox",{name:"Run complete workflow for this date after clipboard copying",exact:true});
     if(await autoAfterCopy.isChecked()) await autoAfterCopy.uncheck();
-    for(const name of ["Search across all dates","Failed jobs only"]) {
+    for(const name of ["Search across all dates","Failed or missing results only"]) {
       const checkbox=page.getByRole("checkbox",{name,exact:true});
       if(await checkbox.isChecked()) await checkbox.uncheck();
     }
@@ -2995,7 +2995,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
       return {alpha,beta};
     });
     await page.getByRole("checkbox",{name:"Select all profiles",exact:true}).check();
-    for(const name of ["Search across all dates","Failed jobs only"]){const item=page.getByRole("checkbox",{name,exact:true});if(await item.isChecked())await item.uncheck();}
+    for(const name of ["Search across all dates","Failed or missing results only"]){const item=page.getByRole("checkbox",{name,exact:true});if(await item.isChecked())await item.uncheck();}
     await page.getByLabel("Batch date",{exact:true}).fill("2026-10-24");
     await page.getByRole("button",{name:"Refresh selected date",exact:true}).click();
     await page.getByRole("textbox",{name:"Search Google Sheet jobs",exact:true}).fill("scope-");
@@ -3046,7 +3046,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(page.locator('.native-job-table a[href="https://example.com/scope-alpha"]')).toBeVisible();
     await expect(page.locator('.native-job-table a[href="https://example.com/scope-beta"]')).toHaveCount(0);
     await page.getByRole("checkbox",{name:"Select profile Beta bids",exact:true}).uncheck();
-    for(const name of ["Search across all dates","Failed jobs only"]){const item=page.getByRole("checkbox",{name,exact:true});if(await item.isChecked())await item.uncheck();}
+    for(const name of ["Search across all dates","Failed or missing results only"]){const item=page.getByRole("checkbox",{name,exact:true});if(await item.isChecked())await item.uncheck();}
     await page.getByLabel("Batch date",{exact:true}).fill("2026-10-24");
     await page.getByRole("button",{name:"Refresh selected date",exact:true}).click();
     await page.getByRole("textbox",{name:"Search Google Sheet jobs",exact:true}).fill("scope-");

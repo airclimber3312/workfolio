@@ -19,6 +19,7 @@ import type {
   CareerRuleJob,
 } from "../../../shared/career";
 import { jobRuleReasons, normalizedJobUrl } from "../../../shared/careerRules";
+import { generationSteps, generationStepStatus, hasGenerationResult, type GenerationStep } from "../../../shared/careerGeneration";
 import { profileToday } from "../../../shared/careerWorkbook";
 import { CareerRepository } from "./repository";
 import { parseTsv, importLogRows } from "./tabular";
@@ -104,7 +105,7 @@ export function registerCareerBatch(
   const needsGeneration = (
     id: string,
     app: CareerApplication,
-    kind: "salary" | "tailor",
+    kind: GenerationStep,
   ) => {
     if (app.processingStatus === "Not Valid") return false;
     const previous = [...tasks].reverse().find(
@@ -113,18 +114,8 @@ export function registerCareerBatch(
           task.applicationId === app.id &&
           task.action === kind,
       );
-    const blankResult = (value: string) =>
-      /^(?:[?\s-]*|n\/?a|null|undefined)$/i.test(value.trim());
-    const missing =
-      kind === "salary"
-        ? !(
-            app.salaryMin > 0 ||
-            app.salaryMax > 0 ||
-            !blankResult(app.salaryText)
-          )
-        : blankResult(app.resumeUrl) || blankResult(app.coverUrl);
     return (
-      missing ||
+      !hasGenerationResult(app, kind) ||
       previous?.state === "Error" ||
       (app.processingStatus === "Failed" && previous?.state !== "Done")
     );
@@ -160,8 +151,9 @@ export function registerCareerBatch(
       : [t],
   );
   for (const task of tasks)
-    if (task.state === "Running" || task.state === "Queued") {
+    if (task.state === "Running" || task.state === "Queued" || task.awaitingResultSync) {
       task.state = "Error";
+      task.awaitingResultSync = undefined;
       task.error =
         "Interrupted by app shutdown. Select Retry failed to continue.";
       task.stage = "Interrupted";
@@ -338,11 +330,20 @@ export function registerCareerBatch(
         const terminal =
           app.processingStatus === "Not Valid" ||
           prior?.processingStatus === "Not Valid";
-        const outcome = terminal ? "Not Valid" : state;
+        const awaitingSync = state === "Done" && group.some(task => task.awaitingResultSync);
+        const missing = state === "Done" && !awaitingSync
+          ? group.find(task => (task.action === "salary" || task.action === "tailor") && !hasGenerationResult(app, task.action))
+          : undefined;
+        const outcome = terminal ? "Not Valid" :
+          awaitingSync ? "Processing" :
+          missing ? "Failed" :
+          state === "Done" && !generationSteps.every(step => hasGenerationResult(app, step)) ? "Ready" : state;
         const error = terminal
           ? (prior?.processingStatus === "Not Valid"
               ? prior.error
               : app.error) || reason
+          : missing?.action === "salary" ? "No salary result was saved."
+          : missing ? "The resume or cover letter link is missing."
           : reason;
         if (
           published.get(key) === outcome + error &&
@@ -459,7 +460,7 @@ export function registerCareerBatch(
     const syncedTasks = new Set<string>();
     const verifiedTasks = new Set<string>();
     // Keep successfully prepared workflow scopes independently of mutable task states.
-    const preparedWorkflows = new Map<string, CareerBatchTask>();
+    const preparedWorkflows = new Map<string, { task: CareerBatchTask; applicationIds: Set<string> }>();
     const sheetUpdates = new Map<string, Map<SheetResultKind, Set<string>>>();
     const recordSheetUpdates = (id: string, updates: BatchSheetUpdates) => {
       const pending = sheetUpdates.get(id) ?? new Map<SheetResultKind, Set<string>>();
@@ -566,7 +567,10 @@ export function registerCareerBatch(
           }
         }
       } finally {
-        for (const t of completed) syncedTasks.add(kind + ":" + t.id);
+        for (const t of completed) {
+          syncedTasks.add(kind + ":" + t.id);
+          if (kind !== "contents") t.awaitingResultSync = undefined;
+        }
         syncingGroups.delete(key);
         persist();
         await flushStatuses(id);
@@ -592,9 +596,9 @@ export function registerCareerBatch(
     };
     const failedCleanup = new Set<string>();
     const cleanupWorkflows = async (final: boolean, profileId?: string) => {
-      for (const workflow of preparedWorkflows.values()) {
+      for (const {task: workflow, applicationIds} of preparedWorkflows.values()) {
         if (profileId && workflow.profileId !== profileId) continue;
-        if (["Done", "Cancelled"].includes(workflow.state)) continue;
+        if (["Done", "Cancelled", "Error"].includes(workflow.state)) continue;
         if (failedCleanup.has(workflow.profileId)) continue;
         if (cancelled) {
           workflow.state = "Cancelled";
@@ -602,16 +606,34 @@ export function registerCareerBatch(
           persist();
           continue;
         }
-        if (!ops.remove || workflow.removeNotValid === false) {
+        const complete = (stage: string) => {
           workflow.state = final ? "Done" : "Running";
-          workflow.stage =
+          workflow.stage = stage;
+          if (!final) return;
+          const live = applicationsFor(workflow.profileId, true, workflow.workflowScope?.date)
+            .filter(app => applicationIds.has(app.id) && app.processingStatus !== "Not Valid");
+          const issues = new Set(live.filter(app => generationSteps.some(step => !hasGenerationResult(app, step))).map(app => app.id));
+          const liveIds = new Set(live.map(app => app.id));
+          for (const task of touched) {
+            if (task.profileId === workflow.profileId && liveIds.has(task.applicationId) &&
+                (task.state === "Error" || task.state === "Cancelled")) issues.add(task.applicationId);
+          }
+          if (issues.size) {
+            workflow.state = "Error";
+            workflow.stage = "Workflow incomplete";
+            workflow.error = `${issues.size} ${issues.size === 1 ? "job has" : "jobs have"} missing results or failed steps. Check the job statuses for details.`;
+          }
+        };
+        if (!ops.remove || workflow.removeNotValid === false) {
+          complete(
             workflow.removeNotValid === false
               ? final
                 ? "Workflow complete; Not Valid rows retained"
                 : "Pass complete; Not Valid rows retained"
               : final
                 ? "Workflow complete"
-                : "Pass complete";
+                : "Pass complete",
+          );
           persist();
           continue;
         }
@@ -635,8 +657,7 @@ export function registerCareerBatch(
             (!scope.applicationIds || scope.applicationIds.includes(app.id)),
         );
         if (!invalid.length) {
-          workflow.state = final ? "Done" : "Running";
-          workflow.stage = final ? "Workflow complete" : "Pass complete";
+          complete(final ? "Workflow complete" : "Pass complete");
           persist();
           continue;
         }
@@ -667,10 +688,9 @@ export function registerCareerBatch(
               }),
             controller.signal,
           );
-          workflow.state = final ? "Done" : "Running";
-          workflow.stage = final
+          complete(final
             ? "Workflow complete; Not Valid results removed"
-            : "Pass complete; Not Valid results removed";
+            : "Pass complete; Not Valid results removed");
         } catch (error) {
           failedCleanup.add(workflow.profileId);
           workflow.state = "Error";
@@ -890,7 +910,7 @@ export function registerCareerBatch(
                       return candidates;
                     });
                     signal.throwIfAborted();
-                    preparedWorkflows.set(t.id, t);
+                    preparedWorkflows.set(t.id, {task: t, applicationIds: new Set(fresh.map(app => app.id))});
                     if (!fresh.length) {
                       progress(
                         "No jobs remain after refreshing Links and removing red rows",
@@ -902,7 +922,7 @@ export function registerCareerBatch(
                         (app) => app.processingStatus !== "Not Valid",
                       )
                       .flatMap((app) =>
-                        (["salary", "tailor"] as const)
+                        generationSteps
                           .filter(
                             (kind) =>
                               !t.onlyMissingOrFailed ||
@@ -934,13 +954,12 @@ export function registerCareerBatch(
                         ? `Queued ${salaryCount} salaries and ${documentCount} resume/cover-letter tasks`
                         : `No empty or failed results in ${fresh.length} scoped jobs`,
                     );
-                    const keys = new Set(planned.map(({ app }) => app.id));
+                    const keys = new Set(planned.map(({ app, action }) => app.id + ":" + action));
                     tasks = tasks.filter(
                       (other) =>
                         !(
                           other.profileId === t.profileId &&
-                          keys.has(other.applicationId) &&
-                          ["salary", "tailor"].includes(other.action) &&
+                          keys.has(other.applicationId + ":" + other.action) &&
                           !["Queued", "Running"].includes(other.state)
                         ),
                     );
@@ -1041,6 +1060,8 @@ export function registerCareerBatch(
               t.action === "workflow" && preparedWorkflows.has(t.id)
                 ? "Running"
                 : "Done";
+            if (ops.generationResults && (t.action === "salary" || t.action === "tailor"))
+              t.awaitingResultSync = true;
             if(t.action==="tailor"&&t.evaluateAts) {
               tasks.push({id:randomUUID(),profileId:t.profileId,applicationId:t.applicationId,action:"ats",aggressive:t.aggressive,state:"Queued",error:""});
               wakeWorkers();
@@ -1379,23 +1400,25 @@ export function registerCareerBatch(
       }
     };
     if (kind === "retry") {
+      const latest = new Map(tasks.map(t => [t.profileId + ":" + t.applicationId + ":" + t.action, t]));
       for (const t of tasks.filter(
         (t) =>
           t.state === "Error" &&
+          t.applicationId &&
           targets.includes(t.profileId) &&
           (!selected || selected.includes(t.applicationId)),
       ))
         add(t.profileId, t.applicationId, t.action, t);
       for (const id of targets)
         for (const app of applicationsFor(id, true)) {
-          if (
-            app.processingStatus === "Failed" &&
-            (!selected || selected.includes(app.id)) &&
-            !pending.some(
-              (t) => t.profileId === id && t.applicationId === app.id,
-            )
-          )
-            add(id, app.id, "workflow");
+          if (selected && !selected.includes(app.id)) continue;
+          const previousSteps = generationSteps.map(step => latest.get(id + ":" + app.id + ":" + step));
+          const knownFailure = previousSteps.some(task => task?.state === "Error");
+          for (const step of generationSteps) {
+            const previous = latest.get(id + ":" + app.id + ":" + step);
+            const status = generationStepStatus(app, step, previous);
+            if ((selected && status === "Missing") || (!knownFailure && status === "Failed")) add(id, app.id, step);
+          }
         }
       if (!pending.length) throw new Error("No failed jobs selected.");
     } else {
@@ -1456,20 +1479,13 @@ export function registerCareerBatch(
     for (const task of pending)
       if (task.applicationId && ["salary", "tailor"].includes(task.action))
         currentJobs.add(task.profileId + ":" + task.applicationId);
+    const activeProfiles = new Set(generationProfiles());
+    const keepTask = (t: CareerBatchTask) => ["Queued", "Running"].includes(t.state) || activeProfiles.has(t.profileId);
+    const history = tasks.filter(t => ["Queued", "Running"].includes(t.state) || !pending.some(n =>
+      n.profileId === t.profileId && n.applicationId === t.applicationId && n.action === t.action));
     tasks = [
-      ...tasks.filter((t) => ["Queued", "Running"].includes(t.state)),
-      ...tasks
-        .filter(
-          (t) =>
-            !["Queued", "Running"].includes(t.state) &&
-            !pending.some(
-              (n) =>
-                n.profileId === t.profileId &&
-                n.applicationId === t.applicationId &&
-                n.action === t.action,
-            ),
-        )
-        .slice(-500),
+      ...history.filter(t => !keepTask(t)).slice(-500),
+      ...history.filter(keepTask),
       ...pending,
     ];
     persist();
@@ -1609,12 +1625,13 @@ export function registerCareerBatch(
     clearTasks: (
       id: string,
       selected: string[],
-      _kind: "salary" | "documents" | "all",
+      kind: "salary" | "documents" | "all",
     ) => {
-      // Status is job-wide. Clearing either result resets both terminal task records,
-      // without deleting the other result's actual files/values.
+      const keys = new Set(selected);
       tasks = tasks.filter(
-        (t) => !(t.profileId === id && selected.includes(t.applicationId)),
+        (t) => !(t.profileId === id && keys.has(t.applicationId) &&
+          (t.state === "Not Valid" || kind === "all" ||
+            (kind === "salary" ? t.action === "salary" : ["tailor", "contents", "ats"].includes(t.action)))),
       );
       for (const applicationId of selected) {
         const key = id + ":" + applicationId;
