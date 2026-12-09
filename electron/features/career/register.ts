@@ -53,6 +53,7 @@ import {
   applyStatuses,
   careerProgress,
   applicationSchema,
+  normalizeGenerationStatus,
   privateSchema,
   type CareerApplication,
   type CareerProfile,
@@ -60,6 +61,7 @@ import {
   type SheetActionResult,
 } from "../../../shared/career";
 import { jobRuleReasons, isHttpsJobLink } from "../../../shared/careerRules";
+import { formatGenerationStatus, jobGenerationStatuses } from "../../../shared/careerGeneration";
 import { CareerRepository } from "./repository";
 import { CareerNotificationsService, notificationDocumentVariables } from "./notifications";
 import { notificationFieldValues, notificationProviders } from "../../../shared/careerNotifications";
@@ -163,7 +165,7 @@ export function registerCareer(
     "career:info:write", "career:blacklist:write", "career:sheet:removeRed", "career:sheet:removeNotValid",
     "career:application:save", "career:generate", "career:drive:upload", "career:html", "career:template:delete",
     "career:copy-workflow:save", "career:links:sortStack", "career:generated:clear", "career:urls:clean",
-    "career:batch:start", "career:batch:import", "career:batch:remove", "career:sheets:refresh",
+    "career:batch:start", "career:batch:import", "career:batch:remove", "career:sheets:refresh", "career:generation-status:sync",
   ]);
   const handle: Handle = (channel, callback) => registerHandle(channel, (...args) => {
     if (writeChannels.has(channel) || (channel === "career:sheet" && args[1] === "pull") ||
@@ -1034,7 +1036,16 @@ export function registerCareer(
   }
   async function status(id: string, app: CareerApplication) {
     if (app.processingStatus !== "Not Valid") assertEligible(id, app.id);
-    await sheets.updateApplications(id, [app], [12, 13, 14]);
+    const generationStatus = jobGenerationStatuses(app);
+    if (app.processingStatus === "Processing") generationStatus.tailor = "In progress";
+    if (app.processingStatus === "Failed") generationStatus.tailor = "Failed";
+    if (app.processingStatus === "Done") {
+      generationStatus.tailor = "Done";
+      if (!app.generationStatus && generationStatus.salary === "Missing") generationStatus.salary = "Ready";
+    }
+    await sheets.updateApplications(id, [{
+      ...app, generationStatus, processingStatus: normalizeGenerationStatus(formatGenerationStatus(generationStatus)),
+    }], [12, 13, 14]);
   }
   async function saveDocuments(
     id: string,
@@ -1666,6 +1677,8 @@ export function registerCareer(
           // A queued status write must not resurrect a pre-clear or pre-invalid outcome.
           if (
             live.processingStatus !== app.processingStatus ||
+            live.generationStatus?.tailor !== app.generationStatus?.tailor ||
+            live.generationStatus?.salary !== app.generationStatus?.salary ||
             live.lastRunAt !== app.lastRunAt ||
             live.error !== app.error
           )
@@ -1675,7 +1688,7 @@ export function registerCareer(
             {
               ...live,
               ...(reason
-                ? { processingStatus: "Not Valid" as const, error: reason }
+                ? { processingStatus: "Not Valid" as const, generationStatus: {tailor: "Not Valid" as const, salary: "Not Valid" as const}, error: reason }
                 : {}),
             },
           ];
@@ -1737,6 +1750,25 @@ export function registerCareer(
       repo.saveApplication({ ...repo.application(id, key), ...patch });
       deferResult(id, "salary", key);
     },
+  });
+  handle("career:generation-status:sync", (value, dateValue) => {
+    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(dateValue);
+    return many(value, async id => {
+      assertNoDirectGeneration(id);
+      if (batch.active(id)) throw new Error("Wait for generation in this profile to finish before updating Sheet statuses.");
+      await sheets.syncDate(id, date, true);
+      const apps = sheets.applications(id, true, date);
+      const cached = new Map(apps.map(app => [app.id, app.generationStatus]));
+      const updates = batch.generationStatusesFor(apps).filter(app => {
+        const previous = cached.get(app.id);
+        return previous?.tailor !== app.generationStatus.tailor || previous?.salary !== app.generationStatus.salary;
+      }).map(app => ({
+        ...app,
+        processingStatus: normalizeGenerationStatus(formatGenerationStatus(app.generationStatus)),
+      }));
+      await sheets.updateApplications(id, updates, [14], undefined, true);
+      return updates.length + " Google Sheet status cells updated.";
+    });
   });
   const cleanerSchema = urlCleanerSchema;
   const cleanerRules = () => readUrlCleanerRules(repo);

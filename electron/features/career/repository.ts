@@ -329,7 +329,7 @@ export class CareerRepository {
   /** Clear only generation fields; never deserialize or rewrite the job description in JavaScript. */
   clearGenerationResults(
     profileId: string,
-    rows: { id: string; sheetRow: number; sheetTab: string }[],
+    rows: { id: string; sheetRow: number; sheetTab: string; generationStatus?: CareerApplication["generationStatus"] }[],
     kind: "salary" | "documents" | "all",
   ) {
     const patch: Record<string, unknown> = {
@@ -355,7 +355,7 @@ export class CareerRepository {
       .map(() => "?,?")
       .join(",");
     const update = this.db.connection.prepare(
-      `UPDATE career_applications SET data=json_set(data,${pairs},'$.sheetRow',?,'$.sheetTab',?,'$.updatedAt',?) WHERE id=? AND profile_id=?`,
+      `UPDATE career_applications SET data=json_patch(json_set(data,${pairs},'$.sheetRow',?,'$.sheetTab',?,'$.updatedAt',?),?) WHERE id=? AND profile_id=?`,
     );
     this.db.transaction(() => {
       for (const row of rows)
@@ -364,6 +364,7 @@ export class CareerRepository {
           row.sheetRow,
           row.sheetTab,
           Date.now(),
+          JSON.stringify({generationStatus: row.generationStatus ?? null}),
           row.id,
           profileId,
         );

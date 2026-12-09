@@ -1,4 +1,5 @@
 import { normalizeGenerationStatus } from "../../../shared/career";
+import { formatGenerationStatus, parseGenerationStatus } from "../../../shared/careerGeneration";
 import { isHttpsJobLink } from "../../../shared/careerRules";
 import { salaryRangeLabel } from "../../../shared/careerSalary";
 import { randomUUID } from "node:crypto";
@@ -70,7 +71,7 @@ export function applicationRow(
       ? displayDate(new Date(a.lastRunAt).toISOString().slice(0, 10))
       : "",
     a.error,
-    a.processingStatus,
+    a.generationStatus ? formatGenerationStatus(a.generationStatus) : a.processingStatus,
     a.id,
     a.salaryMin,
     a.salaryMax,
@@ -390,6 +391,7 @@ export function importLogRows(
       status,
       ...(options.excluded?.has(raw) ? { excluded: true } : {}),
       processingStatus: normalizeGenerationStatus(get(row, "Status")),
+      generationStatus: parseGenerationStatus(get(row, "Status")),
       error: get(row, "Error"),
       comment: get(row, "Comment"),
       resumeUrl: get(row, "Resume Link"),

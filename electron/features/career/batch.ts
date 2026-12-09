@@ -19,7 +19,7 @@ import type {
   CareerRuleJob,
 } from "../../../shared/career";
 import { jobRuleReasons, normalizedJobUrl } from "../../../shared/careerRules";
-import { generationSteps, generationStepStatus, hasGenerationResult, type GenerationStep } from "../../../shared/careerGeneration";
+import { formatGenerationStatus, generationSteps, generationStepStatus, hasGenerationResult, jobGenerationStatuses, type GenerationStep } from "../../../shared/careerGeneration";
 import { profileToday } from "../../../shared/careerWorkbook";
 import { CareerRepository } from "./repository";
 import { parseTsv, importLogRows } from "./tabular";
@@ -117,7 +117,8 @@ export function registerCareerBatch(
     return (
       !hasGenerationResult(app, kind) ||
       previous?.state === "Error" ||
-      (app.processingStatus === "Failed" && previous?.state !== "Done")
+      (previous?.state !== "Done" &&
+        (app.generationStatus ? app.generationStatus[kind] === "Failed" : app.processingStatus === "Failed"))
     );
   };
   const saveChecked = async (id: string, app: CareerApplication) => {
@@ -164,6 +165,7 @@ export function registerCareerBatch(
             repo.saveApplication({
               ...app,
               processingStatus: "Failed",
+              generationStatus: {...jobGenerationStatuses(app), [task.action]: "Failed"},
               error: task.error,
             });
         } catch {
@@ -188,7 +190,7 @@ export function registerCareerBatch(
   const published = new Map<string, string>();
   const desiredStatuses = new Map<
     string,
-    Pick<CareerApplication, "processingStatus" | "error" | "lastRunAt">
+    Pick<CareerApplication, "generationStatus" | "processingStatus" | "error" | "lastRunAt">
   >();
   const statusFlushes = new Map<string, Promise<void>>();
   const flushStatuses = (profileId?: string, progress = false) => {
@@ -345,15 +347,26 @@ export function registerCareerBatch(
           : missing?.action === "salary" ? "No salary result was saved."
           : missing ? "The resume or cover letter link is missing."
           : reason;
+        const generationStatus = jobGenerationStatuses({
+          ...app,
+          processingStatus: terminal ? "Not Valid" : app.processingStatus,
+        }, {
+          tailor: group.find(task => task.action === "tailor"),
+          salary: group.find(task => task.action === "salary"),
+        });
+        const statusText = formatGenerationStatus(generationStatus);
         if (
-          published.get(key) === outcome + error &&
+          published.get(key) === outcome + statusText + error &&
           app.processingStatus === outcome &&
+          app.generationStatus?.tailor === generationStatus.tailor &&
+          app.generationStatus?.salary === generationStatus.salary &&
           app.error === error
         )
           continue;
-        published.set(key, outcome + error);
+        published.set(key, outcome + statusText + error);
         const patch = {
           processingStatus: outcome,
+          generationStatus,
           error,
           lastRunAt: Date.now(),
         };
@@ -574,6 +587,7 @@ export function registerCareerBatch(
         syncingGroups.delete(key);
         persist();
         await flushStatuses(id);
+        await flushStatuses(id, true);
       }
     };
     const jobControllers = new Map<string, AbortController>();
@@ -1417,7 +1431,8 @@ export function registerCareerBatch(
           for (const step of generationSteps) {
             const previous = latest.get(id + ":" + app.id + ":" + step);
             const status = generationStepStatus(app, step, previous);
-            if ((selected && status === "Missing") || (!knownFailure && status === "Failed")) add(id, app.id, step);
+            if ((selected && status === "Missing") ||
+                (status === "Failed" && (!knownFailure || app.generationStatus?.[step] === "Failed"))) add(id, app.id, step);
           }
         }
       if (!pending.length) throw new Error("No failed jobs selected.");
@@ -1622,6 +1637,17 @@ export function registerCareerBatch(
         (t) => t.profileId === id && ["Queued", "Running"].includes(t.state),
       ),
     flushStatuses,
+    generationStatusesFor: (apps: CareerApplication[]) => {
+      const latest = new Map(tasks.filter(task => task.action === "salary" || task.action === "tailor")
+        .map(task => [task.applicationId + ":" + task.action, task]));
+      return apps.map(app => ({
+        ...app,
+        generationStatus: jobGenerationStatuses(app, {
+          tailor: latest.get(app.id + ":tailor"),
+          salary: latest.get(app.id + ":salary"),
+        }),
+      }));
+    },
     clearTasks: (
       id: string,
       selected: string[],

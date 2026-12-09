@@ -45,6 +45,8 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("career:choices:save", choices),
   careerSyncDate: (id, date, options) =>
     ipcRenderer.invoke("career:date:sync", id, date, options),
+  careerSyncGenerationStatus: (ids, date) =>
+    ipcRenderer.invoke("career:generation-status:sync", ids, date),
   careerSearchJobs: (id, query, offset) =>
     ipcRenderer.invoke("career:jobs:search", id, query, offset),
   careerRefreshTab: (id, tab) =>

@@ -4,6 +4,7 @@ import { profileFieldsSchema, extraFieldValuesSchema } from "./careerProfileFiel
 import { aiRequestsSchema } from "./careerAIRequest";
 import { normalizeProfileTimezone } from "./careerTimezones";
 import { normalizeWorkAuthorization } from "./careerIdentity";
+import { generationStepStatuses, parseGenerationStatus } from "./careerGeneration";
 import { z } from "zod";
 import type { CareerNotifications, CareerNotificationSettings, NotificationProvider } from "./careerNotifications";
 
@@ -358,6 +359,15 @@ export const generationStatuses = [
 ] as const;
 export function normalizeGenerationStatus(value: unknown) {
   if (typeof value !== "string" || !value.trim()) return "Ready";
+  const steps = parseGenerationStatus(value);
+  if (steps) {
+    const values = [steps.tailor, steps.salary];
+    if (values.includes("Not Valid")) return "Not Valid";
+    if (values.includes("In progress")) return "Processing";
+    if (values.includes("Queued")) return "Pending";
+    if (values.includes("Failed") || values.includes("Missing")) return "Failed";
+    return values.every(status => status === "Done") ? "Done" : "Ready";
+  }
   const normalized = value.trim().replace(/\s+/g, " ");
   if (/^error$/i.test(normalized)) return "Failed";
   return (
@@ -399,6 +409,10 @@ export const applicationSchema = z.preprocess(
     comment: text.default(""),
     excluded: z.boolean().default(false),
     processingStatus: z.enum(generationStatuses).default("Ready"),
+    generationStatus: z.object({
+      tailor: z.enum(generationStepStatuses),
+      salary: z.enum(generationStepStatuses),
+    }).optional(),
     lastRunAt: z.number().optional(),
     error: text.default(""),
     salaryText: text.default(""),
@@ -629,6 +643,7 @@ export interface CareerAPI {
     date: string,
     options?: { ifChanged?: boolean },
   ): Promise<number>;
+  careerSyncGenerationStatus(profiles: string[], date: string): Promise<SheetActionResult[]>;
   careerSearchJobs(
     profile: string,
     query: string,

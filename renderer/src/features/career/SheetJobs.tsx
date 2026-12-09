@@ -29,14 +29,11 @@ import {
 import { isHttpsJobLink } from "../../../../shared/careerRules";
 import { displayDate, profileToday } from "../../../../shared/careerWorkbook";
 import { salaryRangeLabel } from "../../../../shared/careerSalary";
-import { generationSteps, generationStepStatus, type GenerationStep } from "../../../../shared/careerGeneration";
+import { generationSteps, generationStepLabels, generationStepStatus, type GenerationStep } from "../../../../shared/careerGeneration";
 import { importResultMessage } from "../../../../shared/careerImport";
 import type { Perform } from "./SheetSetup";
 const JOBS_PER_PAGE = 20;
-const generationStatusLines = [
-  ["tailor", "Resume / cover letter"],
-  ["salary", "Salary"],
-] as const;
+const generationStatusLines = ["tailor", "salary"] as const;
 const hasGenerationIssue = (job: CareerApplication, tasks: ReadonlyMap<string, CareerBatchTask>) =>
   generationSteps.some(step => {
     const status = generationStepStatus(job, step, tasks.get(job.id + ":" + step));
@@ -721,6 +718,19 @@ export function SheetJobs({
               Retry failed jobs
             </button>
             <button
+              disabled={busy || hasActive || !date || !ids.length}
+              onClick={() => void perform("", async () => {
+                const results = await window.desktop.careerSyncGenerationStatus(ids, date);
+                await refresh();
+                const errors = results.filter(result => result.error).map(result =>
+                  (profiles.find(profile => profile.id === result.profileId)?.label || "Google Sheet") + " · " + result.error);
+                if (errors.length) throw new Error(errors.join("\n"));
+                return results.map(result => result.message).join(" ");
+              })}
+            >
+              Update Sheet statuses for this date
+            </button>
+            <button
               disabled={busy || hasActive || !selection.length}
               onClick={() => clearGenerated("salary")}
             >
@@ -1297,7 +1307,7 @@ export function SheetJobs({
                         </td>
                         <td className="career-job-status">
                           <div className="job-generation-status">
-                            {generationStatusLines.map(([step, label]) => {
+                            {generationStatusLines.map(step => {
                               const status = statusFor(a, step);
                               const task = generationTasks.get(a.id + ":" + step);
                               const detail = status === "Failed" || status === "Cancelled" ||
@@ -1305,7 +1315,7 @@ export function SheetJobs({
                                 status === "In progress" ? task?.stage : undefined;
                               return (
                                 <div key={step} className="job-generation-step" title={detail || undefined}>
-                                  <span>{label}</span>
+                                  <span>{generationStepLabels[step]}</span>
                                   <span className={"native-generation " + status.toLowerCase().replace(/\s+/g, "-")}>{status}</span>
                                 </div>
                               );

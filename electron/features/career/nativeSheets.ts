@@ -14,6 +14,7 @@ import { resolveWorkbookTabs, quotedTab, workbookTabs } from "./sheetTabs";
 import { importSheetTables } from "./sheetData";
 import { importLogRows, applicationRow, headerKey } from "./tabular";
 import { normalizedJobUrl } from "../../../shared/careerRules";
+import { formatGenerationStatus, hasGenerationResult } from "../../../shared/careerGeneration";
 import {
   visibleLogHeaders,
   profileToday,
@@ -145,6 +146,7 @@ export class NativeCareerSheets {
     return this.duplicateImports.get(id) || [];
   }
   private contexts = new Map<string, Context>();
+  private wrappedStatusColumns = new Set<string>();
   private readSizes = new Map<string, number>();
   private loading = new Map<
     string,
@@ -2298,6 +2300,11 @@ export class NativeCareerSheets {
         "Links changed while preparing to clear results. Retry the clear operation.",
       );
     const data: { range: string; values: unknown[][] }[] = [];
+    const clearedStatuses = new Map(apps.map(app => [app.id, app.generationStatus && {
+      tailor: kind === "salary" && hasGenerationResult(app, "tailor") ? "Done" as const : "Ready" as const,
+      salary: kind === "documents" && hasGenerationResult(app, "salary") ? "Done" as const : "Ready" as const,
+    }]));
+    const byPosition = new Map(apps.map(app => [cellKey(app.sheetTab, positions.get(app.id)!), app.id]));
     for (const title of new Set(apps.map((a) => a.sheetTab)))
       for (const group of groups(
         apps
@@ -2312,14 +2319,18 @@ export class NativeCareerSheets {
             range: quotedTab(title) + "!H" + first + ":H" + last,
             values: Array.from({ length: count }, () => [""]),
           });
-        const column = kind === "salary" ? columnName(this.physicalColumn(id, title, 12)) : "K",
-          values =
-            kind === "salary" ? ["", "", "Ready"] : this.physicalRow(id, title, Array(12).fill("").concat(["", "", "Ready"])).slice(10);
+        const column = kind === "salary" ? columnName(this.physicalColumn(id, title, 12)) : "K";
         data.push({
           range: quotedTab(title) + "!" + column + first + ":" + columnName(this.physicalColumn(id, title, 14)) + last,
-          values: Array.from({ length: count }, () => [...values]),
+          values: Array.from({length: count}, (_, offset) => {
+            const cleared = clearedStatuses.get(byPosition.get(cellKey(title, first + offset))!);
+            const status = cleared ? formatGenerationStatus(cleared) : "Ready";
+            return kind === "salary" ? ["", "", status] :
+              this.physicalRow(id, title, Array(12).fill("").concat(["", "", status])).slice(10);
+          }),
         });
       }
+    await this.wrapStatusColumns(id, new Set(apps.filter(app => app.generationStatus).map(app => app.sheetTab)));
     await this.write(id, data);
     for (let offset = 0; offset < apps.length; offset += 32) {
       this.repo.clearGenerationResults(
@@ -2328,6 +2339,7 @@ export class NativeCareerSheets {
           id: app.id,
           sheetTab: app.sheetTab,
           sheetRow: positions.get(app.id)!,
+          generationStatus: clearedStatuses.get(app.id),
         })),
         kind,
       );
@@ -2585,6 +2597,7 @@ export class NativeCareerSheets {
       return identityOnly ? ["", ...values] : values;
     };
     const data: { range: string; values: unknown[][] }[] = [];
+    const statusTabs = new Set<string>();
     const identityIndexes = new Map<string, string[][]>();
     const expectedById = expected && new Map(expected.map(app => [app.id, app]));
     const profile = this.repo.profile(id);
@@ -2658,6 +2671,7 @@ export class NativeCareerSheets {
           throw new Error(
             "This job changed in Google Sheets. Refresh before saving to avoid overwriting it.",
           );
+        if (column === 14 && app.generationStatus) statusTabs.add(located.sheetTab);
         data.push({
           range:
             quotedTab(located.sheetTab) +
@@ -2709,7 +2723,10 @@ export class NativeCareerSheets {
         ...new Set(apps.map((app) => app.sheetTab)),
       ]);
       this.changedLocally(id, [context.names.Overview]);
-    } else await this.write(id, data);
+    } else {
+      await this.wrapStatusColumns(id, statusTabs);
+      await this.write(id, data);
+    }
     if (urlOnly && verifyBatch && data.length) {
       for (let offset = 0; offset < data.length; offset += 50) {
         const batch = data.slice(offset, offset + 50);
@@ -2780,7 +2797,7 @@ export class NativeCareerSheets {
         11: ["coverUrl"],
         12: ["lastRunAt"],
         13: ["error"],
-        14: ["processingStatus"],
+        14: ["processingStatus", "generationStatus"],
       };
       const patch = Object.fromEntries(
         fields.flatMap((column) =>
@@ -2795,6 +2812,24 @@ export class NativeCareerSheets {
         archived: location.archived,
       });
     }
+  }
+  private async wrapStatusColumns(id: string, titles: ReadonlySet<string>) {
+    const columns = [...titles].map(title => {
+      const sheetId = this.property(id, title).sheetId;
+      const column = this.physicalColumn(id, title, 14);
+      return {sheetId, column, key: `${this.sheet(id)}:${sheetId}:${column}`};
+    }).filter(({key}) => !this.wrappedStatusColumns.has(key));
+    if (!columns.length) return;
+    await this.google.request(id, this.url(id) + ":batchUpdate", "POST", {
+      requests: columns.map(({sheetId, column}) => ({
+        repeatCell: {
+          range: {sheetId, startRowIndex: 1, startColumnIndex: column, endColumnIndex: column + 1},
+          cell: {userEnteredFormat: {wrapStrategy: "WRAP"}},
+          fields: "userEnteredFormat.wrapStrategy",
+        },
+      })),
+    });
+    for (const {key} of columns) this.wrappedStatusColumns.add(key);
   }
   async append(id: string, apps: CareerApplication[]) {
     this.duplicateImports.set(id, []);
