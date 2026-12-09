@@ -12,10 +12,12 @@ const {readProfile}=require('./test-profile.cjs');
  try{
   const page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const select=async()=>{await page.getByRole('navigation').getByRole('button',{name:'Notes',exact:true}).click();await page.locator('.note-list button').first().click();};
-  await select();const edit=page.getByLabel('Edit note'),body=page.getByRole('textbox',{name:'Note body',exact:true}),raw=page.getByLabel('Note Markdown');
-  await expect(edit).not.toBeChecked();await expect(body).toHaveAttribute('contenteditable','false');await expect(page.getByLabel('Note title')).toHaveAttribute('readonly','');await expect(body.locator('strong')).toHaveText('Legacy content');
+  await select();const edit=page.getByLabel('Edit note'),body=page.getByRole('textbox',{name:'Note body',exact:true}),raw=page.getByLabel('Note Markdown'),title=page.getByLabel('Note title');
+  await expect(edit).not.toBeChecked();await expect(body).toHaveAttribute('contenteditable','false');await expect(title).toHaveAttribute('readonly','');await expect(body.locator('strong')).toHaveText('Legacy content');
+  await title.click();await expect(title).toBeFocused();await expect(title).toHaveCSS('outline-style','none');await expect(title).toHaveCSS('box-shadow','none');
   await page.getByRole('button',{name:'Markdown',exact:true}).click();await expect(raw).toHaveAttribute('readonly','');expect(await raw.inputValue()).toContain('**Legacy content**');
   await expect(page.getByRole('button',{name:'Save',exact:true})).toBeDisabled();await edit.check();await expect(raw).not.toHaveAttribute('readonly');await expect(page.getByRole('button',{name:'Save',exact:true})).toBeDisabled();
+  await title.click();await expect(title).toBeFocused();await expect(title).toHaveCSS('outline-style','solid');
   const markdown='# Meeting\n\n**Decision** and *context* with [link](https://example.com).\n\n- [x] Done\n- [ ] Next\n\n| Owner | Task |\n| --- | --- |\n| Team | Ship |\n\n```js\nconst ready = true;\n```\n\n'+Array.from({length:80},(_,i)=>'Paragraph '+i).join('\n\n')+'\n';
   await raw.fill(markdown);await page.getByRole('button',{name:'Formatted',exact:true}).click();await expect(body.locator('h1')).toHaveText('Meeting');await expect(body.locator('strong')).toHaveText('Decision');await expect(body.locator('table')).toHaveCount(1);await expect(body.locator('input[type=checkbox]')).toHaveCount(2);await expect(body.locator('pre')).toContainText('const ready = true;');
   await page.screenshot({path:path.join(root,'formatted-note.png'),fullPage:true});
