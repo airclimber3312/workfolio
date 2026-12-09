@@ -264,6 +264,7 @@
 }
 .native-job-table {
   width: 100%;
+  min-width: 1050px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -287,8 +288,8 @@
 .native-job-table th:nth-child(4) { width: clamp(78px, 8.5cqi, 108px); }
 .native-job-table th:nth-child(5) { width: 12%; }
 .native-job-table th:nth-child(6) { width: 10%; }
-.native-job-table th:nth-child(7),
-.native-job-table th:nth-child(8) { width: 9%; }
+.native-job-table th:nth-child(7) { width: 9%; }
+.native-job-table th.career-job-status { width: 210px; }
 .native-job-table th:nth-child(9) { width: 6%; }
 .native-job-table th:nth-child(10) { width: 7%; }
 .native-job-table th:nth-child(11) { width: 8%; }
@@ -353,15 +354,15 @@
 .job-generation-status {
   display: grid;
   gap: 3px;
-  min-width: 180px;
 }
 .job-generation-step {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: max-content max-content;
+  justify-content: space-between;
   align-items: center;
   column-gap: 6px;
+  white-space: nowrap;
 }
-.job-generation-step small { grid-column: 1 / -1; }
 .job-generation-step .missing,
 .job-generation-step .in-progress { color: var(--warning); }
 .native-empty {

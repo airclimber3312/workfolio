@@ -33,7 +33,10 @@ import { generationSteps, generationStepStatus, type GenerationStep } from "../.
 import { importResultMessage } from "../../../../shared/careerImport";
 import type { Perform } from "./SheetSetup";
 const JOBS_PER_PAGE = 20;
-const generationStepLabels = { salary: "Salary", tailor: "Resume & cover letter" };
+const generationStatusLines = [
+  ["tailor", "Resume / cover letter"],
+  ["salary", "Salary"],
+] as const;
 const hasGenerationIssue = (job: CareerApplication, tasks: ReadonlyMap<string, CareerBatchTask>) =>
   generationSteps.some(step => {
     const status = generationStepStatus(job, step, tasks.get(job.id + ":" + step));
@@ -1121,12 +1124,12 @@ export function SheetJobs({
                       "Apply status",
                       "Salary expectation",
                       "Comment",
-                      "Generation",
+                      "Generation status",
                       "Resume",
                       "Cover",
                       "ATS score",
                     ].map((name, index) => (
-                      <th key={index}>
+                      <th key={index} className={name === "Generation status" ? "career-job-status" : undefined}>
                         {index === 0 ? (
                           <input
                             type="checkbox"
@@ -1292,46 +1295,22 @@ export function SheetJobs({
                         <td className="career-job-comment">
                           {a.comment || "\u2014"}
                         </td>
-                        <td>
+                        <td className="career-job-status">
                           <div className="job-generation-status">
-                            {generationSteps.map(step => {
+                            {generationStatusLines.map(([step, label]) => {
                               const status = statusFor(a, step);
                               const task = generationTasks.get(a.id + ":" + step);
-                              const detail = status === "Failed" || status === "Cancelled" ? task?.error :
+                              const detail = status === "Failed" || status === "Cancelled" ||
+                                status === "Missing" || status === "Not Valid" ? task?.error || a.error :
                                 status === "In progress" ? task?.stage : undefined;
                               return (
-                                <div key={step} className="job-generation-step">
-                                  <span>{generationStepLabels[step]}</span>
+                                <div key={step} className="job-generation-step" title={detail || undefined}>
+                                  <span>{label}</span>
                                   <span className={"native-generation " + status.toLowerCase().replace(/\s+/g, "-")}>{status}</span>
-                                  {detail && <small className={status === "Failed" ? "warning-text" : "muted"}>{detail}</small>}
                                 </div>
                               );
                             })}
                           </div>
-                          {tasks
-                            .filter(
-                              (t) =>
-                                t.applicationId === a.id &&
-                                t.action !== "salary" && t.action !== "tailor" &&
-                                [
-                                  "Queued",
-                                  "Running",
-                                  "Error",
-                                  "Cancelled",
-                                ].includes(t.state),
-                            )
-                            .map((t) => (
-                              <small key={t.id} role="status">
-                                {t.action === "ats" ? "ATS" : t.action}
-                                : {t.stage || t.state}
-                                {t.error ? " - " + t.error : ""}
-                              </small>
-                            ))}
-                          {a.error && !generationSteps.some(step => generationTasks.get(a.id + ":" + step)?.error === a.error && statusFor(a, step) !== "Not Valid") && (
-                            <small role="status" className="warning-text">
-                              {a.error}
-                            </small>
-                          )}
                         </td>
                         <td>{documentButton(a,"resume")}</td>
                         <td>{documentButton(a,"cover")}</td>

@@ -551,6 +551,12 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     const selectAll = page
       .getByRole("checkbox", { name: "Select all filtered jobs", exact: true })
       .first();
+    const statusCell = page.locator(".native-job-table td.career-job-status").first();
+    const statusLines = statusCell.locator(".job-generation-step");
+    await expect(statusLines).toHaveCount(2);
+    await expect(statusLines.nth(0)).toContainText("Resume / cover letter");
+    await expect(statusLines.nth(1)).toContainText("Salary");
+    await expect(statusCell.locator("small")).toHaveCount(0);
     await selectAll.check();
     await expect(
       page.locator(
