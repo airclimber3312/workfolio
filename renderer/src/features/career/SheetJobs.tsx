@@ -13,7 +13,7 @@ import { useJobPreferences } from "./useJobPreferences";
 import { workflowMissing, type CareerReadiness } from "../../../../shared/careerReadiness";
 import { useJobRules } from "./useJobRules";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDownAZ, ArrowUpZA, RefreshCw } from "lucide-react";
+import { ArrowDownAZ, ArrowUpZA, RefreshCw, X } from "lucide-react";
 import { CareerChoiceSelect } from "./CareerChoiceSelect";
 import {
   applyStatuses,
@@ -33,6 +33,7 @@ import { generationSteps, generationStepLabels, generationStepStatus, type Gener
 import { importResultMessage } from "../../../../shared/careerImport";
 import type { Perform } from "./SheetSetup";
 const JOBS_PER_PAGE = 20;
+const dismissedWorkflowWarningsKey = "workfolio.dismissedWorkflowWarnings";
 const generationStatusLines = ["tailor", "salary"] as const;
 const hasGenerationIssue = (job: CareerApplication, tasks: ReadonlyMap<string, CareerBatchTask>) =>
   generationSteps.some(step => {
@@ -78,6 +79,21 @@ export function SheetJobs({
   syncOnDateChange?: boolean;
   readiness?: Record<string, CareerReadiness>;
 }) {
+  const [dismissedWorkflowWarnings, setDismissedWorkflowWarnings] = useState<Set<string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(dismissedWorkflowWarningsKey) ?? "[]");
+      return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === "string") : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const dismissWorkflowWarning = (taskId: string) => {
+    const next = new Set(dismissedWorkflowWarnings).add(taskId);
+    setDismissedWorkflowWarnings(next);
+    try {
+      localStorage.setItem(dismissedWorkflowWarningsKey, JSON.stringify([...next]));
+    } catch { /* Keep the warning dismissed in this view if storage is unavailable. */ }
+  };
   const [jobCalls, setJobCalls] = useState<CareerCall[]>([]);
   useEffect(() => { void window.desktop.careerCallCalendar().then(data => setJobCalls(data.calls)).catch(() => {}); }, []);
   const closeCallHistory = async () => {
@@ -516,10 +532,22 @@ export function SheetJobs({
   return (
     <>
       {tasks.filter(task => task.action === "workflow" && task.state === "Error" &&
+        !dismissedWorkflowWarnings.has(task.id) &&
         allIds.includes(task.profileId) && (!task.workflowScope?.date || task.workflowScope.date === date)).map(task => (
-        <p key={task.id} className="warning-text" role="alert">
-          {profiles.find(profile => profile.id === task.profileId)?.label} · Last complete workflow · {task.error}
-        </p>
+        <div key={task.id} className="alert warning-text career-workflow-warning">
+          <span role="alert">
+            {profiles.find(profile => profile.id === task.profileId)?.label} · Last complete workflow · {task.error}
+          </span>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Dismiss workflow warning"
+            title="Dismiss workflow warning"
+            onClick={() => dismissWorkflowWarning(task.id)}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
       ))}
       {!!importErrors.length && (
         <section className="card" role="alert">
