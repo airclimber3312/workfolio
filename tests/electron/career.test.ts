@@ -260,17 +260,11 @@ describe("career workspace boundaries", () => {
       f.dispose();
     }
   });
-  it("creates randomized passwords with every required character class", () => {
-    const passwords = Array.from({ length: 100 }, strongPassword);
-    expect(new Set(passwords).size).toBe(100);
-    for (const s of passwords) {
-      expect(s).toHaveLength(18);
-      expect(s).toMatch(/[A-Z]/);
-      expect(s).toMatch(/[a-z]/);
-      expect(s).toMatch(/[0-9]/);
-      expect(s).toMatch(/[@$!%*?^&_#]/);
-      expect(s).toMatch(/^[A-Za-z0-9@$!%*?^&_#]+$/);
-    }
+  it("creates randomized 18-character passwords with the required classes and no triples", () => {
+    const passwords = Array.from({ length: 5000 }, strongPassword);
+    expect(new Set(passwords).size).toBe(passwords.length);
+    const valid = /^(?!.*(.)\1\1)(?=.*[A-Z])(?=.*[a-z])(?=.*[2-9])(?=.*[@$!%*?&_#])[A-HJ-NP-Za-km-z2-9@$!%*?&_#]{18}$/;
+    expect(passwords.every(password => valid.test(password))).toBe(true);
   });
   it("round-trips multiline sheet cells and idempotently imports profile-local jobs", () => {
     const profile = p(),

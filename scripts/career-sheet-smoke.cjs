@@ -1813,7 +1813,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(applicationPassword).toHaveAttribute("type", "password");
     await expect
       .poll(() => applicationPassword.inputValue())
-      .toMatch(/^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%&*+\-=?]).{18}$/);
+      .toMatch(/^(?!.*(.)\1\1)(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[@$!%*?&_#])[A-Za-z0-9@$!%*?&_#]{18}$/);
     const firstPassword = await applicationPassword.inputValue();
     await regeneratePassword.click();
     await expect
