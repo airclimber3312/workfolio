@@ -595,6 +595,7 @@ export interface CareerAPI {
   careerSaveCallOutcomeRules(value: import("./careerCallOutcomes").CallOutcomeRules): Promise<void>;
   careerSaveInterviewSettings(value: { reminders: import("./careerCallReminders").CallReminderSettings; outcomeRules: import("./careerCallOutcomes").CallOutcomeRules }): Promise<void>;
   careerPreviewCallReminder(promptId?: string): Promise<void>;
+  careerCallPrepPrompt(id: string): Promise<import("./careerCallReminders").CallReminderPayload>;
   careerSaveCalendarColor(profile: string, color: string): Promise<void>;
   careerSaveCalendarPreferences(value: import("./careerCalls").CallCalendarPreferences): Promise<void>;
   careerSaveWorkspacePreferences(

@@ -29,6 +29,13 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(flow).toContainText("Edited role");
     await selectedStep.click();
     await details.getByLabel("Job title", { exact: true }).fill("Discarded change");
+    await details.getByRole("button", { name: "Show prep prompt" }).click();
+    const prep = page.getByRole("dialog", { name: "Call prep prompt" });
+    await expect(prep).toContainText("Flow fixture · Edited role");
+    await expect(prep.getByLabel("Preparation prompt", { exact: true })).toHaveValue(/You are my interview assistant/);
+    await page.keyboard.press("Escape");
+    await expect(prep).toBeHidden();
+    await expect(details.getByLabel("Job title", { exact: true })).toHaveValue("Discarded change");
     await details.getByRole("button", { name: "Close dialog" }).click();
     await expect(flow).toContainText("Edited role");
     await selectedStep.click();
@@ -62,12 +69,17 @@ const { defaults } = require("../dist-electron/shared/schema.js");
 
     await page.evaluate(async original => {
       const day = 24 * 60 * 60 * 1000;
+      const fallback = { id: crypto.randomUUID(), name: "Default prep", template: "Prepare for {{company}}" };
+      const technical = { id: crypto.randomUUID(), name: "Technical prep", template: "{{interviewStage}} at {{company}}\n{{notes}}" };
+      await window.desktop.careerSaveCallReminderSettings({
+        enabled: false, minutesBefore: 10, promptTemplate: fallback.template, prompts: [fallback, technical], defaultPromptId: fallback.id,
+      });
       await window.desktop.careerSaveCall({
         ...original, startsAt: new Date(Date.now() - 3 * day).toISOString(), outcome: "Passed", notes: "Initial screening notes",
       });
       await window.desktop.careerSaveCall({
         ...original, id: crypto.randomUUID(), previousCallId: original.id, stage: "Technical",
-        startsAt: new Date(Date.now() + 7 * day).toISOString(), outcome: "Scheduled", notes: "Upcoming technical notes",
+        startsAt: new Date(Date.now() + 7 * day).toISOString(), outcome: "Scheduled", notes: "Upcoming technical notes", promptId: technical.id,
       });
       await window.desktop.careerSaveCall({ ...original, id: crypto.randomUUID(), company: "Other company" });
       window.dispatchEvent(new Event("workfolio:calls-changed"));
@@ -94,6 +106,23 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await expect(group.getByText("Initial screening notes")).toBeVisible();
     await expect(group.getByText("Upcoming technical notes")).toBeVisible();
     await expect(history.getByText("Select all (2)", { exact: true })).toBeVisible();
+    await history.getByRole("checkbox", { name: "Select all filtered calls" }).check();
+    const showPrep = history.getByRole("button", { name: "Show prep prompt" });
+    await expect(showPrep).toHaveCount(0);
+    await group.getByRole("checkbox", { name: /^Select call Flow fixture Intro/ }).uncheck();
+    await showPrep.click();
+    const promptText = prep.getByLabel("Preparation prompt", { exact: true });
+    await expect(promptText).toHaveValue("Technical at Flow fixture\nUpcoming technical notes");
+    await prep.getByLabel("Prompt template").selectOption({ label: "Default prep" });
+    await expect(promptText).toHaveValue("Prepare for Flow fixture");
+    await prep.getByRole("button", { name: "Copy prompt" }).click();
+    await expect(prep.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect((await page.evaluate(() => window.desktop.careerReadClipboard())).text).toBe("Prepare for Flow fixture");
+    await prep.getByRole("button", { name: "Close", exact: true }).click();
+    await showPrep.click();
+    await expect(promptText).toHaveValue("Technical at Flow fixture\nUpcoming technical notes");
+    await prep.getByRole("button", { name: "Close", exact: true }).click();
+    console.log("PASS: prep opens for the selected call, uses its saved template, and copies the displayed prompt.");
     await page.getByRole("button", { name: "Past", exact: true }).click();
     await expect(group).toHaveCount(0);
     console.log("PASS: Call History can match the latest step and still display all steps of a matching interview.");

@@ -36,7 +36,7 @@ export function CallTimezoneDialog({ zones, labels, busy, error, onSave, onClose
   </CallDialog>;
 }
 
-export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onSaveBlock, onDelete, onAdd, relativeCall, onClose, onFlow, rounds = [] }: {
+export function CallEditor({ initial, existing, profiles, defaultZone, reminders, outcomeRules, clipboardContext, onSave, onSaveBlock, onDelete, onAdd, relativeCall, onClose, onFlow, onShowPrep, rounds = [] }: {
   initial: CareerCall; existing: boolean; profiles: CareerProfile[]; defaultZone: string;
   reminders: CallReminderSettings;
   outcomeRules: CallOutcomeRules;
@@ -44,7 +44,7 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
   onSave: (call: CareerCall) => Promise<void>; onDelete: (id: string) => Promise<void>;
   onSaveBlock?: (block: CalendarBlock) => Promise<void>;
   onAdd: (call: CareerCall) => void; onClose: () => void;
-  relativeCall?: CareerCall; onFlow?: () => void; rounds?: CareerCall[];
+  relativeCall?: CareerCall; onFlow?: () => void; onShowPrep?: () => void; rounds?: CareerCall[];
 }) {
   const [draft, setDraft] = useState(initial);
   const untimed = isUntimedInterviewStage(draft.stage);
@@ -172,6 +172,7 @@ export function CallEditor({ initial, existing, profiles, defaultZone, reminders
       if (event.target.checked) startBlock();
       else setBlock(undefined);
     }}/>Block time</label>}
+    {onShowPrep && <button type="button" className="call-prep-button" disabled={busy} onClick={onShowPrep}><FileText size={14}/>Show prep prompt</button>}
     {!block && !draft.applicationId && <button type="button" className="call-paste-button" disabled={busy} onClick={() => void pasteSheetRow()}><ClipboardPaste size={14}/>Paste sheet row</button>}
   </>}>
     {block && onSaveBlock ? <CalendarBlockForm initial={block} profiles={profiles} onSave={onSaveBlock} onClose={onClose} busy={busy} setBusy={setBusy}/> : <form className="call-editor-form" onSubmit={event => {

@@ -15,6 +15,7 @@ const api: DesktopAPI = {
   careerSaveCallOutcomeRules: value => ipcRenderer.invoke("career:calls:outcome-rules", value),
   careerSaveInterviewSettings: value => ipcRenderer.invoke("career:calls:settings", value),
   careerPreviewCallReminder: promptId => ipcRenderer.invoke("interview:reminder:preview", promptId),
+  careerCallPrepPrompt: id => ipcRenderer.invoke("career:calls:reminder-payload", id),
   careerSaveCalendarColor: (id, color) => ipcRenderer.invoke("career:calls:color", id, color),
   careerSaveCalendarPreferences: value => ipcRenderer.invoke("career:calls:preferences", value),
   careerSaveWorkspacePreferences: (value) =>

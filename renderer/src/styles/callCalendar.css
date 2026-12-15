@@ -212,7 +212,7 @@
 .call-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 20px 22px 17px; border-bottom: 1px solid var(--border); }
 .call-dialog-heading h2 { margin: 0; font-size: 17px; }
 .call-dialog-heading > div:first-child { flex: 1; min-width: 0; }
-.call-dialog-heading .call-paste-button { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 11px; padding: 7px 9px; }
+.call-dialog-heading :is(.call-paste-button, .call-prep-button) { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 11px; padding: 7px 9px; }
 .call-copy-field { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .call-copy-field input { flex: 1; min-width: 0; }
 .call-copy-field .call-icon-button { align-self: stretch; width: 28px; }
