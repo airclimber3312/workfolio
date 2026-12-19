@@ -1712,10 +1712,6 @@ export function registerCareer(
       return sheets.remove(id, apps);
     },
     sync: (id) => sheets.pull(id),
-    existingJobLinkUrls: id => {
-      assertNoDirectGeneration(id);
-      return sheets.existingJobLinkUrls(id);
-    },
     syncDate: (id, date) => sheets.syncDate(id, date, true),
     removeRed: (id, ids, progress) => sheets.removeWorkflowRed(id, ids, progress),
     prepared: async (id, app) => {
@@ -1833,8 +1829,10 @@ export function registerCareer(
     );
   });
   const jobLinks = registerJobLinksAutomation(handle, repo, {
+    profileBusy: id => batch.active(id) || [...directGenerations].some(key => key.startsWith(id + ":")),
     readRows: (id, source) => readSourceJobRows(source, url => google.request(id, url)),
     importRows: async (id, destinationSheetId, rows, date) => {
+      assertNoDirectGeneration(id);
       const result = await batch.importSourceRows(id, destinationSheetId, serializeTsv([sourceJobHeaders, ...rows]), date);
       if (result.errors.length) throw new Error(result.errors[0].message);
       return result;

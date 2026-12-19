@@ -22,7 +22,7 @@ Each profile has one saved source route. Multiple profiles can use different tab
 
 > Route jobs from this Google Sheet's Engineering tab to my Engineering profile every day at 8 AM Pacific. Read columns B–F and run the Copy clipboard workflow after importing new jobs. Start from row 2.
 
-For a one-off import, ask to run the saved route for a specific date. A manual run skips URLs currently in the destination's current or archived Links, so deleting a test row makes it eligible again. A daily route uses the profile's current date and also skips URLs from the route's import history. When new rows are imported, the optional workflow queues unfinished jobs for that date and uses the profile's saved workflow options, including whether to remove jobs marked Not Valid.
+For a one-off import, ask to run the saved route for a specific date. A manual run copies the source rows like Copy clipboard. A daily route uses the profile's current date and skips URLs from the route's import history. Workfolio keeps one active import per profile. A manual request returns Busy if a job workflow is already queued or running for that profile. When rows are imported, the optional workflow queues unfinished jobs for that date and uses the profile's saved workflow options.
 
 Ask ChatGPT to run several saved routes together. Workfolio acknowledges the queue immediately, starts the profile imports independently, and submits workflows after the group's imports finish. Ask ChatGPT to list the Job Links import statuses for confirmed counts, workflow submission, and errors.
 

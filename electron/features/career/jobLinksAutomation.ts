@@ -27,7 +27,7 @@ type Route = {
   stage?: string;
   lastResult?: {
     imported: number; candidates: number; workflowQueued: boolean; date: string;
-    sourceLinks?: number; previouslySeen?: number; alreadyInDestination?: number;
+    sourceLinks?: number; previouslySeen?: number;
   };
   lastError?: string;
 };
@@ -46,8 +46,9 @@ export function registerJobLinksAutomation(
   repo: CareerRepository,
   options: {
     readRows: (id: string, source: JobLinksSource) => Promise<SourceJobRow[]>;
-    importRows: (id: string, sheetId: string, rows: SourceJobRow[], date: string) => Promise<{ imported: number; skipped: number }>;
+    importRows: (id: string, sheetId: string, rows: SourceJobRow[], date: string) => Promise<{ imported: number }>;
     queueWorkflow: (id: string, date: string) => void;
+    profileBusy?: (id: string) => boolean;
     log: (message: string) => void;
     clock?: () => number;
   },
@@ -95,9 +96,9 @@ export function registerJobLinksAutomation(
       const source = await options.readRows(id, route.source);
       const rows = route.manualImport ? source : source.filter(row => !seen.has(normalizedJobUrl(row[2])));
       const counts = { sourceLinks: source.length, previouslySeen: source.length - rows.length, candidates: rows.length };
-      if (rows.length) setStage("Check for duplicates and copy rows to the destination");
-      const imported = rows.length ? await options.importRows(id, route.destinationSheetId, rows, date) : { imported: 0, skipped: 0 };
-      const summary = { imported: imported.imported, ...counts, alreadyInDestination: imported.skipped, date };
+      if (rows.length) setStage("Copy source rows to the destination");
+      const imported = rows.length ? await options.importRows(id, route.destinationSheetId, rows, date) : { imported: 0 };
+      const summary = { imported: imported.imported, ...counts, date };
       for (const row of rows) seen.add(normalizedJobUrl(row[2]));
       if (route.source.runWorkflow && imported.imported) {
         // Checkpoint the import before starting generation so a failed queue request can be retried.
@@ -159,6 +160,9 @@ export function registerJobLinksAutomation(
         if (running.has(id) || route.manualImport) {
           return { profileId: id, status: running.has(id) ? "Running" : "Queued", date: route.manualImport?.date };
         }
+        if (options.profileBusy?.(id)) {
+          return { profileId: id, status: "Busy", error: "This profile already has a job operation queued or running." };
+        }
         try {
           const profile = repo.profile(id);
           assertProfileWritable(profile);
@@ -183,7 +187,9 @@ export function registerJobLinksAutomation(
   handle("career:mcp:profiles", () => {
     const routes = read();
     return repo.profiles().map(({ id, label, preferredName, name, sheetId, status }) => ({
-      id, name: label || preferredName || name, destinationSheetId: sheetId, status, jobLinksRoute: describeRoute(routes[id], running.has(id)),
+      id, name: label || preferredName || name, destinationSheetId: sheetId, status,
+      jobOperationBusy: options.profileBusy?.(id) ?? false,
+      jobLinksRoute: describeRoute(routes[id], running.has(id)),
     }));
   });
   handle("career:mcp:save-route", (value, input) => {
@@ -222,7 +228,7 @@ export function registerJobLinksAutomation(
     const work: { id: string; route: Route; name: string }[] = [];
     for (const [id, route] of Object.entries(read())) {
       const profile = profiles.get(id);
-      if (!profile || running.has(id)) continue;
+      if (!profile || running.has(id) || options.profileBusy?.(id)) continue;
       if (route.manualImport) {
         work.push({ id, route, name: profile.label || profile.name });
         continue;

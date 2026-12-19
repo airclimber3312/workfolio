@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isHttpsJobLink, normalizedJobUrl } from "../../../shared/careerRules";
+import { isHttpsJobLink } from "../../../shared/careerRules";
 import { quotedTab } from "./sheetTabs";
 
 export const jobLinksSourceSchema = z.object({
@@ -46,7 +46,7 @@ export async function readSourceJobRows(source: JobLinksSource, request: (url: s
   if (!tab?.gridProperties) throw new Error("Specify an existing source tab or use its Google Sheets link with gid.");
   const { columnCount, rowCount } = tab.gridProperties;
   if (columnCount < 6) throw new Error("The source tab needs columns B through F.");
-  const rows = new Map<string, SourceJobRow>();
+  const rows: SourceJobRow[] = [];
   const readRows = async (first: number, end: number): Promise<void> => {
     const params = new URLSearchParams({
       fields: "sheets.data(rowData.values(formattedValue,hyperlink,textFormatRuns.format,effectiveFormat(backgroundColor,backgroundColorStyle,textFormat)))",
@@ -69,11 +69,10 @@ export async function readSourceJobRows(source: JobLinksSource, request: (url: s
       const uri = cell.textFormatRuns?.find(run => run.format?.link?.uri && !excludedText(run.format))?.format?.link?.uri;
       const url = (cell.hyperlink || uri || cell.formattedValue || "").trim();
       if (!isHttpsJobLink(url) || url.length > 4000) continue;
-      const key = normalizedJobUrl(url);
-      if (!rows.has(key)) rows.set(key, [title?.formattedValue || "", company?.formattedValue || "", url, description?.formattedValue || "", recommendation?.formattedValue || ""]);
-      if (rows.size >= 50000) throw new Error("Use a newer first row. Workfolio imports fewer than 50,000 source jobs at a time.");
+      rows.push([title?.formattedValue || "", company?.formattedValue || "", url, description?.formattedValue || "", recommendation?.formattedValue || ""]);
+      if (rows.length >= 50000) throw new Error("Use a newer first row. Workfolio imports fewer than 50,000 source jobs at a time.");
     }
   };
   if (source.firstRow <= rowCount) await readRows(source.firstRow, rowCount);
-  return [...rows.values()];
+  return rows;
 }

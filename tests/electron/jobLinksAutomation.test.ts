@@ -30,11 +30,11 @@ it("reads B:F from the requested source tab and preserves clipboard fields and l
   expect(new URL(request.mock.calls[1][0]).searchParams.get("ranges")).toBe("'Team''s jobs'!B1:F4");
   const clipboard = parseTsv(serializeTsv([sourceJobHeaders, ...rows]));
   expect(importLogRows(randomUUID(), clipboard, [], {
-    inferColumns: true, forceDate: true, date: "2026-12-20",
+    inferColumns: true, forceDate: true, preserveRows: true, date: "2026-12-20",
   })).toMatchObject([{
     title: "Software Engineer", company: "Example Co", url: "https://jobs.example/1?utm_source=sheet",
     description: "Line 1\nLine 2", stack: "React", date: "2026-12-20",
-  }]);
+  }, { title: "Duplicate", url: "https://jobs.example/1", date: "2026-12-20" }]);
 });
 
 it("reads source links beyond the first 100 rows and handles oversized range responses", async () => {
@@ -66,7 +66,7 @@ it("runs daily routes once after the configured time and retries generation with
     const first = ["Developer", "Example", "https://jobs.example/1", "Work", "React"];
     const second = ["Engineer", "Example", "https://jobs.example/2", "Work", "Node"];
     const readRows = vi.fn().mockResolvedValue([first]);
-    const importRows = vi.fn().mockResolvedValue({ imported: 1, skipped: 0 });
+    const importRows = vi.fn().mockResolvedValue({ imported: 1 });
     const queueWorkflow = vi.fn().mockImplementationOnce(() => { throw new Error("Workflow busy"); });
     let now = Date.parse("2026-12-20T15:55:00Z");
     const register = () => registerJobLinksAutomation((name, handler) => handlers.set(name, handler), repo, {
@@ -90,18 +90,18 @@ it("runs daily routes once after the configured time and retries generation with
     await invoke("run-due");
     expect(readRows).toHaveBeenCalledTimes(2);
     readRows.mockResolvedValue([first, second]);
-    importRows.mockResolvedValueOnce({ imported: 1, skipped: 1 });
+    importRows.mockResolvedValueOnce({ imported: 2 });
     expect(invoke("run-route", profile.id, "2026-12-19")).toMatchObject({ status: "Queued", date: "2026-12-19" });
     await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute).toMatchObject({
-      importStatus: "Completed", lastResult: { imported: 1, alreadyInDestination: 1, previouslySeen: 0 },
+      importStatus: "Completed", lastResult: { imported: 2, previouslySeen: 0 },
     }));
     expect(importRows).toHaveBeenLastCalledWith(profile.id, "destination", [first, second], "2026-12-19");
 
-    // Both URLs are in route history. Deleting the destination rows makes both eligible for a manual retest.
-    importRows.mockResolvedValueOnce({ imported: 2, skipped: 0 });
+    // A second manual copy sends the same rows again after the preceding run finishes.
+    importRows.mockResolvedValueOnce({ imported: 2 });
     invoke("run-route", profile.id, "2026-12-19");
-    await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute.lastResult).toMatchObject({
-      imported: 2, alreadyInDestination: 0, previouslySeen: 0,
+    await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute).toMatchObject({
+      importStatus: "Completed", lastResult: { imported: 2, previouslySeen: 0 },
     }));
     expect(importRows).toHaveBeenLastCalledWith(profile.id, "destination", [first, second], "2026-12-19");
     invoke("pause-route", profile.id);
@@ -129,11 +129,15 @@ it("acknowledges multiple imports immediately and records profile outcomes indep
     const b = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "B", sheetId: "dest_b", status: "Active", createdAt: 2, updatedAt: 2 }));
     const readRows = vi.fn((id: string) => id === a.id ? first : second);
     const queueWorkflow = vi.fn();
+    const profileBusy = vi.fn((id: string) => id === b.id);
     const automation = registerJobLinksAutomation((name, handler) => handlers.set(name, handler), repo, {
-      readRows, importRows: vi.fn().mockResolvedValue({ imported: 1, skipped: 0 }), queueWorkflow, log: vi.fn(),
+      readRows, importRows: vi.fn().mockResolvedValue({ imported: 1 }), queueWorkflow, profileBusy, log: vi.fn(),
     });
     const invoke = (key: string, ...args: unknown[]) => handlers.get("career:mcp:" + key)!(...args);
     for (const profile of [a, b]) invoke("save-route", profile.id, { time: null, source: { sheet: "source" } });
+    expect(invoke("run-route", b.id).status).toBe("Busy");
+    expect(readRows).not.toHaveBeenCalled();
+    profileBusy.mockReturnValue(false);
     const result = invoke("run-routes", [a.id, b.id, a.id], "2026-12-19");
     expect(result.imports.map((item: { status: string }) => item.status)).toEqual(["Queued", "Queued"]);
     expect(readRows).toHaveBeenCalledTimes(2);

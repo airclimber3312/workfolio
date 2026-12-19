@@ -18,7 +18,7 @@ import type {
   CareerImportMatch,
   CareerRuleJob,
 } from "../../../shared/career";
-import { jobRuleReasons, normalizedJobUrl } from "../../../shared/careerRules";
+import { jobRuleReasons } from "../../../shared/careerRules";
 import { formatGenerationStatus, generationSteps, generationStepStatus, hasGenerationResult, jobGenerationStatuses, type GenerationStep } from "../../../shared/careerGeneration";
 import { profileToday } from "../../../shared/careerWorkbook";
 import type { CareerJobPreferences } from "../../../shared/careerJobPreferences";
@@ -80,7 +80,6 @@ export function registerCareerBatch(
     evaluateAts?: (id:string,app:string,signal:AbortSignal) => Promise<unknown>;
     reconcile?: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
-    existingJobLinkUrls?: (id: string) => Promise<Set<string>>;
     syncDate?: (id: string, date: string) => Promise<unknown>;
     removeRed?: (
       id: string,
@@ -1549,7 +1548,7 @@ export function registerCareerBatch(
         duplicates: CareerImportMatch[] = [],
         errors: { profileId: string; message: string }[] = [];
       try {
-        let pending = importLogRows(id, rows, [], {
+        const pending = importLogRows(id, rows, [], {
           date: importDate || profileToday(repo.profile(id)),
           forceDate: true,
           inferColumns: true,
@@ -1563,16 +1562,7 @@ export function registerCareerBatch(
               const profile = repo.profile(id);
               assertProfileWritable(profile);
               if (profile.sheetId !== destinationSheetId) throw new Error("This profile's destination sheet changed.");
-              const known = await ops.existingJobLinkUrls?.(id) ??
-                new Set(applicationsFor(id, true).map(job => normalizedJobUrl(job.url)));
-              pending = pending.filter(job => {
-                const key = normalizedJobUrl(job.url);
-                if (known.has(key)) { skipped++; return false; }
-                known.add(key);
-                return true;
-              });
             }
-            if (!pending.length) return 0;
             ops.linksAdding?.(id, pending);
             return ops.append!(id, pending);
           });
