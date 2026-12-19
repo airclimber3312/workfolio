@@ -21,6 +21,7 @@ type Route = {
   timeZone: string;
   seen: string[];
   manualImport?: { date: string };
+  manualQueue?: string[];
   pendingWorkflowDate?: string;
   lastAttemptAt?: number;
   lastCompletedDate?: string;
@@ -36,9 +37,10 @@ const retryDelay = 15 * 60 * 1000;
 
 function describeRoute(route?: Route, running = false) {
   if (!route) return null;
-  const { seen, manualImport, ...summary } = route;
-  const importStatus = running ? "Running" : manualImport ? "Queued" : route.lastError ? "Failed" : route.lastResult ? "Completed" : "Idle";
-  return { ...summary, importStatus, queuedDate: manualImport?.date, knownLinks: seen.length };
+  const { seen, manualImport, manualQueue = [], ...summary } = route;
+  const queuedDates = running || !manualImport ? manualQueue : [manualImport.date, ...manualQueue];
+  const importStatus = running ? "Running" : queuedDates.length ? "Queued" : route.lastError ? "Failed" : route.lastResult ? "Completed" : "Idle";
+  return { ...summary, importStatus, runningDate: running ? manualImport?.date : undefined, queuedDate: queuedDates[0], queuedDates, knownLinks: seen.length };
 }
 
 export function registerJobLinksAutomation(
@@ -63,8 +65,13 @@ export function registerJobLinksAutomation(
     db.connection.prepare("INSERT INTO career_settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data")
       .run(settingsKey, JSON.stringify(routes));
   };
-  const save = (id: string, route: Route) => db.transaction(() => write({ ...read(), [id]: route }));
+  const save = (id: string, route: Route) => db.transaction(() => {
+    const routes = read();
+    routes[id] = { ...route, manualQueue: routes[id]?.manualQueue };
+    write(routes);
+  });
   const running = new Set<string>();
+  const unavailable = (id: string) => running.has(id) || options.profileBusy?.(id);
   const run = async (id: string, route: Route, copiesFinished: () => Promise<void>, selectedDate?: string) => {
     if (running.has(id)) throw new Error("Job Links import is already running for this profile.");
     const profile = repo.profile(id);
@@ -88,7 +95,7 @@ export function registerJobLinksAutomation(
         setStage("Queue workflow");
         options.queueWorkflow(id, pendingDate);
         const result = { imported: 0, candidates: 0, ...route.lastResult, workflowQueued: true, date: pendingDate };
-        save(id, { ...route, stage: undefined, manualImport: undefined, lastAttemptAt: undefined, pendingWorkflowDate: undefined, lastResult: result, lastError: undefined });
+        save(id, { ...route, stage: undefined, lastAttemptAt: undefined, pendingWorkflowDate: undefined, lastResult: result, lastError: undefined });
         return result;
       }
       const seen = new Set(route.seen);
@@ -145,9 +152,38 @@ export function registerJobLinksAutomation(
         options.log("Job Links import failed for " + name + ". " + message);
       } finally {
         void copiesFinished();
+        // A later copy for this profile can start while other profiles finish.
+        void startWaiting([id]).catch(error => options.log("Job Links queue failed. " + (error as Error).message));
       }
     }));
   };
+
+  function takeWaiting(ids: string[]) {
+    return db.transaction(() => {
+      const routes = read();
+      const profiles = new Map(repo.profiles().map(profile => [profile.id, profile]));
+      let changed = false;
+      const entries = ids.flatMap(id => {
+        const route = routes[id];
+        if (!route || unavailable(id) || (!route.manualImport && !route.manualQueue?.length)) return [];
+        const profile = profiles.get(id);
+        if (!profile) return [];
+        if (!route.manualImport) {
+          const [date, ...manualQueue] = route.manualQueue!;
+          route.manualImport = { date };
+          route.manualQueue = manualQueue;
+          changed = true;
+        }
+        return [{ id, route, name: profile.label || profile.name }];
+      });
+      if (changed) write(routes);
+      return entries;
+    });
+  }
+
+  function startWaiting(ids: string[]) {
+    return startGroup(takeWaiting(ids));
+  }
 
   const queue = (ids: string[], date?: string) => {
     const now = clock();
@@ -157,21 +193,17 @@ export function registerJobLinksAutomation(
       const entries = ids.map(id => {
         const route = routes[id];
         if (!route) return { profileId: id, status: "Rejected", error: "Set up this profile's Job Links route first." };
-        if (running.has(id) || route.manualImport) {
-          return { profileId: id, status: running.has(id) ? "Running" : "Queued", date: route.manualImport?.date };
-        }
-        if (options.profileBusy?.(id)) {
-          return { profileId: id, status: "Busy", error: "This profile already has a job operation queued or running." };
-        }
         try {
           const profile = repo.profile(id);
           assertProfileWritable(profile);
           if (profile.sheetId !== route.destinationSheetId) throw new Error("The profile's destination sheet changed. Save the Job Links route again.");
           const selectedDate = date ?? zonedCallInput(now, normalizeProfileTimezone(profile.timezone)).slice(0, 10);
-          const updated = { ...route, manualImport: { date: selectedDate }, lastError: undefined };
-          routes[id] = updated;
-          changed = true;
-          return { profileId: id, status: "Queued", date: selectedDate, name: profile.label || profile.name, route: updated };
+          const manualQueue = route.manualQueue ?? [];
+          if (!manualQueue.includes(selectedDate) && (running.has(id) || route.manualImport?.date !== selectedDate)) {
+            routes[id] = { ...route, manualQueue: [...manualQueue, selectedDate] };
+            changed = true;
+          }
+          return { profileId: id, status: "Queued", date: selectedDate, waitingForProfile: !!unavailable(id) };
         } catch (error) {
           return { profileId: id, status: "Rejected", error: (error as Error).message };
         }
@@ -179,9 +211,9 @@ export function registerJobLinksAutomation(
       if (changed) write(routes);
       return entries;
     });
-    const accepted = submissions.flatMap(item => item.route ? [{ id: item.profileId, route: item.route, name: item.name }] : []);
-    void startGroup(accepted).catch(error => options.log("Job Links queue failed. " + (error as Error).message));
-    return submissions.map(({ route, name, ...item }) => item);
+    const accepted = submissions.filter(item => item.status === "Queued").map(item => item.profileId);
+    void startWaiting(accepted).catch(error => options.log("Job Links queue failed. " + (error as Error).message));
+    return submissions;
   };
 
   handle("career:mcp:profiles", () => {
@@ -194,7 +226,8 @@ export function registerJobLinksAutomation(
   });
   handle("career:mcp:save-route", (value, input) => {
     const id = profileId.parse(value), request = requestSchema.parse(input);
-    if (running.has(id) || read()[id]?.manualImport) throw new Error("Wait for this profile's Job Links import to finish.");
+    const pending = read()[id];
+    if (running.has(id) || pending?.manualImport || pending?.manualQueue?.length) throw new Error("Wait for this profile's Job Links imports to finish.");
     const profile = repo.profile(id);
     assertProfileWritable(profile);
     if (!profile.sheetId) throw new Error("Connect a destination Google Sheet to this profile in Workfolio first.");
@@ -225,14 +258,10 @@ export function registerJobLinksAutomation(
   }));
   handle("career:mcp:run-due", async () => {
     const profiles = new Map(repo.profiles().map(profile => [profile.id, profile]));
-    const work: { id: string; route: Route; name: string }[] = [];
+    const work = takeWaiting([...profiles.keys()]);
     for (const [id, route] of Object.entries(read())) {
       const profile = profiles.get(id);
-      if (!profile || running.has(id) || options.profileBusy?.(id)) continue;
-      if (route.manualImport) {
-        work.push({ id, route, name: profile.label || profile.name });
-        continue;
-      }
+      if (!profile || unavailable(id) || route.manualImport || route.manualQueue?.length) continue;
       if (!route.time || profile.sheetId !== route.destinationSheetId) continue;
       try { assertProfileWritable(profile); } catch { continue; }
       const now = clock(), wall = zonedCallInput(now, route.timeZone);

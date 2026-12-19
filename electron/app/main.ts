@@ -493,13 +493,10 @@ app.whenReady().then(async () => {
       jobLinksServer.on("listening", () => log("Job Links MCP is listening on localhost."));
     }
   } catch (error) { log("Job Links MCP could not start. " + (error as Error).message, "error"); }
-  let dailyJobLinksRunning = false;
   async function runDailyJobLinks() {
-    if (dailyJobLinksRunning || backupBusy || shuttingDown) return;
-    dailyJobLinksRunning = true;
+    if (backupBusy || shuttingDown) return;
     try { await jobLinksOperation("run-due"); }
     catch (error) { if (!shuttingDown) log("Daily Job Links sync. " + (error as Error).message, "error"); }
-    finally { dailyJobLinksRunning = false; }
   }
   const dailyJobLinksTimer = setInterval(() => void runDailyJobLinks(), 60000);
   dailyJobLinksTimer.unref();

@@ -129,20 +129,15 @@ it("acknowledges multiple imports immediately and records profile outcomes indep
     const b = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "B", sheetId: "dest_b", status: "Active", createdAt: 2, updatedAt: 2 }));
     const readRows = vi.fn((id: string) => id === a.id ? first : second);
     const queueWorkflow = vi.fn();
-    const profileBusy = vi.fn((id: string) => id === b.id);
     const automation = registerJobLinksAutomation((name, handler) => handlers.set(name, handler), repo, {
-      readRows, importRows: vi.fn().mockResolvedValue({ imported: 1 }), queueWorkflow, profileBusy, log: vi.fn(),
+      readRows, importRows: vi.fn().mockResolvedValue({ imported: 1 }), queueWorkflow, log: vi.fn(),
     });
     const invoke = (key: string, ...args: unknown[]) => handlers.get("career:mcp:" + key)!(...args);
     for (const profile of [a, b]) invoke("save-route", profile.id, { time: null, source: { sheet: "source" } });
-    expect(invoke("run-route", b.id).status).toBe("Busy");
-    expect(readRows).not.toHaveBeenCalled();
-    profileBusy.mockReturnValue(false);
     const result = invoke("run-routes", [a.id, b.id, a.id], "2026-12-19");
     expect(result.imports.map((item: { status: string }) => item.status)).toEqual(["Queued", "Queued"]);
     expect(readRows).toHaveBeenCalledTimes(2);
     expect(automation.busy()).toBe(true);
-    expect(invoke("run-route", a.id).status).toBe("Running");
     finishFirst([["Developer", "Example", "https://jobs.example/1", "Work", "React"]]);
     await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute).toMatchObject({
       importStatus: "Running",
@@ -158,6 +153,60 @@ it("acknowledges multiple imports immediately and records profile outcomes indep
     finishFirst([]);
     finishSecond([]);
     await Promise.allSettled([first, second]);
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("queues requests behind a busy profile and resumes each import without another request", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-waiting-job-links-"));
+  const db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db);
+  const handlers = new Map<string, (...args: any[]) => any>();
+  type Rows = import("../../electron/features/career/jobLinksSource").SourceJobRow[];
+  let finishFirst!: (rows: Rows) => void;
+  const first = new Promise<Rows>(resolve => { finishFirst = resolve; });
+  const rows: Rows = [["Developer", "Example", "https://jobs.example/1", "Work", "React"]];
+  try {
+    const profile = repo.saveProfile(profileSchema.parse({
+      id: randomUUID(), name: "Engineer", sheetId: "destination", status: "Active", createdAt: 1, updatedAt: 1,
+    }));
+    const profileBusy = vi.fn(() => true);
+    const readRows = vi.fn().mockResolvedValue(rows).mockReturnValueOnce(first);
+    const importRows = vi.fn().mockResolvedValue({ imported: 1 });
+    const queueWorkflow = vi.fn(() => profileBusy.mockReturnValue(true));
+    const register = () => registerJobLinksAutomation((name, handler) => handlers.set(name, handler), repo, {
+      profileBusy, readRows, importRows, queueWorkflow, log: vi.fn(),
+    });
+    register();
+    const invoke = (key: string, ...args: unknown[]) => handlers.get("career:mcp:" + key)!(...args);
+    const enqueue = (date: string) => invoke("run-route", profile.id, date);
+    const status = () => invoke("profiles")[0].jobLinksRoute;
+    invoke("save-route", profile.id, { time: null, source: { sheet: "source" } });
+    expect(enqueue("2026-12-19")).toMatchObject({ status: "Queued", waitingForProfile: true });
+    expect(status()).toMatchObject({ importStatus: "Queued", queuedDates: ["2026-12-19"] });
+    await invoke("run-due");
+    expect(readRows).not.toHaveBeenCalled();
+
+    register();
+    profileBusy.mockReturnValue(false);
+    const current = invoke("run-due");
+    expect(status()).toMatchObject({ importStatus: "Running", runningDate: "2026-12-19" });
+    expect(enqueue("2026-12-20")).toMatchObject({ status: "Queued", waitingForProfile: true });
+    enqueue("2026-12-20");
+    expect(status().queuedDates).toEqual(["2026-12-20"]);
+    expect(readRows).toHaveBeenCalledTimes(1);
+    finishFirst(rows);
+    await current;
+    expect(status()).toMatchObject({ importStatus: "Queued", queuedDate: "2026-12-20" });
+    expect(importRows).toHaveBeenCalledTimes(1);
+
+    profileBusy.mockReturnValue(false);
+    await invoke("run-due");
+    expect(status()).toMatchObject({ importStatus: "Completed", queuedDates: [], lastResult: { date: "2026-12-20" } });
+    expect(importRows.mock.calls.map(args => args[3])).toEqual(["2026-12-19", "2026-12-20"]);
+  } finally {
+    finishFirst([]);
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }

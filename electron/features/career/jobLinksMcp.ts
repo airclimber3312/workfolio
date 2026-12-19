@@ -25,7 +25,7 @@ function tools(version: string, invoke: Invoke) {
     annotations: { readOnlyHint: true },
   }, () => result("profiles"));
   mcp.registerTool("import_profile_job_links_now", {
-    description: "Queue one profile's saved route and copy its source rows like Copy clipboard. Use list_job_link_profiles for progress and confirmed counts, or import_job_links_for_profiles_now for multiple profiles.",
+    description: "Queue one profile's saved route and copy its source rows like Copy clipboard. A busy profile's request waits and starts automatically. Use list_job_link_profiles for status, or import_job_links_for_profiles_now for multiple profiles.",
     inputSchema: { profileId, date: importDate },
     annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
   }, input => result("run-route", input.profileId, input.date));
