@@ -477,16 +477,22 @@ app.whenReady().then(async () => {
     catch (error) { throw new Error(backend.redact((error as Error).message)); }
   };
   let jobLinksServer: ReturnType<typeof startJobLinksMcp> | undefined;
-  if (process.env.WORKFOLIO_MCP_TOKEN) {
-    try {
+  try {
+    let mcpToken = process.env.WORKFOLIO_MCP_TOKEN;
+    if (!mcpToken && process.platform === "win32" && !profileOverride && !explicitProfile && process.env.LOCALAPPDATA) {
+      const tokenFile = path.join(process.env.LOCALAPPDATA, "Workfolio", "MCP", "token");
+      try { mcpToken = fs.readFileSync(tokenFile, "utf8").trim(); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    if (mcpToken) {
       jobLinksServer = startJobLinksMcp({
-        port: Number(process.env.WORKFOLIO_MCP_PORT || 47451), token: process.env.WORKFOLIO_MCP_TOKEN,
+        port: Number(process.env.WORKFOLIO_MCP_PORT || 47451), token: mcpToken,
         version: app.getVersion(), invoke: jobLinksOperation,
       });
       jobLinksServer.on("error", error => log("Job Links MCP could not listen. " + error.message, "error"));
       jobLinksServer.on("listening", () => log("Job Links MCP is listening on localhost."));
-    } catch (error) { log("Job Links MCP could not start. " + (error as Error).message, "error"); }
-  }
+    }
+  } catch (error) { log("Job Links MCP could not start. " + (error as Error).message, "error"); }
   let dailyJobLinksRunning = false;
   async function runDailyJobLinks() {
     if (dailyJobLinksRunning || backupBusy || shuttingDown) return;

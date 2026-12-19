@@ -6,23 +6,17 @@ Each profile has one saved source route. Multiple profiles can use different tab
 
 ## Connect privately
 
-1. In PowerShell, set a local token for Workfolio and start a fresh Workfolio process from that session. The MCP listener starts only when `WORKFOLIO_MCP_TOKEN` is set. It listens at `http://127.0.0.1:47451/mcp` by default.
+1. Create a Secure MCP Tunnel in the OpenAI Platform, associate it with your ChatGPT workspace, and create a runtime key with tunnel access. Download the OpenAI tunnel client for Windows and extract it to a permanent folder. [Secure MCP Tunnel setup](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) · [Tunnel client downloads](https://github.com/openai/tunnel-client/releases)
+
+2. From the Workfolio repository, run this once in PowerShell. Enter the tunnel ID and runtime key when prompted. If the tunnel client is outside your PATH, enter the full path to its executable.
 
    ```powershell
-   $env:WORKFOLIO_MCP_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('hex')"
+   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup-job-links-tunnel.ps1
    ```
 
-2. Create a Secure MCP Tunnel in the OpenAI Platform and associate it with the ChatGPT workspace you will use. Set `CONTROL_PLANE_API_KEY` in the tunnel client's environment using a runtime key with tunnel access. Use the same local Workfolio token in the tunnel client's environment. Run the following after setting `$env:CONTROL_PLANE_TUNNEL_ID` to your tunnel ID. The extra header is attached locally by the tunnel client. [Secure MCP Tunnel setup](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) · [Tunnel client settings](https://github.com/openai/tunnel-client/blob/master/docs/configuration.md)
+   The script stores the Workfolio token under your Windows profile and encrypts the OpenAI runtime key for your Windows account. The **Workfolio Job Links Tunnel** task runs in the background at sign-in. It opens Workfolio from the standard install location when found. For a portable installation, add `-WorkfolioPath` followed by the executable's full path. The tunnel waits for Workfolio when you open it manually. To replace an expired runtime key, rerun the script with `-ReplaceRuntimeKey`.
 
-   ```powershell
-   $env:MCP_EXTRA_HEADERS = 'X-Workfolio-MCP-Token: env:WORKFOLIO_MCP_TOKEN'
-   $env:MCP_OAUTH_DISCOVERY = 'disabled'
-   tunnel-client init --sample sample_mcp_remote_no_auth --profile workfolio --tunnel-id $env:CONTROL_PLANE_TUNNEL_ID --mcp-server-url http://127.0.0.1:47451/mcp
-   tunnel-client doctor --profile workfolio --explain
-   tunnel-client run --profile workfolio
-   ```
-
-3. In ChatGPT on the web, add a private custom MCP server with **Tunnel** as the connection and select this tunnel. Test by asking ChatGPT to list your Workfolio Job Links profiles. Availability depends on your workspace's plugin controls. [Connect from ChatGPT](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels#connect-from-chatgpt)
+3. Quit and reopen the updated Workfolio once, so it starts its local MCP listener with the saved token. If you already have a tunnel running in PowerShell, stop that session with Ctrl+C so the Windows task takes over. In ChatGPT on the web, add a private custom MCP server with **Tunnel** as the connection and select this tunnel. Test by asking ChatGPT to list your Workfolio Job Links profiles. Availability depends on your workspace's plugin controls. [Connect from ChatGPT](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels#connect-from-chatgpt)
 
 ## Tell ChatGPT where the jobs go
 
