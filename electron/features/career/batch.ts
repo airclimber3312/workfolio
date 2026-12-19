@@ -80,7 +80,7 @@ export function registerCareerBatch(
     evaluateAts?: (id:string,app:string,signal:AbortSignal) => Promise<unknown>;
     reconcile?: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
-    syncImportDestination?: (id: string) => Promise<unknown>;
+    existingJobLinkUrls?: (id: string) => Promise<Set<string>>;
     syncDate?: (id: string, date: string) => Promise<unknown>;
     removeRed?: (
       id: string,
@@ -1563,8 +1563,8 @@ export function registerCareerBatch(
               const profile = repo.profile(id);
               assertProfileWritable(profile);
               if (profile.sheetId !== destinationSheetId) throw new Error("This profile's destination sheet changed.");
-              await ops.syncImportDestination?.(id);
-              const known = new Set(applicationsFor(id, true).map(job => normalizedJobUrl(job.url)));
+              const known = await ops.existingJobLinkUrls?.(id) ??
+                new Set(applicationsFor(id, true).map(job => normalizedJobUrl(job.url)));
               pending = pending.filter(job => {
                 const key = normalizedJobUrl(job.url);
                 if (known.has(key)) { skipped++; return false; }

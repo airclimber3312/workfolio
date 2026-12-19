@@ -1712,9 +1712,9 @@ export function registerCareer(
       return sheets.remove(id, apps);
     },
     sync: (id) => sheets.pull(id),
-    syncImportDestination: id => {
+    existingJobLinkUrls: id => {
       assertNoDirectGeneration(id);
-      return sheets.pull(id, true, true);
+      return sheets.existingJobLinkUrls(id);
     },
     syncDate: (id, date) => sheets.syncDate(id, date, true),
     removeRed: (id, ids, progress) => sheets.removeWorkflowRed(id, ids, progress),

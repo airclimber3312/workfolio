@@ -139,6 +139,20 @@ function fixture() {
     service: new NativeCareerSheets(repo, { request } as any),
   };
 }
+it("checks current and archived Job Links from column E without refreshing or writing the workbook", async () => {
+  const f = fixture();
+  const archive = "O'Neil - Links - old";
+  f.tables[archive].push([1, "10/01/2026", "Engineer", "Archive", "https://example.com/archived?utm_source=old"]);
+  const known = await f.service.existingJobLinkUrls(f.p.id);
+  expect([...known]).toEqual(["https://example.com/one", "https://example.com/two", "https://example.com/three", "https://example.com/archived"]);
+  expect(f.request.mock.calls.map(([, url]) => new URL(url).searchParams.get("ranges")).filter(Boolean)).toEqual([
+    expect.stringMatching(/Links'!E1:E\d+$/),
+    expect.stringMatching(/Links - old'!E1:E\d+$/),
+  ]);
+  expect(f.request.mock.calls.every(([, , method]) => !method || method === "GET")).toBe(true);
+  expect(f.repo.applications(f.p.id)).toEqual([]);
+});
+
 it("cleans up tracked document files after successful clear and delete operations", async () => {
   const f = fixture();
   const outputFolder = fs.mkdtempSync(path.join(f.root, "generated-"));

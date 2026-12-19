@@ -24,7 +24,8 @@ type Route = {
   pendingWorkflowDate?: string;
   lastAttemptAt?: number;
   lastCompletedDate?: string;
-  lastResult?: { imported: number; candidates: number; workflowQueued: boolean; date: string };
+  stage?: string;
+  lastResult?: { imported: number; candidates: number; workflowQueued: boolean; date: string; sourceLinks?: number; previouslySeen?: number };
   lastError?: string;
 };
 const settingsKey = "job-links:daily-routes";
@@ -66,47 +67,55 @@ export function registerJobLinksAutomation(
     assertProfileWritable(profile);
     if (profile.sheetId !== route.destinationSheetId) throw new Error("The profile's destination sheet changed. Save the Job Links route again.");
     running.add(id);
-    let step = "Queue workflow";
     try {
       const attemptedAt = clock();
       const date = selectedDate ?? zonedCallInput(attemptedAt, normalizeProfileTimezone(profile.timezone)).slice(0, 10);
-      route = { ...route, lastAttemptAt: attemptedAt, lastError: undefined };
+      const setStage = (stage: string) => {
+        route = { ...route, stage };
+        save(id, route);
+      };
+      route = { ...route, lastAttemptAt: attemptedAt, lastError: undefined, stage: undefined };
       save(id, route);
       let workflowQueued = false;
-      if (route.pendingWorkflowDate) {
+      const pendingDate = route.pendingWorkflowDate;
+      if (pendingDate) {
+        setStage("Waiting for the other imports before queuing workflow");
         await copiesFinished();
-        options.queueWorkflow(id, route.pendingWorkflowDate);
-        const result = { imported: route.lastResult?.imported ?? 0, candidates: route.lastResult?.candidates ?? 0, workflowQueued: true, date: route.pendingWorkflowDate };
-        save(id, { ...route, manualImport: undefined, lastAttemptAt: undefined, pendingWorkflowDate: undefined, lastResult: result, lastError: undefined });
+        setStage("Queue workflow");
+        options.queueWorkflow(id, pendingDate);
+        const result = { imported: 0, candidates: 0, ...route.lastResult, workflowQueued: true, date: pendingDate };
+        save(id, { ...route, stage: undefined, manualImport: undefined, lastAttemptAt: undefined, pendingWorkflowDate: undefined, lastResult: result, lastError: undefined });
         return result;
       }
       const seen = new Set(route.seen);
-      step = "Read source spreadsheet";
-      const rows = (await options.readRows(id, route.source)).filter(row => !seen.has(normalizedJobUrl(row[2])));
-      step = "Import into the destination spreadsheet";
+      setStage("Read source spreadsheet");
+      const source = await options.readRows(id, route.source);
+      const rows = source.filter(row => !seen.has(normalizedJobUrl(row[2])));
+      const counts = { sourceLinks: source.length, previouslySeen: source.length - rows.length, candidates: rows.length };
+      if (rows.length) setStage("Check for duplicates and copy rows to the destination");
       const imported = rows.length ? await options.importRows(id, route.destinationSheetId, rows, date) : { imported: 0 };
       for (const row of rows) seen.add(normalizedJobUrl(row[2]));
       if (route.source.runWorkflow && imported.imported) {
         // Checkpoint the import before starting generation so a failed queue request can be retried.
         route = {
           ...route, seen: [...seen], pendingWorkflowDate: date,
-          lastResult: { imported: imported.imported, candidates: rows.length, workflowQueued: false, date },
+          lastResult: { imported: imported.imported, ...counts, workflowQueued: false, date },
         };
-        save(id, route);
-        step = "Queue workflow";
+        setStage("Waiting for the other imports before queuing workflow");
         await copiesFinished();
+        setStage("Queue workflow");
         options.queueWorkflow(id, date);
         workflowQueued = true;
       }
-      const result = { imported: imported.imported, candidates: rows.length, workflowQueued, date };
+      const result = { imported: imported.imported, ...counts, workflowQueued, date };
       save(id, {
-        ...route, manualImport: undefined, seen: [...seen], pendingWorkflowDate: undefined, lastError: undefined, lastResult: result,
+        ...route, stage: undefined, manualImport: undefined, seen: [...seen], pendingWorkflowDate: undefined, lastError: undefined, lastResult: result,
         lastCompletedDate: selectedDate ? route.lastCompletedDate : zonedCallInput(attemptedAt, route.timeZone).slice(0, 10),
       });
       return result;
     } catch (error) {
-      const message = step + ". " + (error as Error).message;
-      save(id, { ...route, manualImport: undefined, lastError: message.slice(0, 500) });
+      const message = (route.stage ? route.stage + ". " : "") + (error as Error).message;
+      save(id, { ...route, stage: undefined, manualImport: undefined, lastError: message.slice(0, 500) });
       throw new Error(message);
     } finally {
       running.delete(id);

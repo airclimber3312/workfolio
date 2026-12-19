@@ -74,8 +74,6 @@ export async function readSourceJobRows(source: JobLinksSource, request: (url: s
       if (rows.size >= 50000) throw new Error("Use a newer first row. Workfolio imports fewer than 50,000 source jobs at a time.");
     }
   };
-  for (let first = source.firstRow; first <= rowCount; first += 1000) {
-    await readRows(first, Math.min(first + 999, rowCount));
-  }
+  if (source.firstRow <= rowCount) await readRows(source.firstRow, rowCount);
   return [...rows.values()];
 }

@@ -13,7 +13,7 @@ import type { CareerGoogle } from "./google";
 import { resolveWorkbookTabs, quotedTab, workbookTabs } from "./sheetTabs";
 import { importSheetTables } from "./sheetData";
 import { importLogRows, applicationRow, headerKey } from "./tabular";
-import { normalizedJobUrl } from "../../../shared/careerRules";
+import { isHttpsJobLink, normalizedJobUrl } from "../../../shared/careerRules";
 import { formatGenerationStatus, hasGenerationResult } from "../../../shared/careerGeneration";
 import {
   visibleLogHeaders,
@@ -2830,6 +2830,42 @@ export class NativeCareerSheets {
       })),
     });
     for (const {key} of columns) this.wrappedStatusColumns.add(key);
+  }
+  async existingJobLinkUrls(id: string) {
+    const { names } = await this.tabs(id, false, false);
+    const known = new Set<string>();
+    const read = async (title: string, first: number, last: number): Promise<void> => {
+      const query = new URLSearchParams({
+        includeGridData: "true",
+        ranges: quotedTab(title) + "!E" + first + ":E" + last,
+        fields: "sheets.data.rowData.values(formattedValue,hyperlink,textFormatRuns.format.link.uri,userEnteredValue.formulaValue)",
+      });
+      let result;
+      try { result = await this.google.request(id, this.url(id) + "?" + query); }
+      catch (error) {
+        if (first === last || !/API response exceeds/.test((error as Error).message)) throw error;
+        const middle = Math.floor((first + last) / 2);
+        await read(title, first, middle);
+        await read(title, middle + 1, last);
+        return;
+      }
+      for (const sheet of result.sheets ?? []) {
+        for (const block of sheet.data ?? []) {
+          for (const row of block.rowData ?? []) {
+            const cell = row.values?.[0];
+            const url = (cell?.hyperlink ||
+              cell?.textFormatRuns?.find((run: { format?: { link?: { uri?: string } } }) => run.format?.link?.uri)?.format.link.uri ||
+              /^=HYPERLINK\(\s*"([^"]+)"/i.exec(cell?.userEnteredValue?.formulaValue ?? "")?.[1] ||
+              cell?.formattedValue || "").trim();
+            if (isHttpsJobLink(url)) known.add(normalizedJobUrl(url));
+          }
+        }
+      }
+    };
+    for (const title of [names.Links, names["Links - old"]].filter(Boolean)) {
+      await read(title, 1, this.property(id, title)?.gridProperties?.rowCount || 1000);
+    }
+    return known;
   }
   async append(id: string, apps: CareerApplication[]) {
     this.duplicateImports.set(id, []);

@@ -37,6 +37,23 @@ it("reads B:F from the requested source tab and preserves clipboard fields and l
   }]);
 });
 
+it("reads source links beyond the first 100 rows and handles oversized range responses", async () => {
+  const source = jobLinksSourceSchema.parse({ sheet: "source", tab: "Jobs" });
+  const request = vi.fn(async (url: string) => {
+    const range = new URL(url).searchParams.get("ranges");
+    if (!range) return { sheets: [{ properties: { title: "Jobs", gridProperties: { rowCount: 202, columnCount: 6 } } }] };
+    const [, first, last] = /!B(\d+):F(\d+)$/.exec(range)!.map(Number);
+    if (first === 1 && last === 202) throw new Error("API response exceeds limit");
+    return { sheets: [{ data: [{ rowData: Array.from({ length: last - first + 1 }, (_, i) => ({
+      values: [{}, {}, { formattedValue: "https://jobs.example/" + (first + i) }],
+    })) }] }] };
+  });
+  const rows = await readSourceJobRows(source, request);
+  expect(rows).toHaveLength(202);
+  expect(rows.at(-1)?.[2]).toBe("https://jobs.example/202");
+  expect(request).toHaveBeenCalledTimes(4);
+});
+
 it("runs daily routes once after the configured time and retries generation without reimporting rows", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-job-links-"));
   const db = new WorkspaceDatabase(root);
