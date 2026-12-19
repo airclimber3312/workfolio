@@ -82,6 +82,8 @@ import { ProfileDocuments, profileDocumentFilename } from "./profileDocuments";
 import { normalizeLinkedinHtml } from "./linkedinImport";
 import { normalizeTemplate } from "./templateImport";
 import { applicationRow, serializeTsv } from "./tabular";
+import { registerJobLinksAutomation } from "./jobLinksAutomation";
+import { readSourceJobRows, sourceJobHeaders } from "./jobLinksSource";
 import {
   visibleLogHeaders,
   profileToday,
@@ -1710,6 +1712,10 @@ export function registerCareer(
       return sheets.remove(id, apps);
     },
     sync: (id) => sheets.pull(id),
+    syncImportDestination: id => {
+      assertNoDirectGeneration(id);
+      return sheets.pull(id, true, true);
+    },
     syncDate: (id, date) => sheets.syncDate(id, date, true),
     removeRed: (id, ids, progress) => sheets.removeWorkflowRed(id, ids, progress),
     prepared: async (id, app) => {
@@ -1825,6 +1831,19 @@ export function registerCareer(
         }),
       ),
     );
+  });
+  registerJobLinksAutomation(handle, repo, {
+    readRows: (id, source) => readSourceJobRows(source, url => google.request(id, url)),
+    importRows: async (id, destinationSheetId, rows, date) => {
+      const result = await batch.importSourceRows(id, destinationSheetId, serializeTsv([sourceJobHeaders, ...rows]), date);
+      if (result.errors.length) throw new Error(result.errors[0].message);
+      return result;
+    },
+    queueWorkflow: (id, date) => {
+      const { aggressive, removeNotValid, fillDocumentContents, evaluateAts } = readJobPreferences(jobPreferencesKey(id));
+      batch.startImportedWorkflow(id, date, { aggressive, removeNotValid, fillDocumentContents, evaluateAts });
+    },
+    log: message => { void emitLog(message); },
   });
   return {
     busy: () => !!busy.size || batch.running(),

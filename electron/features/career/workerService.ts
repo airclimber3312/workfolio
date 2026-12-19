@@ -10,6 +10,7 @@ import { registerCalendarWorker } from "./calendarWorkerService";
 import { registerBackgroundWorker } from "./backgroundWorkerService";
 import { registerCareerLocalActions } from "./localHostActions";
 import { replyCareerCipher } from "./workerCipher";
+import type { JobLinksMcpOperation } from "./jobLinksMcp";
 
 /** Profile I/O, parsing, cache transactions and AI orchestration never execute on Electron's UI thread. */
 export async function registerCareerWorker(
@@ -124,7 +125,7 @@ export async function registerCareerWorker(
         if (message.type === "ready") {
           ready = true;
           for (const name of message.channels)
-            if (!name.startsWith("career:calls:") && !channels.has(name)) {
+            if (!name.startsWith("career:calls:") && !name.startsWith("career:mcp:") && !channels.has(name)) {
               channels.add(name);
               handle(name, (...args) => invoke(name, args));
             }
@@ -163,6 +164,7 @@ export async function registerCareerWorker(
   } catch (error) { await calendar.close(); throw error; }
   try { await start(); } catch (error) { await Promise.all([calendar.close(), reads.close()]); throw error; }
   return {
+    jobLinksMcp: (operation: JobLinksMcpOperation, ...args: unknown[]) => invoke("career:mcp:" + operation, args),
     reminderSnapshot: (): Promise<import("../../../shared/careerCallReminders").CallReminderSnapshot> => calendar.invoke("career:calls:reminder-snapshot", []),
     reminderPayload: (id?: string): Promise<import("../../../shared/careerCallReminders").CallReminderPayload> => calendar.invoke("career:calls:reminder-payload", [id]),
     busy: () => running || pending.size > 0 || calendar.busy() || reads.busy(),

@@ -21,6 +21,7 @@ import type {
 import { jobRuleReasons, normalizedJobUrl } from "../../../shared/careerRules";
 import { formatGenerationStatus, generationSteps, generationStepStatus, hasGenerationResult, jobGenerationStatuses, type GenerationStep } from "../../../shared/careerGeneration";
 import { profileToday } from "../../../shared/careerWorkbook";
+import type { CareerJobPreferences } from "../../../shared/careerJobPreferences";
 import { CareerRepository } from "./repository";
 import { parseTsv, importLogRows } from "./tabular";
 import { excludedClipboardLinks } from "./clipboard";
@@ -79,6 +80,7 @@ export function registerCareerBatch(
     evaluateAts?: (id:string,app:string,signal:AbortSignal) => Promise<unknown>;
     reconcile?: (id: string, app: string) => Promise<unknown>;
     sync: (id: string) => Promise<unknown>;
+    syncImportDestination?: (id: string) => Promise<unknown>;
     syncDate?: (id: string, date: string) => Promise<unknown>;
     removeRed?: (
       id: string,
@@ -1319,7 +1321,7 @@ export function registerCareerBatch(
       if (tasks.some((t) => t.state === "Queued")) void run();
     }
   }
-  handle("career:batch:start", (kind, value, selection, scopeValue) => {
+  const startBatch = (kind: unknown, value: unknown, selection: unknown, scopeValue: unknown) => {
     const scope = z
       .object({
         date: z
@@ -1506,7 +1508,8 @@ export function registerCareerBatch(
     persist();
     wakeWorkers();
     void run();
-  });
+  };
+  handle("career:batch:start", startBatch);
   handle("career:batch:cancel", () => {
     cancelled = true;
     controller.abort();
@@ -1517,7 +1520,7 @@ export function registerCareerBatch(
       }
     persist();
   });
-  handle("career:batch:import", async (value, text, html, dateValue) => {
+  const importRows = async (value: unknown, text: unknown, html: unknown, dateValue: unknown, destinationSheetId?: string) => {
     const importDate =
       dateValue === undefined
         ? undefined
@@ -1546,7 +1549,7 @@ export function registerCareerBatch(
         duplicates: CareerImportMatch[] = [],
         errors: { profileId: string; message: string }[] = [];
       try {
-        const pending = importLogRows(id, rows, [], {
+        let pending = importLogRows(id, rows, [], {
           date: importDate || profileToday(repo.profile(id)),
           forceDate: true,
           inferColumns: true,
@@ -1555,7 +1558,21 @@ export function registerCareerBatch(
         }).map((row) => ({ ...row, id: randomUUID() }));
         if (!pending.length) return {imported, skipped, applications, duplicates, errors};
         if (ops.append) {
-          const added = await ops.locked(id, () => {
+          const added = await ops.locked(id, async () => {
+            if (destinationSheetId) {
+              const profile = repo.profile(id);
+              assertProfileWritable(profile);
+              if (profile.sheetId !== destinationSheetId) throw new Error("This profile's destination sheet changed.");
+              await ops.syncImportDestination?.(id);
+              const known = new Set(applicationsFor(id, true).map(job => normalizedJobUrl(job.url)));
+              pending = pending.filter(job => {
+                const key = normalizedJobUrl(job.url);
+                if (known.has(key)) { skipped++; return false; }
+                known.add(key);
+                return true;
+              });
+            }
+            if (!pending.length) return 0;
             ops.linksAdding?.(id, pending);
             return ops.append!(id, pending);
           });
@@ -1585,7 +1602,8 @@ export function registerCareerBatch(
       errors: results.flatMap(result => result.errors),
       duplicates: results.flatMap(result => result.duplicates),
     };
-  });
+  };
+  handle("career:batch:import", (value, text, html, date) => importRows(value, text, html, date));
   handle("career:batch:remove", async (value, selection, flaggedOnly) => {
     const targets = profiles(value),
       selected =
@@ -1624,6 +1642,9 @@ export function registerCareerBatch(
     }, 0);
   });
   return {
+    importSourceRows: (id: string, sheetId: string, tsv: string, date: string) => importRows([id], tsv, "", date, sheetId),
+    startImportedWorkflow: (id: string, date: string, options: Pick<CareerJobPreferences, "aggressive" | "removeNotValid" | "fillDocumentContents" | "evaluateAts">) =>
+      startBatch("workflow", [id], undefined, { ...options, date, allForDate: true, onlyMissingOrFailed: true }),
     running: () => running,
     generationProfiles,
     protectionProfiles: () => [...new Set([

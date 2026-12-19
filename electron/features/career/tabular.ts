@@ -222,6 +222,7 @@ export function inferLogRows(input: unknown[][]): unknown[][] {
   if (!input.length) return input;
   const aliases: Record<string, string> = {
     jobtitle: "Job Title",
+    jobtitles: "Job Title",
     title: "Job Title",
     companyname: "Company Name",
     company: "Company Name",
@@ -231,6 +232,7 @@ export function inferLogRows(input: unknown[][]): unknown[][] {
     jobdescription: "Job Description",
     description: "Job Description",
     resumetype: "Resume Type",
+    resumerecommendation: "Resume Type",
     applystatus: "Apply Status",
     date: "Date",
     salary: "Salary",

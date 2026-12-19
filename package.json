@@ -23,6 +23,7 @@
     "test:fixtures": "python scripts/prepare-test-fixtures.py"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@tiptap/extension-image": "^3.31.4",
     "@tiptap/extension-placeholder": "^3.31.4",
     "@tiptap/extension-table": "^3.31.4",

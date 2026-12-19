@@ -11,6 +11,7 @@ Import your Google service-account JSON key and link each profile to its existin
 Native Google Sheets are the source of truth. XLSX and Drive-for-desktop workbook connections have been removed. Existing sheet formatting, formulas, headers and custom Info fields are preserved. Import the service-account JSON key and share each Sheet with its address.
 
 See [profile-workspace.md](docs/profile-workspace.md) for setup and the Links/archive workflow.
+See [Job Links from ChatGPT](docs/job-links-mcp.md) to route source sheets to profiles and run daily imports.
 
 ## Recording, live transcription and notes
 

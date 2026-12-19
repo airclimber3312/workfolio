@@ -8,6 +8,7 @@ import {registerTranscriptRelink} from '../features/transcription/relink';
 import {extractAudio} from '../features/recordings/format';
 import {registerBackup} from '../features/backup/register';
 import {registerCareerWorker} from '../features/career/workerService';
+import {startJobLinksMcp, type JobLinksMcpOperation} from '../features/career/jobLinksMcp';
 import {CloudNotes} from '../features/notes/cloud';
 import {CareerRepository} from '../features/career/repository';
 import { app, Tray, Menu, Notification, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
@@ -470,7 +471,37 @@ app.whenReady().then(async () => {
     await noteRuntime.ensure();
   });
   const interviewReminders=createInterviewReminders({db:store.database,main:()=>window,paused:()=>backupBusy||shuttingDown,snapshot:career.reminderSnapshot,payload:career.reminderPayload,register:handle,log:message=>log(message)});
-  app.once('will-quit',()=>{interviewReminders.destroy();void career.close();});
+  const jobLinksOperation = async (operation: JobLinksMcpOperation, ...args: unknown[]) => {
+    if (backupBusy || shuttingDown) throw new Error("Workfolio is temporarily unavailable.");
+    try { return await career.jobLinksMcp(operation, ...args); }
+    catch (error) { throw new Error(backend.redact((error as Error).message)); }
+  };
+  let jobLinksServer: ReturnType<typeof startJobLinksMcp> | undefined;
+  if (process.env.WORKFOLIO_MCP_TOKEN) {
+    try {
+      jobLinksServer = startJobLinksMcp({
+        port: Number(process.env.WORKFOLIO_MCP_PORT || 47451), token: process.env.WORKFOLIO_MCP_TOKEN,
+        version: app.getVersion(), invoke: jobLinksOperation,
+      });
+      jobLinksServer.on("error", error => log("Job Links MCP could not listen. " + error.message, "error"));
+      jobLinksServer.on("listening", () => log("Job Links MCP is listening on localhost."));
+    } catch (error) { log("Job Links MCP could not start. " + (error as Error).message, "error"); }
+  }
+  let dailyJobLinksRunning = false;
+  async function runDailyJobLinks() {
+    if (dailyJobLinksRunning || backupBusy || shuttingDown) return;
+    dailyJobLinksRunning = true;
+    try { await jobLinksOperation("run-due"); }
+    catch (error) { if (!shuttingDown) log("Daily Job Links sync. " + (error as Error).message, "error"); }
+    finally { dailyJobLinksRunning = false; }
+  }
+  const dailyJobLinksTimer = setInterval(() => void runDailyJobLinks(), 60000);
+  dailyJobLinksTimer.unref();
+  void runDailyJobLinks();
+  app.once('will-quit',()=>{
+    clearInterval(dailyJobLinksTimer); jobLinksServer?.close(); jobLinksServer?.closeAllConnections();
+    void career.close();
+  });
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
   const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||runningNotes.size||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
@@ -520,7 +551,7 @@ app.whenReady().then(async () => {
   app.on('before-quit', event => {
     if(backupBusy){event.preventDefault();return;}
     if (shuttingDown) return;
-    event.preventDefault(); shuttingDown = true; toolbar.destroy(); queue.shutdown();
+    event.preventDefault(); shuttingDown = true; interviewReminders.destroy(); toolbar.destroy(); queue.shutdown();
     workspace.shutdown();
     const children = new Set([backend.stop(), diagnosticsBackend.stop(), streamingBackend.stop(),notesBackend.stop(),noteRuntime.stop()].filter(child => child !== undefined));
     if (!children.size) { app.quit(); return; }
