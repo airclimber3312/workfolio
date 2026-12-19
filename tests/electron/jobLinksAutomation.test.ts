@@ -66,7 +66,7 @@ it("runs daily routes once after the configured time and retries generation with
     const first = ["Developer", "Example", "https://jobs.example/1", "Work", "React"];
     const second = ["Engineer", "Example", "https://jobs.example/2", "Work", "Node"];
     const readRows = vi.fn().mockResolvedValue([first]);
-    const importRows = vi.fn().mockResolvedValue({ imported: 1 });
+    const importRows = vi.fn().mockResolvedValue({ imported: 1, skipped: 0 });
     const queueWorkflow = vi.fn().mockImplementationOnce(() => { throw new Error("Workflow busy"); });
     let now = Date.parse("2026-12-20T15:55:00Z");
     const register = () => registerJobLinksAutomation((name, handler) => handlers.set(name, handler), repo, {
@@ -90,13 +90,24 @@ it("runs daily routes once after the configured time and retries generation with
     await invoke("run-due");
     expect(readRows).toHaveBeenCalledTimes(2);
     readRows.mockResolvedValue([first, second]);
+    importRows.mockResolvedValueOnce({ imported: 1, skipped: 1 });
     expect(invoke("run-route", profile.id, "2026-12-19")).toMatchObject({ status: "Queued", date: "2026-12-19" });
-    await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute.importStatus).toBe("Completed"));
-    expect(importRows).toHaveBeenLastCalledWith(profile.id, "destination", [second], "2026-12-19");
+    await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute).toMatchObject({
+      importStatus: "Completed", lastResult: { imported: 1, alreadyInDestination: 1, previouslySeen: 0 },
+    }));
+    expect(importRows).toHaveBeenLastCalledWith(profile.id, "destination", [first, second], "2026-12-19");
+
+    // Both URLs are in route history. Deleting the destination rows makes both eligible for a manual retest.
+    importRows.mockResolvedValueOnce({ imported: 2, skipped: 0 });
+    invoke("run-route", profile.id, "2026-12-19");
+    await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute.lastResult).toMatchObject({
+      imported: 2, alreadyInDestination: 0, previouslySeen: 0,
+    }));
+    expect(importRows).toHaveBeenLastCalledWith(profile.id, "destination", [first, second], "2026-12-19");
     invoke("pause-route", profile.id);
     now += 86400000;
     await invoke("run-due");
-    expect(importRows).toHaveBeenCalledTimes(2);
+    expect(importRows).toHaveBeenCalledTimes(3);
   } finally {
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -119,7 +130,7 @@ it("acknowledges multiple imports immediately and records profile outcomes indep
     const readRows = vi.fn((id: string) => id === a.id ? first : second);
     const queueWorkflow = vi.fn();
     const automation = registerJobLinksAutomation((name, handler) => handlers.set(name, handler), repo, {
-      readRows, importRows: vi.fn().mockResolvedValue({ imported: 1 }), queueWorkflow, log: vi.fn(),
+      readRows, importRows: vi.fn().mockResolvedValue({ imported: 1, skipped: 0 }), queueWorkflow, log: vi.fn(),
     });
     const invoke = (key: string, ...args: unknown[]) => handlers.get("career:mcp:" + key)!(...args);
     for (const profile of [a, b]) invoke("save-route", profile.id, { time: null, source: { sheet: "source" } });

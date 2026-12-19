@@ -25,7 +25,10 @@ type Route = {
   lastAttemptAt?: number;
   lastCompletedDate?: string;
   stage?: string;
-  lastResult?: { imported: number; candidates: number; workflowQueued: boolean; date: string; sourceLinks?: number; previouslySeen?: number };
+  lastResult?: {
+    imported: number; candidates: number; workflowQueued: boolean; date: string;
+    sourceLinks?: number; previouslySeen?: number; alreadyInDestination?: number;
+  };
   lastError?: string;
 };
 const settingsKey = "job-links:daily-routes";
@@ -43,7 +46,7 @@ export function registerJobLinksAutomation(
   repo: CareerRepository,
   options: {
     readRows: (id: string, source: JobLinksSource) => Promise<SourceJobRow[]>;
-    importRows: (id: string, sheetId: string, rows: SourceJobRow[], date: string) => Promise<{ imported: number }>;
+    importRows: (id: string, sheetId: string, rows: SourceJobRow[], date: string) => Promise<{ imported: number; skipped: number }>;
     queueWorkflow: (id: string, date: string) => void;
     log: (message: string) => void;
     clock?: () => number;
@@ -90,16 +93,17 @@ export function registerJobLinksAutomation(
       const seen = new Set(route.seen);
       setStage("Read source spreadsheet");
       const source = await options.readRows(id, route.source);
-      const rows = source.filter(row => !seen.has(normalizedJobUrl(row[2])));
+      const rows = route.manualImport ? source : source.filter(row => !seen.has(normalizedJobUrl(row[2])));
       const counts = { sourceLinks: source.length, previouslySeen: source.length - rows.length, candidates: rows.length };
       if (rows.length) setStage("Check for duplicates and copy rows to the destination");
-      const imported = rows.length ? await options.importRows(id, route.destinationSheetId, rows, date) : { imported: 0 };
+      const imported = rows.length ? await options.importRows(id, route.destinationSheetId, rows, date) : { imported: 0, skipped: 0 };
+      const summary = { imported: imported.imported, ...counts, alreadyInDestination: imported.skipped, date };
       for (const row of rows) seen.add(normalizedJobUrl(row[2]));
       if (route.source.runWorkflow && imported.imported) {
         // Checkpoint the import before starting generation so a failed queue request can be retried.
         route = {
           ...route, seen: [...seen], pendingWorkflowDate: date,
-          lastResult: { imported: imported.imported, ...counts, workflowQueued: false, date },
+          lastResult: { ...summary, workflowQueued: false },
         };
         setStage("Waiting for the other imports before queuing workflow");
         await copiesFinished();
@@ -107,7 +111,7 @@ export function registerJobLinksAutomation(
         options.queueWorkflow(id, date);
         workflowQueued = true;
       }
-      const result = { imported: imported.imported, ...counts, workflowQueued, date };
+      const result = { ...summary, workflowQueued };
       save(id, {
         ...route, stage: undefined, manualImport: undefined, seen: [...seen], pendingWorkflowDate: undefined, lastError: undefined, lastResult: result,
         lastCompletedDate: selectedDate ? route.lastCompletedDate : zonedCallInput(attemptedAt, route.timeZone).slice(0, 10),

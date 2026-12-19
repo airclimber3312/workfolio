@@ -25,12 +25,12 @@ function tools(version: string, invoke: Invoke) {
     annotations: { readOnlyHint: true },
   }, () => result("profiles"));
   mcp.registerTool("import_profile_job_links_now", {
-    description: "Queue one profile's saved route in Workfolio. The response only acknowledges submission. Use list_job_link_profiles for progress and confirmed counts, or import_job_links_for_profiles_now for multiple profiles.",
+    description: "Queue one profile's saved route in Workfolio and check live destination URLs for duplicates. Use list_job_link_profiles for progress and confirmed counts, or import_job_links_for_profiles_now for multiple profiles.",
     inputSchema: { profileId, date: importDate },
     annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
   }, input => result("run-route", input.profileId, input.date));
   mcp.registerTool("import_job_links_for_profiles_now", {
-    description: "Queue the saved routes for multiple profiles in one request. Workfolio starts the imports independently and submits the saved workflows after the group's imports finish. Check list_job_link_profiles for progress and confirmed counts.",
+    description: "Queue saved routes for multiple profiles in one request. Workfolio checks each live destination for duplicates and submits workflows after the group's imports finish. Use list_job_link_profiles for progress and confirmed counts.",
     inputSchema: { profileIds: z.array(profileId).min(1).max(100), date: importDate },
     annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
   }, input => result("run-routes", input.profileIds, input.date));
