@@ -4,9 +4,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod/v4";
 
-export type JobLinksMcpOperation = "profiles" | "save-route" | "pause-route" | "run-route" | "run-due";
+export type JobLinksMcpOperation = "profiles" | "save-route" | "pause-route" | "run-route" | "run-routes" | "run-due";
 type Invoke = (operation: JobLinksMcpOperation, ...args: unknown[]) => Promise<unknown>;
 const profileId = z.string().uuid().describe("The profile UUID returned by list_job_link_profiles.");
+const importDate = z.iso.date().optional().describe("Selected Workfolio date. Defaults to today in each profile's time zone.");
 
 function tools(version: string, invoke: Invoke) {
   const mcp = new McpServer({ name: "workfolio-job-links", version });
@@ -20,14 +21,19 @@ function tools(version: string, invoke: Invoke) {
     }
   };
   mcp.registerTool("list_job_link_profiles", {
-    description: "List Workfolio profile names, IDs, destination sheets, and saved inbound Job Links routes. Match the user's profile name to exactly one result before changing it.",
+    description: "List Workfolio profiles, saved Job Links routes, and each import's current status, latest results, or error. Check this tool after queuing imports. Match profile names to IDs before making changes.",
     annotations: { readOnlyHint: true },
   }, () => result("profiles"));
   mcp.registerTool("import_profile_job_links_now", {
-    description: "Run the saved route now. Import new source rows into the profile's Links tab for the selected date and optionally run the same workflow as Copy clipboard.",
-    inputSchema: { profileId, date: z.iso.date().optional().describe("Selected Workfolio date. Defaults to today in the profile's time zone.") },
+    description: "Queue one profile's saved route in Workfolio. The response only acknowledges submission. Use list_job_link_profiles for progress and confirmed counts, or import_job_links_for_profiles_now for multiple profiles.",
+    inputSchema: { profileId, date: importDate },
     annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
   }, input => result("run-route", input.profileId, input.date));
+  mcp.registerTool("import_job_links_for_profiles_now", {
+    description: "Queue the saved routes for multiple profiles in one request. Workfolio starts the imports independently and submits the saved workflows after the group's imports finish. Check list_job_link_profiles for progress and confirmed counts.",
+    inputSchema: { profileIds: z.array(profileId).min(1).max(100), date: importDate },
+    annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, input => result("run-routes", input.profileIds, input.date));
   mcp.registerTool("save_job_links_route", {
     description: "Route columns B through F from a separate source Google Sheet into an existing profile's Links tab. Save a daily time or use null for manual runs.",
     inputSchema: {

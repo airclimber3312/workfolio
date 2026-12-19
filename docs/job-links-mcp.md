@@ -24,4 +24,6 @@ Each profile has one saved source route. Multiple profiles can use different tab
 
 For a one-off import, ask to run the saved route for a specific date. A daily route uses the profile's current date and runs at or after the chosen time. Workfolio skips URLs it already imported through that route or finds in the destination's current or archived Links. When new rows are imported, the optional workflow queues unfinished jobs for that date and uses the profile's saved workflow options, including whether to remove jobs marked Not Valid.
 
+Ask ChatGPT to run several saved routes together. Workfolio acknowledges the queue immediately, starts the profile imports independently, and submits workflows after the group's imports finish. Ask ChatGPT to list the Job Links import statuses for confirmed counts, workflow submission, and errors.
+
 Keep Workfolio running on the Windows computer, including in the tray if configured. Once saved, the daily route runs locally without ChatGPT or the tunnel client. If Workfolio starts later on the same day, it can catch up on that day's run. Ask ChatGPT to pause a daily route to stop automatic imports and keep manual runs available.

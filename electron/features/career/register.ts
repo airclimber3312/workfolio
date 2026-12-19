@@ -1832,7 +1832,7 @@ export function registerCareer(
       ),
     );
   });
-  registerJobLinksAutomation(handle, repo, {
+  const jobLinks = registerJobLinksAutomation(handle, repo, {
     readRows: (id, source) => readSourceJobRows(source, url => google.request(id, url)),
     importRows: async (id, destinationSheetId, rows, date) => {
       const result = await batch.importSourceRows(id, destinationSheetId, serializeTsv([sourceJobHeaders, ...rows]), date);
@@ -1846,7 +1846,7 @@ export function registerCareer(
     log: message => { void emitLog(message); },
   });
   return {
-    busy: () => !!busy.size || batch.running(),
+    busy: () => !!busy.size || batch.running() || jobLinks.busy(),
     profileDocumentResponse: (request: Request) =>
       profileDocuments.response(request),
   };

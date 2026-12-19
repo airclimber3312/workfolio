@@ -73,13 +73,59 @@ it("runs daily routes once after the configured time and retries generation with
     await invoke("run-due");
     expect(readRows).toHaveBeenCalledTimes(2);
     readRows.mockResolvedValue([first, second]);
-    await invoke("run-route", profile.id, "2026-12-19");
+    expect(invoke("run-route", profile.id, "2026-12-19")).toMatchObject({ status: "Queued", date: "2026-12-19" });
+    await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute.importStatus).toBe("Completed"));
     expect(importRows).toHaveBeenLastCalledWith(profile.id, "destination", [second], "2026-12-19");
     invoke("pause-route", profile.id);
     now += 86400000;
     await invoke("run-due");
     expect(importRows).toHaveBeenCalledTimes(2);
   } finally {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("acknowledges multiple imports immediately and records profile outcomes independently", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-parallel-job-links-"));
+  const db = new WorkspaceDatabase(root);
+  const repo = new CareerRepository(db);
+  const handlers = new Map<string, (...args: any[]) => any>();
+  let finishFirst!: (rows: import("../../electron/features/career/jobLinksSource").SourceJobRow[]) => void;
+  let finishSecond!: (rows: []) => void;
+  let failSecond!: (error: Error) => void;
+  const first = new Promise<import("../../electron/features/career/jobLinksSource").SourceJobRow[]>(resolve => { finishFirst = resolve; });
+  const second = new Promise<[]>((resolve, reject) => { finishSecond = resolve; failSecond = reject; });
+  try {
+    const a = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "A", sheetId: "dest_a", status: "Active", createdAt: 1, updatedAt: 1 }));
+    const b = repo.saveProfile(profileSchema.parse({ id: randomUUID(), name: "B", sheetId: "dest_b", status: "Active", createdAt: 2, updatedAt: 2 }));
+    const readRows = vi.fn((id: string) => id === a.id ? first : second);
+    const queueWorkflow = vi.fn();
+    const automation = registerJobLinksAutomation((name, handler) => handlers.set(name, handler), repo, {
+      readRows, importRows: vi.fn().mockResolvedValue({ imported: 1 }), queueWorkflow, log: vi.fn(),
+    });
+    const invoke = (key: string, ...args: unknown[]) => handlers.get("career:mcp:" + key)!(...args);
+    for (const profile of [a, b]) invoke("save-route", profile.id, { time: null, source: { sheet: "source" } });
+    const result = invoke("run-routes", [a.id, b.id, a.id], "2026-12-19");
+    expect(result.imports.map((item: { status: string }) => item.status)).toEqual(["Queued", "Queued"]);
+    expect(readRows).toHaveBeenCalledTimes(2);
+    expect(automation.busy()).toBe(true);
+    expect(invoke("run-route", a.id).status).toBe("Running");
+    finishFirst([["Developer", "Example", "https://jobs.example/1", "Work", "React"]]);
+    await vi.waitFor(() => expect(invoke("profiles")[0].jobLinksRoute).toMatchObject({
+      importStatus: "Running",
+      lastResult: { date: "2026-12-19", imported: 1, workflowQueued: false },
+    }));
+    expect(queueWorkflow).not.toHaveBeenCalled();
+    failSecond(new Error("Google Sheets HTTP 403"));
+    await vi.waitFor(() => expect(invoke("profiles").map((item: any) => item.jobLinksRoute.importStatus)).toEqual(["Completed", "Failed"]));
+    expect(invoke("profiles")[1].jobLinksRoute.lastError).toBe("Read source spreadsheet. Google Sheets HTTP 403");
+    expect(queueWorkflow).toHaveBeenCalledWith(a.id, "2026-12-19");
+    expect(automation.busy()).toBe(false);
+  } finally {
+    finishFirst([]);
+    finishSecond([]);
+    await Promise.allSettled([first, second]);
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -99,7 +145,7 @@ it("accepts authenticated MCP clients on loopback and exposes only the route too
     expect((await fetch(url, { method: "POST", headers: { Origin: "https://example.com" } })).status).toBe(403);
     await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { "X-Workfolio-MCP-Token": token } } }));
     expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([
-      "list_job_link_profiles", "import_profile_job_links_now", "save_job_links_route", "pause_daily_job_links",
+      "list_job_link_profiles", "import_profile_job_links_now", "import_job_links_for_profiles_now", "save_job_links_route", "pause_daily_job_links",
     ]);
     expect((await client.callTool({ name: "list_job_link_profiles" })).structuredContent).toEqual({ profiles: [{ name: "Engineer" }] });
     const id = randomUUID();
