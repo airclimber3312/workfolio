@@ -20,9 +20,9 @@ export class WorkspaceDatabase {
   this.connection.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;');
   try{this.migrate();this.migrateCareer();}catch(error){this.connection.close();throw new Error('Could not migrate local data to SQLite. Original JSON files were retained. '+(error as Error).message);}
  }
- transaction<T>(run:()=>T):T{
+ transaction<T>(run:()=>T,mode:'deferred'|'immediate'='immediate'):T{
   if(this.depth)return run();
-  this.connection.exec('BEGIN IMMEDIATE');this.depth++;
+  this.connection.exec(mode==='deferred'?'BEGIN':'BEGIN IMMEDIATE');this.depth++;
   try{const value=run();this.connection.exec('COMMIT');return value;}catch(error){this.connection.exec('ROLLBACK');throw error;}finally{this.depth--;}
  }
  private migrate(){

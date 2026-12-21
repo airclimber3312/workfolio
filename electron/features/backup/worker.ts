@@ -38,7 +38,7 @@ port.on("message", async (command: BackupCommand) => {
       backup?.dispose();
       backup = undefined;
     } else {
-      db = new WorkspaceDatabase(root);
+      db = new WorkspaceDatabase(root, { readOnly: command.type === "create" });
       if (command.type === "create") {
         value = await createBackup(db, command.file, progress, command.options);
       } else {

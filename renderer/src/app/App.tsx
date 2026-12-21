@@ -62,7 +62,7 @@ export function App() {
         value={state.backupProgress.total ? state.backupProgress.done : undefined}/>
       {state.backupProgress.total > 0 && <small>{state.backupProgress.unit === 'bytes'
         ? `${backupBytes(state.backupProgress.done)} of ${backupBytes(state.backupProgress.total)}`
-        : `${state.backupProgress.done.toLocaleString()} of ${state.backupProgress.total.toLocaleString()} files`}</small>}
+        : `${state.backupProgress.done.toLocaleString()} of ${state.backupProgress.total.toLocaleString()} ${state.backupProgress.unit === 'records' ? 'records' : 'files'}`}</small>}
     </section>}
     <Downloads downloads={state.downloads}/><div className="page-body">
     {page==='home'&&<>

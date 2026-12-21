@@ -10,6 +10,6 @@ Restore backup verifies the archive before showing its date and item counts. Con
 
 Note attachments are restored with new attachment IDs so previous files cannot be overwritten. Recording, job and note IDs and associations remain intact. Media paths stay exactly as stored. Recording/export folders remain the current installation's choices; custom runtime executables are reset to automatic discovery. Reconnect any missing drives or put media back at its original path for playback. Missing note attachments are listed as skipped during backup/restore; unavailable bytes cannot be recovered.
 
-## Archive format v1
+## Archive format
 
-A gzip stream contains a 4-byte unsigned big-endian JSON length, UTF-8 manifest, then attachment bytes in manifest order. The manifest stores `format: workfolio-backup`, `version: 1`, creation time, settings, all four metadata collections, saved transcripts and attachment IDs/sizes/SHA256 hashes. Metadata is capped at 256 MB. Extraction writes only generated UUID filenames inside a temporary profile folder and verifies every attachment before committing. The file is restored through Workfolio rather than a general ZIP extractor.
+Version 3 uses a gzip stream with a 4-byte big-endian manifest length, a UTF-8 JSON manifest, streamed record sections, and attachments in manifest order. Job applications, generated career documents, and transcripts use one JSON record per line. Workfolio hashes and validates those sections and the attachments before restoring them. The small manifest remains capped at 256 MB. Workfolio can also restore version 1 and 2 archives.

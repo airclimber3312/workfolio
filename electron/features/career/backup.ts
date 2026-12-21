@@ -36,7 +36,7 @@ export function restoreCallCalendar(db:WorkspaceDatabase,value:unknown) {
   db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data")
     .run(JSON.stringify(callCalendarSchema.parse(value)));
 }
-export function careerBackup(db: WorkspaceDatabase) {
+export function careerBackup(db: WorkspaceDatabase, streamLargeTables = false) {
   const data = (table: string) =>
     db.connection
       .prepare("SELECT data FROM " + table)
@@ -68,14 +68,19 @@ export function careerBackup(db: WorkspaceDatabase) {
         profile: JSON.parse(String(r.data)),
         privateData: String(r.private_data),
       })),
-    applications: data("career_applications"),
-    documents: data("career_documents"),
+    applications: streamLargeTables ? [] : data("career_applications"),
+    documents: streamLargeTables ? [] : data("career_documents"),
     templates: data("career_templates"),
   });
 }
 export function restoreCareer(
   db: WorkspaceDatabase,
   input: z.infer<typeof careerBackupSchema>,
+  streamed?: {
+    applications: Iterable<z.infer<typeof applicationSchema>>;
+    documents: Iterable<z.infer<typeof documentSchema>>;
+    onRecord?: () => void;
+  },
 ) {
   const value = careerBackupSchema.parse(input),
     profiles = new Set(value.profiles.map((x) => x.profile.id)),
@@ -94,7 +99,8 @@ export function restoreCareer(
     value.templates.some((t) => !profiles.has(t.profileId))
   )
     throw new Error("Invalid career profile associations in backup.");
-  db.connection.exec("DELETE FROM career_profiles;");
+  // Clear dependent tables in bulk to avoid scanning documents for every application.
+  db.connection.exec("DELETE FROM career_documents; DELETE FROM career_applications; DELETE FROM career_templates; DELETE FROM career_profiles;");
   db.connection.prepare("DELETE FROM career_settings WHERE key LIKE 'deleted-jobs:%'").run();
   for(const [id,urls] of Object.entries(value.deletedJobs))db.connection.prepare('INSERT INTO career_settings(key,data) VALUES(?,?)').run('deleted-jobs:'+id,JSON.stringify(urls));
   db.connection.prepare("DELETE FROM career_settings WHERE key LIKE 'career-notifications:%'").run();
@@ -128,18 +134,19 @@ export function restoreCareer(
         JSON.stringify(profile),
         privateData,
       );
-  for (const a of value.applications)
-    db.connection
-      .prepare(
-        "INSERT INTO career_applications(id,profile_id,data) VALUES(?,?,?)",
-      )
-      .run(a.id, a.profileId, JSON.stringify(a));
-  for (const d of value.documents)
-    db.connection
-      .prepare(
-        "INSERT INTO career_documents(id,profile_id,application_id,data) VALUES(?,?,?,?)",
-      )
-      .run(d.id, d.profileId, d.applicationId, JSON.stringify(d));
+  const insertApplication = db.connection.prepare("INSERT INTO career_applications(id,profile_id,data) VALUES(?,?,?)");
+  const insertDocument = db.connection.prepare("INSERT INTO career_documents(id,profile_id,application_id,data) VALUES(?,?,?,?)");
+  for (const a of streamed?.applications ?? value.applications) {
+    if (streamed && (!profiles.has(a.profileId) || applications.has(a.id))) throw new Error("Invalid or duplicate career application in backup.");
+    insertApplication.run(a.id, a.profileId, JSON.stringify(a));
+    if (streamed) applications.set(a.id, a.profileId);
+    streamed?.onRecord?.();
+  }
+  for (const d of streamed?.documents ?? value.documents) {
+    if (streamed && applications.get(d.applicationId) !== d.profileId) throw new Error("Invalid career document association in backup.");
+    insertDocument.run(d.id, d.profileId, d.applicationId, JSON.stringify(d));
+    streamed?.onRecord?.();
+  }
   for (const t of value.templates)
     db.connection
       .prepare("INSERT INTO career_templates(id,profile_id,data) VALUES(?,?,?)")

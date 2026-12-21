@@ -22,6 +22,9 @@ it('round-trips SQLite content/tags and note attachments, preserves media paths 
   const archive=path.join(root,'backup.wfb.gz');await createBackup(db,archive);
   expect(fs.statSync(archive).size).toBeLessThan(10000);
   const checked=await inspectBackup(archive,root);
+  expect(checked.manifest.version).toBe(3);
+  expect(checked.manifest.transcripts).toEqual([]);
+  expect(checked.manifest.records.find(record=>record.kind==='transcripts')?.count).toBe(1);
   expect(checked.manifest.files).toHaveLength(1);expect(checked.manifest.files[0].assetId).toBe(assetId);
   fs.unlinkSync(video);db.replace('notes',[]);db.replace('recordings',[]);db.replace('jobs',[]);db.clearTranscripts();
   restoreBackup(db,checked);checked.dispose();
@@ -33,7 +36,27 @@ it('round-trips SQLite content/tags and note attachments, preserves media paths 
   const payload=gunzipSync(fs.readFileSync(archive));payload[payload.length-1]^=1;const corrupt=path.join(root,'corrupt.gz');fs.writeFileSync(corrupt,gzipSync(payload));
   await expect(inspectBackup(corrupt,root)).rejects.toThrow('checksum');expect(db.list<any>('notes')[0].title).toBe('Meeting');expect(fs.readdirSync(root).filter(name=>name.startsWith('restore-'))).toEqual([]);
   const clean=gunzipSync(fs.readFileSync(archive)),length=clean.readUInt32BE(),manifest=JSON.parse(clean.subarray(4,4+length).toString('utf8'));manifest.assets[0].file=assetId+'.exe';manifest.assets[0].mime='application/octet-stream';const json=Buffer.from(JSON.stringify(manifest)),header=Buffer.alloc(4);header.writeUInt32BE(json.length);const unsafe=path.join(root,'unsafe.gz');fs.writeFileSync(unsafe,gzipSync(Buffer.concat([header,json,clean.subarray(4+length)])));await expect(inspectBackup(unsafe,root)).rejects.toThrow('Unsupported or invalid');
+  const damaged=Buffer.from(clean);damaged[4+length]^=1;fs.writeFileSync(unsafe,gzipSync(damaged));
+  await expect(inspectBackup(unsafe,root)).rejects.toThrow('checksum failed: transcripts');
   const truncated=path.join(root,'truncated.gz');fs.writeFileSync(truncated,fs.readFileSync(archive).subarray(0,20));await expect(inspectBackup(truncated,root)).rejects.toThrow();
+ }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+it('restores inline transcripts from a version 2 backup', async () => {
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-backup-v2-')),db=new WorkspaceDatabase(root);
+ try{
+  db.setSettings(defaults);
+  const key='b'.repeat(64),file=path.join(root,'legacy.wfb.gz');
+  const manifest=Buffer.from(JSON.stringify({
+   format:'workfolio-backup',version:2,scope:'all',createdAt:100,settings:defaults,
+   jobs:[],recordings:[],notes:[],assets:[],files:[],missing:[],
+   transcripts:[{key,data:{file:path.join(root,'clip.wav'),duration:1,language:'en',model:'tiny',settings:defaults,speakers:{},segments:[{start:0,end:1,text:'Older transcript'}]}}],
+  }));
+  const header=Buffer.alloc(4);header.writeUInt32BE(manifest.length);
+  fs.writeFileSync(file,gzipSync(Buffer.concat([header,manifest])));
+  const checked=await inspectBackup(file,root);
+  try{restoreBackup(db,checked);expect((db.transcript(key) as any).segments[0].text).toBe('Older transcript');}
+  finally{checked.dispose();}
  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
 });
 
