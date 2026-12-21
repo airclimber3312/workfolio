@@ -22,16 +22,17 @@ it('round-trips SQLite content/tags and note attachments, preserves media paths 
   const archive=path.join(root,'backup.wfb.gz');await createBackup(db,archive);
   expect(fs.statSync(archive).size).toBeLessThan(10000);
   const checked=await inspectBackup(archive,root);
-  expect(checked.manifest.version).toBe(3);
+  expect(checked.manifest.version).toBe(4);
+  expect(checked.manifest.recordings).toEqual([]);
   expect(checked.manifest.transcripts).toEqual([]);
   expect(checked.manifest.records.find(record=>record.kind==='transcripts')?.count).toBe(1);
   expect(checked.manifest.files).toHaveLength(1);expect(checked.manifest.files[0].assetId).toBe(assetId);
   fs.unlinkSync(video);db.replace('notes',[]);db.replace('recordings',[]);db.replace('jobs',[]);db.clearTranscripts();
   restoreBackup(db,checked);checked.dispose();
   const note=db.list<any>('notes')[0],restoredAsset=db.list<any>('assets')[0];
-  expect(note.tags).toEqual(['work']);expect(note.recordingId).toBe(recordingId);expect(note.transcriptJobId).toBe(jobId);expect(restoredAsset.id).not.toBe(assetId);
+  expect(note.tags).toEqual(['work']);expect(note.recordingId).toBeUndefined();expect(note.transcriptJobId).toBe(jobId);expect(restoredAsset.id).not.toBe(assetId);
   expect(note.markdown).toContain(restoredAsset.url);expect([...fs.readFileSync(path.join(root,'note-assets',restoredAsset.file))]).toEqual([1,2,3,4]);
-  expect(db.list<any>('recordings')[0].path).toBe(video);expect(db.list<any>('jobs')[0].media.path).toBe(video);expect(fs.existsSync(video)).toBe(false);expect((db.transcript(key) as any).segments[0].text).toBe('Saved transcript');
+  expect(db.list<any>('recordings')).toEqual([]);expect(db.list<any>('jobs')[0].media.path).toBe(video);expect(fs.existsSync(video)).toBe(false);expect((db.transcript(key) as any).segments[0].text).toBe('Saved transcript');
   // Valid gzip with changed attachment data must still fail SHA verification.
   const payload=gunzipSync(fs.readFileSync(archive));payload[payload.length-1]^=1;const corrupt=path.join(root,'corrupt.gz');fs.writeFileSync(corrupt,gzipSync(payload));
   await expect(inspectBackup(corrupt,root)).rejects.toThrow('checksum');expect(db.list<any>('notes')[0].title).toBe('Meeting');expect(fs.readdirSync(root).filter(name=>name.startsWith('restore-'))).toEqual([]);
@@ -70,39 +71,62 @@ it('rolls back failed restore transactions and removes newly installed attachmen
  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
 });
 
-it('includes profile documents and calendar in a career archive and restores optional media as new copies',async()=>{
+it('preserves Drive links and transcript media while excluding generated documents and recording history',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'workfolio-backup-scopes-')),db=new WorkspaceDatabase(root);
- const profileId=randomUUID(),docId=randomUUID(),noteId=randomUUID(),recordingId=randomUUID();
+ const profileId=randomUUID(),docId=randomUUID(),applicationId=randomUUID(),noteId=randomUUID(),recordingId=randomUUID();
  const document=path.join(root,'career','profile-documents',profileId,docId+'.html');
- const profile={id:profileId,name:'Example',createdAt:1,updatedAt:1,profileDocuments:[{id:docId,name:'Resume',kind:'html',importedAt:1}]};
- const video=path.join(root,'interview.webm'),careerArchive=path.join(root,'career.wfb.gz'),fullArchive=path.join(root,'full.wfb.gz');
+ const profile={id:profileId,name:'Example',createdAt:1,updatedAt:1,profileDocuments:[{id:docId,name:'Source experience',kind:'html',importedAt:1}]};
+ const resumeUrl='https://drive.google.com/file/d/resume/view',coverUrl='https://drive.google.com/file/d/cover/view';
+ const video=path.join(root,'interview.webm'),audio=path.join(root,'transcript.wav');
+ const careerArchive=path.join(root,'career.wfb.gz'),fullArchive=path.join(root,'full.wfb.gz'),calendarArchive=path.join(root,'calendar.wfb.gz');
  try{
   db.setSettings(defaults);
   db.connection.prepare('INSERT INTO career_profiles(id,data,private_data) VALUES(?,?,?)').run(profileId,JSON.stringify(profile),'');
-  db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?)").run(JSON.stringify({preferences:{timezones:['America/Los_Angeles']}}));
+  db.connection.prepare('INSERT INTO career_applications(id,profile_id,data) VALUES(?,?,?)').run(applicationId,profileId,JSON.stringify({id:applicationId,profileId,date:'2026-12-21',title:'Engineer',company:'Example',createdAt:1,updatedAt:1,resumeUrl,coverUrl}));
+  const generatedId=randomUUID();
+  db.connection.prepare('INSERT INTO career_documents(id,profile_id,application_id,data) VALUES(?,?,?,?)').run(generatedId,profileId,applicationId,JSON.stringify({id:generatedId,profileId,applicationId,createdAt:1,model:'test',resumeHtml:'Generated résumé content',coverHtml:'Generated cover content',result:{}}));
+  const call={id:randomUUID(),profileId,applicationId,company:'Example',stage:'HR',startsAt:'2026-12-21T17:00:00Z',duration:30,outcome:'Scheduled',resumeText:'Copied résumé content',resumeUrl};
+  db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?)").run(JSON.stringify({calls:[call],preferences:{timezones:['America/Los_Angeles']}}));
   db.replace('notes',[{id:noteId,title:'Still here',body:'Unchanged',updatedAt:1}]);
   db.replace('recordings',[{id:recordingId,name:'Interview',path:video,createdAt:1,status:'completed',options:{name:'Interview',screen:true,microphone:false,systemAudio:false,transcribe:false,notes:false},segments:[],notes:''}]);
+  db.replace('jobs',[{id:randomUUID(),media:{path:audio,name:'transcript.wav',size:11,duration:1,mediaType:'audio'},settings:defaults,createdAt:1,state:'Completed'}]);
   fs.mkdirSync(path.dirname(document),{recursive:true});
-  fs.writeFileSync(document,'<html>Resume</html>');
-  fs.writeFileSync(video,'media bytes');
+  fs.writeFileSync(document,'<html>Source profile experience</html>');
+  fs.writeFileSync(video,'recording bytes');
+  fs.writeFileSync(audio,'media bytes');
   await createBackup(db,careerArchive,undefined,{scope:'career'});
   await createBackup(db,fullArchive,undefined,{includeMedia:true});
-  fs.writeFileSync(document,'different resume');
+  await createBackup(db,calendarArchive,undefined,{scope:'calendar'});
+  expect(db.list<any>('recordings')).toHaveLength(1);
+  expect(db.connection.prepare('SELECT id FROM career_documents').get()?.id).toBe(generatedId);
+  fs.writeFileSync(document,'different source experience');
   db.connection.exec("DELETE FROM career_settings WHERE key='call-calendar'");
   const career=await inspectBackup(careerArchive,root);
   try{
+   expect(career.manifest.records.map(record=>record.kind)).toEqual(['applications']);
+   expect(career.manifest.career?.callCalendar.calls[0]).toMatchObject({resumeUrl});
+   expect(career.manifest.career?.callCalendar.calls[0]?.resumeText).toBeUndefined();
    restoreBackup(db,career);
    expect(db.list<any>('notes')[0].id).toBe(noteId);
-   expect(fs.readFileSync(document,'utf8')).toBe('<html>Resume</html>');
+   expect(fs.readFileSync(document,'utf8')).toBe('<html>Source profile experience</html>');
+   expect(JSON.parse(String(db.connection.prepare('SELECT data FROM career_applications').get()?.data))).toMatchObject({resumeUrl,coverUrl});
    expect(String(db.connection.prepare("SELECT data FROM career_settings WHERE key='call-calendar'").get()?.data)).toContain('America/Los_Angeles');
   }finally{career.dispose();}
   const full=await inspectBackup(fullArchive,root);
   try{
+   expect(full.manifest.files.filter(file=>file.media).map(file=>file.source)).toEqual([audio]);
+   expect(full.manifest.records.map(record=>record.kind)).toEqual(['applications','transcripts']);
    restoreBackup(db,full);
-   const media=db.list<any>('recordings')[0].path;
-   expect(media).not.toBe(video);
+   const media=db.list<any>('jobs')[0].media.path;
+   expect(media).not.toBe(audio);
    expect(fs.readFileSync(media,'utf8')).toBe('media bytes');
-   expect(fs.readFileSync(video,'utf8')).toBe('media bytes');
+   expect(db.list<any>('recordings')[0].path).toBe(video);
+   expect(fs.readFileSync(video,'utf8')).toBe('recording bytes');
   }finally{full.dispose();}
+  const calendar=await inspectBackup(calendarArchive,root);
+  try{
+   expect(calendar.manifest.callCalendar?.calls[0]).toMatchObject({resumeUrl});
+   expect(calendar.manifest.callCalendar?.calls[0]?.resumeText).toBeUndefined();
+  }finally{calendar.dispose();}
  }finally{db.close();fs.rmSync(root,{recursive:true,force:true});}
 });

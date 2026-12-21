@@ -50,7 +50,7 @@ export function registerBackup(handle: (channel: string, callback: (...args: any
       const m = await worker.run({ type: "inspect", file: result.filePaths[0] });
       const data = m.scope === "calendar" ? `${m.calls} interview records.`
         : m.scope === "career" ? `${m.profiles} career profiles and ${m.calls} interview records.`
-          : `${m.notes} notes, ${m.recordings} recordings, ${m.jobs} transcription jobs, and ${m.profiles} career profiles.`;
+        : `${m.notes} notes, ${m.recordings ? `${m.recordings} recordings, ` : ""}${m.jobs} transcription jobs, and ${m.profiles} career profiles.`;
       notify({ stage: "Review restore confirmation", done: 0, total: 0 });
       const confirmation = await dialog.showMessageBox(window(), {
         type: "warning", buttons: ["Cancel", "Restore backup"], defaultId: 0, cancelId: 0,

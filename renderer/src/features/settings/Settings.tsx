@@ -486,7 +486,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
       <div className="settings-panel-stack" hidden={tab !== "Storage"}>
         <Card
           title="Backup & restore"
-          description="Back up the full workspace, career data and documents, or the call calendar on its own. Models and API credentials are managed separately."
+          description="Back up your workspace, career data, or call calendar. Workspace backups include transcript history. Generated résumés and cover letters are saved as links, and recording history is excluded."
         >
           <p>
             Restore replaces workspace data after a preview and confirmation,
@@ -499,7 +499,7 @@ export function Settings({ state, pages, shortcuts, onShortcutsChange }: { state
               <option value="career">Career profiles and call calendar</option>
               <option value="calendar">Call calendar only</option>
             </select></Field>
-            {backupScope==="all"&&<Toggle label="Include audio and video files" hint="Copies media into the archive. Larger recordings will take longer." value={backupMedia} onChange={setBackupMedia}/>}
+            {backupScope==="all"&&<Toggle label="Include transcript source media" hint="Copies the audio and video files used by your transcript history into the archive." value={backupMedia} onChange={setBackupMedia}/>}
           </div>
           <div className="button-row">
             <button

@@ -20,8 +20,13 @@ export const backupRecordsSchema = z.array(z.object({
 export type BackupRecords = z.infer<typeof backupRecordsSchema>[number];
 export const backupRecordPath = (directory: string, kind: RecordKind) => path.join(directory, "records-" + kind);
 
+export function backupRecordKinds(scope: "all" | "career" | "calendar", version: 3 | 4): RecordKind[] {
+  return kinds.filter(kind => scope !== "calendar" &&
+    (kind !== "transcripts" || scope === "all") && (kind !== "documents" || version === 3));
+}
+
 export function prepareBackupRecords(db: WorkspaceDatabase, directory: string, scope: "all" | "career" | "calendar", progress: (done: number, total: number) => void) {
-  const selected = kinds.filter(kind => scope === "all" || scope === "career" && kind !== "transcripts");
+  const selected = backupRecordKinds(scope, 4);
   const total = selected.reduce((sum, kind) => sum + Number(db.connection.prepare("SELECT count(*) AS count FROM " + tables[kind]).get()?.count), 0);
   let done = 0;
   progress(done, total);

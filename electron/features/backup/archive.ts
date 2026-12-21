@@ -10,12 +10,12 @@ import type {BackupProgress} from '../../../shared/backupProgress';
 import {WorkspaceDatabase} from '../../infrastructure/database';
 import {callCalendarSchema} from '../../../shared/careerCalls';
 import {careerBackupSchema,careerBackup,restoreCareer,calendarBackup,restoreCallCalendar} from '../career/backup';
-import {backupRecordPath,backupRecordsSchema,prepareBackupRecords,readBackupRecords,type BackupRecords} from './records';
+import {backupRecordKinds,backupRecordPath,backupRecordsSchema,prepareBackupRecords,readBackupRecords} from './records';
 
 const uuid=z.string().uuid(),key=z.string().regex(/^[a-f0-9]{64}$/),tags=z.array(z.string().max(40)).max(100).optional();
 const row=z.object({id:uuid}).passthrough();
 const attachmentTypes:Record<string,[string,string]>={'.png':['image','image/png'],'.jpg':['image','image/jpeg'],'.jpeg':['image','image/jpeg'],'.webp':['image','image/webp'],'.gif':['image','image/gif'],'.wav':['audio','audio/wav'],'.mp3':['audio','audio/mpeg'],'.m4a':['audio','audio/mp4'],'.ogg':['audio','audio/ogg'],'.webm':['audio','audio/webm'],'.flac':['audio','audio/flac']};
-const manifestSchema=z.object({format:z.literal('workfolio-backup'),version:z.union([z.literal(1),z.literal(2),z.literal(3)]),createdAt:z.number(),
+const manifestSchema=z.object({format:z.literal('workfolio-backup'),version:z.union([z.literal(1),z.literal(2),z.literal(3),z.literal(4)]),createdAt:z.number(),
  scope:z.enum(['all','career','calendar']).default('all'),settings:settingsSchema,career:careerBackupSchema.optional(),callCalendar:callCalendarSchema.optional(),
  jobs:z.array(row.extend({createdAt:z.number(),state:z.string(),media:z.object({path:z.string(),name:z.string(),size:z.number(),duration:z.number()}).passthrough(),settings:settingsSchema,cacheKey:key.optional(),audioFiles:z.array(z.object({path:z.string(),name:z.string(),size:z.number(),duration:z.number()}).passthrough()).optional(),tags})),
  recordings:z.array(row.extend({name:z.string(),path:z.string(),createdAt:z.number(),status:z.enum(['recording','completed','interrupted']),options:z.object({name:z.string(),screen:z.boolean(),microphone:z.boolean(),systemAudio:z.boolean(),transcribe:z.boolean(),notes:z.boolean()}).passthrough(),segments:z.array(z.object({start:z.number(),end:z.number(),text:z.string()})),notes:z.string(),tags})),
@@ -41,11 +41,12 @@ async function writeBackup(db:WorkspaceDatabase,target:string,directory:string,p
  progress({stage:'Reading workspace data',done:0,total:0});
  const scope=options.scope??'all', full=scope==='all';
  const snapshot=db.transaction(()=>({
-  format:'workfolio-backup' as const,version:3 as const,scope,createdAt:Date.now(),settings:full?db.settings():{},
-  jobs:full?db.list<any>('jobs'):[],recordings:full?db.list<any>('recordings'):[],
-  notes:full?db.list<any>('notes'):[],assets:full?db.list<any>('assets'):[],
+  format:'workfolio-backup' as const,version:4 as const,scope,createdAt:Date.now(),settings:full?db.settings():{},
+  jobs:full?db.list<any>('jobs'):[],recordings:[],
+  notes:full?db.list<z.infer<typeof manifestSchema>['notes'][number]>('notes').map(({recordingId,...note})=>note):[],
+  assets:full?db.list<any>('assets'):[],
   transcripts:[],
-  career:scope==='calendar'?undefined:careerBackup(db,true),callCalendar:scope==='calendar'?calendarBackup(db):undefined,files:[],missing:[],
+  career:scope==='calendar'?undefined:careerBackup(db,true),callCalendar:scope==='calendar'?calendarBackup(db,false):undefined,files:[],missing:[],
   records:prepareBackupRecords(db,directory,scope,(done,total)=>progress({stage:'Reading workspace records',done,total,unit:'records'}))
  }),'deferred');
  const manifest=manifestSchema.parse(snapshot);
@@ -60,7 +61,7 @@ async function writeBackup(db:WorkspaceDatabase,target:string,directory:string,p
    }
  }
  const mediaPaths=new Map<string,string>();
- for(const file of [...manifest.recordings.map(r=>r.path),...manifest.jobs.flatMap(j=>[j.media.path,...(j.audioFiles??[]).map(audio=>audio.path)])])if(!mediaPaths.has(identity(file)))mediaPaths.set(identity(file),file);
+ for(const file of manifest.jobs.flatMap(j=>[j.media.path,...(j.audioFiles??[]).map(audio=>audio.path)]))if(!mediaPaths.has(identity(file)))mediaPaths.set(identity(file),file);
  if(options.includeMedia)for(const source of mediaPaths.values())inputs.push({source,metadata:{media:true}});
  if(inputs.some(input=>identity(input.source)===identity(target))||mediaPaths.has(identity(target)))throw new Error('Choose a separate backup filename.');
  const available:{source:string;metadata:Pick<BackupFile,'assetId'|'document'|'media'>;size:number}[]=[];
@@ -111,11 +112,12 @@ export async function inspectBackup(file:string,root:string,progress:Progress=()
   const length=(await read(4)).readUInt32BE();if(!length||length>256*1024*1024)throw new Error('Invalid backup header.');
   const manifest=manifestSchema.parse(JSON.parse((await read(length)).toString('utf8')));
   const kinds=new Set(manifest.records.map(record=>record.kind));
-  const expected:BackupRecords['kind'][]=manifest.scope==='all'?['applications','documents','transcripts']:manifest.scope==='career'?['applications','documents']:[];
-  if(manifest.version===3){
+  if(manifest.version===3||manifest.version===4){
+   const expected=backupRecordKinds(manifest.scope,manifest.version);
    if(kinds.size!==manifest.records.length||kinds.size!==expected.length||expected.some(kind=>!kinds.has(kind))||
     (manifest.scope!=='calendar'&&!manifest.career)||manifest.transcripts.length||manifest.career?.applications.length||manifest.career?.documents.length)throw new Error('Invalid backup record sections.');
   }else if(manifest.records.length)throw new Error('Invalid backup record sections.');
+  if(manifest.version===4&&manifest.recordings.length)throw new Error('Invalid recording history in backup.');
   const ids=manifest.files.map(f=>f.id);if(new Set(ids).size!==ids.length)throw new Error('Duplicate backup file IDs.');
   if(manifest.scope==='calendar'&&(!manifest.callCalendar||manifest.files.length))throw new Error('Invalid call calendar backup.');
   const destinations=new Set<string>(), assets=new Set(manifest.assets.map(asset=>asset.id));
@@ -162,7 +164,7 @@ export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typ
  const recordCount=m.records.reduce((sum,entry)=>sum+entry.count,0);
  let restoredRecords=0;
  const restoreRecord=()=>progress({stage:'Updating workspace data',done:++restoredRecords,total:recordCount,unit:'records'});
- const streamed=m.version===3?{
+ const streamed=m.version>=3?{
   applications:readBackupRecords(backup.stage,'applications',m.records),
   documents:readBackupRecords(backup.stage,'documents',m.records),
   onRecord:restoreRecord,
@@ -230,8 +232,10 @@ export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typ
   for(const job of m.jobs){const restored=archivedMedia.get(identity(job.media.path));if(restored){job.media.path=restored;job.mediaDeleted=false;}for(const audio of job.audioFiles??[])audio.path=archivedMedia.get(identity(audio.path))??audio.path;job.settings={...job.settings,pythonPath:'',ffmpegPath:'',canaryPythonPath:'',recordingDirectory:settings.recordingDirectory,outputDirectory:settings.outputDirectory};if(!['Completed','Failed','Cancelled'].includes(job.state)){job.state='Cancelled';job.message='Restored history. Retry to start processing.';}}
   progress({stage:'Updating workspace data',done:0,total:recordCount,unit:'records'});
   db.transaction(()=>{
-   db.setSettings(settings);db.replace('notes',m.notes);db.replace('recordings',m.recordings);db.replace('jobs',m.jobs);db.replace('assets',m.assets);db.clearTranscripts();
-   const transcripts=m.version===3?readBackupRecords(backup.stage,'transcripts',m.records):m.transcripts;
+   db.setSettings(settings);db.replace('notes',m.notes);
+   if(m.version<4)db.replace('recordings',m.recordings);
+   db.replace('jobs',m.jobs);db.replace('assets',m.assets);db.clearTranscripts();
+   const transcripts=streamed?readBackupRecords(backup.stage,'transcripts',m.records):m.transcripts;
    for(const t of transcripts){
     t.data.file=archivedMedia.get(identity(t.data.file))??t.data.file;
     t.data.settings={...t.data.settings,pythonPath:'',ffmpegPath:'',canaryPythonPath:'',recordingDirectory:settings.recordingDirectory,outputDirectory:settings.outputDirectory};

@@ -28,9 +28,11 @@ export const careerBackupSchema = z.object({
   documents: z.array(documentSchema).max(200000),
   templates: z.array(templateSchema).max(10000),
 });
-export function calendarBackup(db:WorkspaceDatabase) {
+export function calendarBackup(db:WorkspaceDatabase,includeResumeText=true) {
   const data=db.connection.prepare("SELECT data FROM career_settings WHERE key='call-calendar'").get()?.data;
-  return callCalendarSchema.parse(JSON.parse(String(data??"{}")));
+  const calendar=callCalendarSchema.parse(JSON.parse(String(data??"{}")));
+  if(!includeResumeText)calendar.calls=calendar.calls.map(({resumeText,...call})=>call);
+  return calendar;
 }
 export function restoreCallCalendar(db:WorkspaceDatabase,value:unknown) {
   db.connection.prepare("INSERT INTO career_settings(key,data) VALUES('call-calendar',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data")
@@ -48,7 +50,7 @@ export function careerBackup(db: WorkspaceDatabase, streamLargeTables = false) {
   }));
   return careerBackupSchema.parse({
     preferences,
-    callCalendar: calendarBackup(db),
+    callCalendar: calendarBackup(db,!streamLargeTables),
     notifications: Object.fromEntries(db.connection.prepare("SELECT key,data FROM career_settings WHERE key LIKE 'career-notifications:%'").all()
       .map(row => [String(row.key).slice("career-notifications:".length), JSON.parse(String(row.data))])),
     deletedJobs:Object.fromEntries(db.connection.prepare("SELECT key,data FROM career_settings WHERE key LIKE 'deleted-jobs:%'").all().filter(row=>db.connection.prepare('SELECT 1 FROM career_profiles WHERE id=?').get(String(row.key).slice('deleted-jobs:'.length))).map(row=>[String(row.key).slice('deleted-jobs:'.length),JSON.parse(String(row.data))])),
