@@ -107,3 +107,28 @@ body:has(.capture-modal) .toast-card:not(.toast-error) { visibility: hidden; }
   max-width: 340px;
   margin-top: 10px;
 }
+
+.workspace-backup-progress {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.workspace-backup-progress-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 12px;
+}
+.workspace-backup-progress-heading span {
+  font-variant-numeric: tabular-nums;
+}
+.workspace-backup-progress progress:indeterminate {
+  background: repeating-linear-gradient(110deg, var(--border) 0 12px, var(--accent-dark) 12px 24px);
+}

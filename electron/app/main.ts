@@ -194,16 +194,24 @@ app.whenReady().then(async () => {
     const result=await notesBackend.request('makeNotes',{text:transcript.segments.map((s:any)=>`[${Math.floor(s.start/60)}:${String(Math.floor(s.start%60)).padStart(2,'0')}] ${s.text}`).join('\n'),action:'summary',model:settings.notesModel,device:settings.notesDevice});
     return workspace.addTranscriptNote(job.id,job.title||job.media.name,result.text,job.tags);
   });
-  let backupBusy=false,pendingIPC=0;
+  let backupBusy=false,pendingWorkspaceChanges=0;
+  const backupBrowseChannels = new Set([
+    'bootstrap', 'recordings', 'notes', 'notes:sources', 'notes:providers',
+    'transcript:get', 'transcript:playback', 'media:availability', 'clipboard:write',
+    'career:snapshot', 'career:batch:snapshot', 'career:application:read',
+    'career:generated-documents', 'career:generated-preview', 'career:jobs:preferences',
+    'career:calls:profiles', 'career:calls:read', 'models:library', 'recording:toolbar', 'system',
+  ]);
   function handle(channel: string, callback: (...args: any[]) => any) {
     ipcMain.handle(channel, async (event, ...args) => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender.');
-      if(backupBusy)throw new Error('Wait for workspace backup/restore to finish.');
-      pendingIPC++;
+      const readOnly = backupBrowseChannels.has(channel);
+      if(backupBusy&&!readOnly)throw new Error('Wait for workspace backup/restore to finish.');
+      if(!readOnly)pendingWorkspaceChanges++;
       const started=performance.now();
       const jobId=/^jobs?:/.test(channel)&&typeof args[0]==='string'&&idSchema.safeParse(args[0]).success?args[0]:undefined;
       try {
-        const result=await callback(...args);const notice=completedActionNotice(channel,args,result);
+        const result=await (backupBusy&&channel==='career:calls:read'?callback(true):callback(...args));const notice=completedActionNotice(channel,args,result);
         if(channel==='career:calls:save')void interviewReminders.check();
         if(notice)update({notice:notice.message,noticeKind:notice.kind});
         if(performance.now()-started>=750&&channel!=='live:feed')log('Completed in '+Math.round(performance.now()-started)+' ms','debug',jobId,channel);
@@ -212,7 +220,7 @@ app.whenReady().then(async () => {
         const message = error instanceof z.ZodError ? error.issues.map(issue => (issue.path.length?issue.path.join('.')+': ':'')+issue.message).join('; ') : (error as Error).message;
         log(message,'error',jobId,channel);
         throw new Error(backend.redact(message));
-      }finally{pendingIPC--;}
+      }finally{if(!readOnly)pendingWorkspaceChanges--;}
     });
   }
   async function addFiles(value: unknown) {
@@ -506,7 +514,7 @@ app.whenReady().then(async () => {
     void career.close();
   });
   protocol.handle('profiledoc', request => career.profileDocumentResponse(request));
-  const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||runningNotes.size||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingIPC>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
+  const assertIdle=()=>{if(career.busy()||queue.busy()||queue.jobs.some(j=>j.state==='Queued')||runningNotes.size||workspace.activeCount()||backend.hasPending()||notesBackend.hasPending()||streamingBackend.hasPending()||pendingWorkspaceChanges>1)throw new Error('Finish recordings, jobs, downloads and AI operations before backup or restore.');};
   const playback=registerTranscriptPlayback(handle,()=>settings,readTranscript);
   registerTranscriptRelink(handle,queue,store.database,backend,()=>settings,()=>window!,selected,checkExtraction);
   handle('media:availability',(kind,value,audioPath)=>{
@@ -524,7 +532,6 @@ app.whenReady().then(async () => {
     directories.add(path.resolve(settings.recordingDirectory));directories.add(path.resolve(settings.outputDirectory));
     queue.jobs=store.jobs();workspace.reload();selected.clear();for(const job of queue.jobs)selected.set(job.media.path,job.media);
     backend.restart();diagnosticsBackend.restart();streamingBackend.restart();notesBackend.restart();
-    window!.webContents.once('will-prevent-unload',event=>event.preventDefault());window!.webContents.reload();
   }});
   const createWindow = () => {
     const icon = app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico');

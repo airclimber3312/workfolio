@@ -17,7 +17,7 @@ export function useDesktop() {
   const [noticeId,setNoticeId]=useState(0);
   const [noticeKind,setNoticeKind]=useState<'success'|'info'|'error'>('success');
   const setNotice=useCallback((value:string,kind:'success'|'info'|'error'='success')=>{updateNotice(value);setNoticeKind(kind);if(value)setNoticeId(id=>id+1);},[]);
-  const [backupProgress,setBackupProgress]=useState<{stage:string;done:number;total:number}|null>(null);
+  const [backupProgress,setBackupProgress]=useState<import('../../../shared/backupProgress').BackupProgress|null>(null);
   const [loaded, setLoaded] = useState(false);
   const [downloads,setDownloads]=useState<ModelDownload[]>([]);
   const [modelLibrary,setModelLibrary]=useState<import('../../../shared/modelLibrary').LibraryModel[]>([]);

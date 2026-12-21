@@ -23,14 +23,51 @@ const {defaults}=require('../dist-electron/shared/schema.js');
   const url=await page.evaluate(()=>window.desktop.openBrowserCapture('window',false));expect(new URL(url).searchParams.get('theme')).toBe('dark');await helper.goto(url);expect(await helper.evaluate(()=>getComputedStyle(document.body).backgroundColor)).toBe('rgb(17, 21, 25)');
   await page.evaluate(async()=>{const state=await window.desktop.bootstrap();await window.desktop.saveSettings({...state.settings,theme:'light'});});const light=await page.evaluate(()=>window.desktop.openBrowserCapture('window',false));await helper.goto(light);expect(await helper.evaluate(()=>getComputedStyle(document.body).backgroundColor)).toBe('rgb(243, 245, 243)');
   const archive=path.join(root,'workspace.wfb.gz');
-  await app.evaluate(({dialog},archive)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:archive});dialog.showOpenDialog=async()=>({canceled:false,filePaths:[archive]});dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});},archive);
+  await app.evaluate(({dialog},archive)=>{
+   dialog.showSaveDialog=()=>new Promise(resolve=>{globalThis.finishBackupSelection=()=>resolve({canceled:false,filePath:archive});});
+   dialog.showOpenDialog=async()=>({canceled:false,filePaths:[archive]});
+   dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});
+  },archive);
   // Startup diagnostics must finish before the intentionally exclusive backup operation.
-  await expect.poll(async()=>page.evaluate(async()=>{try{return !!await window.desktop.backupWorkspace();}catch(e){if(e.message.includes('Finish recordings'))return false;throw e;}}),{timeout:60000}).toBe(true);
+  await page.evaluate(()=>{
+   window.backupTestStages=[];
+   window.desktop.onUpdate(event=>{if(event.backupProgress)window.backupTestStages.push(event.backupProgress.stage);});
+  });
+  await expect.poll(async()=>page.evaluate(async()=>{
+   if(!window.backupTestRequest){
+    window.backupTestRequest=window.desktop.backupWorkspace().catch(error=>{
+     if(!error.message.includes('Finish recordings'))throw error;
+     window.backupTestRequest=undefined;
+    });
+   }
+   return window.backupTestStages.includes('Choose a backup location');
+  }),{timeout:60000}).toBe(true);
+  await expect(page.getByRole('progressbar',{name:'Choose a backup location'})).toBeVisible();
+  await nav('Notes');
+  await expect(page.locator('.note-list button').filter({hasText:'Backup meeting'})).toBeVisible();
+  await app.evaluate(()=>globalThis.finishBackupSelection());
+  expect(await page.evaluate(()=>window.backupTestRequest)).toMatchObject({path:archive});
+  expect(await page.evaluate(()=>window.backupTestStages)).toEqual(expect.arrayContaining(['Reading workspace data','Checking file contents','Compressing backup']));
   expect(fs.statSync(archive).size).toBeLessThan(20000);
   await page.evaluate(()=>window.desktop.deleteAllNotes());expect(await page.evaluate(()=>window.desktop.notes())).toHaveLength(0);
-  await nav('Settings');await page.getByRole('button',{name:'Restore backup',exact:true}).click();
+  await nav('Settings');
+  await page.getByRole('navigation',{name:'Settings sections'}).getByRole('button',{name:'Storage',exact:true}).click();
+  await page.evaluate(()=>{
+   sessionStorage.removeItem('restore-smoke-stages');
+   window.desktop.onUpdate(event=>{
+    if(!event.backupProgress)return;
+    const previous=JSON.parse(sessionStorage.getItem('restore-smoke-stages')||'[]');
+    if(previous.at(-1)!==event.backupProgress.stage){
+     sessionStorage.setItem('restore-smoke-stages',JSON.stringify([...previous,event.backupProgress.stage]));
+    }
+   });
+  });
+  await page.getByRole('button',{name:'Restore backup',exact:true}).click();
   await expect.poll(async()=>page.evaluate(()=>window.desktop.notes()).then(notes=>notes.length).catch(()=>0),{timeout:60000}).toBe(1);
   await expect(page.getByRole('navigation')).toBeVisible();expect(fs.readdirSync(path.join(root,'backups')).some(file=>file.endsWith('.wfb.gz'))).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('restore-smoke-stages')||'[]'))).toEqual(expect.arrayContaining([
+   'Verifying backup','Review restore confirmation','Safety backup · Reading workspace data','Restoring files','Updating workspace data',
+  ]));
   expect((await page.evaluate(()=>window.desktop.recordings()))[0].path).toBe(video);expect(fs.existsSync(video)).toBe(false);
   const restored=(await page.evaluate(()=>window.desktop.notes()))[0];expect(restored.tags).toEqual(['work']);expect(restored.assets).toHaveLength(1);
   await nav('Notes');await page.locator('.note-list button').filter({hasText:'Backup meeting'}).click();await expect(page.getByRole('textbox',{name:'Note body'}).locator('img')).toBeVisible();

@@ -75,7 +75,7 @@ export function registerInterviewCalendar(handle: Handle, db: WorkspaceDatabase,
       throw error;
     }
   };
-  handle("career:calls:read", () => maintainCallCalendar());
+  handle("career:calls:read", (readOnly?: boolean) => readOnly ? maintained(readCallCalendar()).data : maintainCallCalendar());
   handle("career:calls:block:save", input => db.transaction(() => {
     const block = calendarBlockSchema.parse(input), data = readCallCalendar();
     if (!data.guestProfiles.some(profile => profile.id === block.profileId)) repo.profile(block.profileId);

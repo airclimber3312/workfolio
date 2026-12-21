@@ -6,6 +6,7 @@ import {pipeline} from 'node:stream/promises';
 import {createGzip,createGunzip} from 'node:zlib';
 import {z} from 'zod';
 import {settingsSchema,transcriptSchema} from '../../../shared/schema';
+import type {BackupProgress} from '../../../shared/backupProgress';
 import {WorkspaceDatabase} from '../../infrastructure/database';
 import {callCalendarSchema} from '../../../shared/careerCalls';
 import {careerBackupSchema,careerBackup,restoreCareer,calendarBackup,restoreCallCalendar} from '../career/backup';
@@ -22,15 +23,14 @@ const manifestSchema=z.object({format:z.literal('workfolio-backup'),version:z.un
  transcripts:z.array(z.object({key,data:transcriptSchema})),
  files:z.array(z.object({id:uuid,source:z.string(),name:z.string().max(300),size:z.number().int().min(0).max(1024**4),sha256:key,assetId:uuid.optional(),document:z.object({profileId:uuid,documentId:uuid,variant:z.enum(['html','original.html','pdf'])}).optional(),media:z.literal(true).optional()})).max(100000),missing:z.array(z.string())
 });
-export type BackupProgress={stage:string;done:number;total:number};
 type Progress=(value:BackupProgress)=>void;
-const hashFile=async(file:string)=>{const hash=createHash('sha256');for await(const chunk of fs.createReadStream(file))hash.update(chunk);return hash.digest('hex');};
 const identity=(file:string)=>process.platform==='win32'?path.resolve(file).toLowerCase():path.resolve(file);
 type BackupFile=z.infer<typeof manifestSchema>['files'][number];
 type BackupOptions={scope?:'all'|'career'|'calendar';includeMedia?:boolean};
 const documentPath=(root:string,entry:NonNullable<BackupFile['document']>)=>path.join(root,'career','profile-documents',entry.profileId,entry.documentId+'.'+entry.variant);
 
 export async function createBackup(db:WorkspaceDatabase,target:string,progress:Progress=()=>{},options:BackupOptions={}){
+ progress({stage:'Reading workspace data',done:0,total:0});
  const scope=options.scope??'all', full=scope==='all';
  const snapshot=db.transaction(()=>({
   format:'workfolio-backup' as const,version:2 as const,scope,createdAt:Date.now(),settings:full?db.settings():{},
@@ -54,17 +54,32 @@ export async function createBackup(db:WorkspaceDatabase,target:string,progress:P
  for(const file of [...manifest.recordings.map(r=>r.path),...manifest.jobs.flatMap(j=>[j.media.path,...(j.audioFiles??[]).map(audio=>audio.path)])])if(!mediaPaths.has(identity(file)))mediaPaths.set(identity(file),file);
  if(options.includeMedia)for(const source of mediaPaths.values())inputs.push({source,metadata:{media:true}});
  if(inputs.some(input=>identity(input.source)===identity(target))||mediaPaths.has(identity(target)))throw new Error('Choose a separate backup filename.');
+ const available:{source:string;metadata:Pick<BackupFile,'assetId'|'document'|'media'>;size:number}[]=[];
  let done=0;
  for(const {source,metadata,optional} of inputs){
-  progress({stage:'Checking files',done:done++,total:inputs.length});
+  progress({stage:'Checking files',done:done++,total:inputs.length,unit:'files'});
   if(!fs.existsSync(source)){if(!optional)manifest.missing.push(source);continue;}
   const stat=fs.lstatSync(source);
   if(!stat.isFile()||stat.isSymbolicLink())throw new Error('Backup requires a regular file: '+source);
-  manifest.files.push({id:randomUUID(),source,name:path.basename(source),size:stat.size,sha256:await hashFile(source),...metadata});
+  available.push({source,metadata,size:stat.size});
+ }
+ const total=available.reduce((bytes,file)=>bytes+file.size,0);
+ progress({stage:'Checking files',done:inputs.length,total:inputs.length,unit:'files'});
+ done=0;
+ for(const {source,metadata,size} of available){
+  const hash=createHash('sha256');
+  let read=0;
+  for await(const chunk of fs.createReadStream(source)){
+   hash.update(chunk);read+=chunk.length;done+=chunk.length;
+   progress({stage:'Checking file contents',done,total,unit:'bytes'});
+  }
+  if(read!==size)throw new Error('A file changed during backup. Try again: '+path.basename(source));
+  manifest.files.push({id:randomUUID(),source,name:path.basename(source),size,sha256:hash.digest('hex'),...metadata});
  }
  const json=Buffer.from(JSON.stringify(manifest)),header=Buffer.alloc(4);if(json.length>256*1024*1024)throw new Error('Backup metadata exceeds 256 MB.');header.writeUInt32BE(json.length);
- const total=manifest.files.reduce((n,f)=>n+f.size,0);done=0;
- async function* content(){yield header;yield json;for(const file of manifest.files){const hash=createHash('sha256');let size=0;for await(const chunk of fs.createReadStream(file.source)){hash.update(chunk);size+=chunk.length;done+=chunk.length;progress({stage:'Compressing',done,total});yield chunk;}if(size!==file.size||hash.digest('hex')!==file.sha256)throw new Error('A file changed during backup. Try again: '+file.name);}}
+ done=0;
+ progress({stage:'Compressing backup',done,total,unit:'bytes'});
+ async function* content(){yield header;yield json;for(const file of manifest.files){const hash=createHash('sha256');let size=0;for await(const chunk of fs.createReadStream(file.source)){hash.update(chunk);size+=chunk.length;done+=chunk.length;progress({stage:'Compressing backup',done,total,unit:'bytes'});yield chunk;}if(size!==file.size||hash.digest('hex')!==file.sha256)throw new Error('A file changed during backup. Try again: '+file.name);}}
  const temp=target+'.'+randomUUID()+'.tmp';
  try{await pipeline(Readable.from(content()),createGzip({level:6}),fs.createWriteStream(temp,{flags:'wx'}));fs.renameSync(temp,target);return {path:target,missing:manifest.missing.length};}
  finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
@@ -72,6 +87,7 @@ export async function createBackup(db:WorkspaceDatabase,target:string,progress:P
 
 // Length-framed gzip archive. Only generated IDs become filesystem paths on restore.
 export async function inspectBackup(file:string,root:string,progress:Progress=()=>{}){
+ progress({stage:'Reading backup',done:0,total:0});
  const stage=path.join(root,'restore-'+randomUUID());fs.mkdirSync(stage,{recursive:true});
  const source=fs.createReadStream(file),gunzip=createGunzip();source.on('error',error=>gunzip.destroy(error));source.pipe(gunzip);
  const iterator=gunzip[Symbol.asyncIterator]();let buffer=Buffer.alloc(0),offset=0;
@@ -100,7 +116,7 @@ export async function inspectBackup(file:string,root:string,progress:Progress=()
   }
   let done=0;const total=manifest.files.reduce((n,f)=>n+f.size,0);if(total>1024**4)throw new Error('Backup exceeds 1 TB.');
   for(const entry of manifest.files){const target=path.join(stage,entry.id),fd=fs.openSync(target,'wx'),hash=createHash('sha256');let remaining=entry.size;
-   try{while(remaining){if(!await next())throw new Error('Incomplete backup file.');const size=Math.min(remaining,buffer.length-offset),chunk=buffer.subarray(offset,offset+size);let written=0;while(written<size)written+=fs.writeSync(fd,chunk,written,size-written);hash.update(chunk);offset+=size;remaining-=size;done+=size;progress({stage:'Verifying backup',done,total});}}finally{fs.closeSync(fd);}
+   try{while(remaining){if(!await next())throw new Error('Incomplete backup file.');const size=Math.min(remaining,buffer.length-offset),chunk=buffer.subarray(offset,offset+size);let written=0;while(written<size)written+=fs.writeSync(fd,chunk,written,size-written);hash.update(chunk);offset+=size;remaining-=size;done+=size;progress({stage:'Verifying backup',done,total,unit:'bytes'});}}finally{fs.closeSync(fd);}
    if(hash.digest('hex')!==entry.sha256)throw new Error('Backup checksum failed: '+entry.name);
   }
   if(await next())throw new Error('Unexpected data after backup files.');
@@ -109,8 +125,11 @@ export async function inspectBackup(file:string,root:string,progress:Progress=()
  finally{source.destroy();gunzip.destroy();}
 }
 
-export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typeof inspectBackup>>){
+export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typeof inspectBackup>>,progress:Progress=()=>{}){
+ progress({stage:'Preparing restore',done:0,total:0});
  const m=structuredClone(backup.manifest),assetRoot=path.join(db.root,'note-assets'),createdAssets:string[]=[],replacedDocuments:{target:string;previous:string}[]=[];
+ const installBytes=m.files.reduce((size,file)=>size+file.size,0),copyBuffer=Buffer.allocUnsafe(1024*1024);
+ let installed=0;
  const archivedMedia=new Map<string,string>();
  const install=(entry:BackupFile,target:string,replace=false)=>{
   fs.mkdirSync(path.dirname(target),{recursive:true});
@@ -121,11 +140,23 @@ export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typ
    const previous=path.join(backup.stage,'previous-'+entry.id);
    fs.renameSync(target,previous);replacedDocuments.push({target,previous});
   }
-  fs.copyFileSync(path.join(backup.stage,entry.id),target,fs.constants.COPYFILE_EXCL);
-  createdAssets.push(target);
+  const source=fs.openSync(path.join(backup.stage,entry.id),'r');
+  try{
+   const destination=fs.openSync(target,'wx');
+   createdAssets.push(target);
+   try{
+    for(let count=fs.readSync(source,copyBuffer,0,copyBuffer.length,null);count;count=fs.readSync(source,copyBuffer,0,copyBuffer.length,null)){
+     let offset=0;
+     while(offset<count)offset+=fs.writeSync(destination,copyBuffer,offset,count-offset);
+     installed+=count;
+     progress({stage:'Restoring files',done:installed,total:installBytes,unit:'bytes'});
+    }
+   }finally{fs.closeSync(destination);}
+  }finally{fs.closeSync(source);}
  };
  fs.mkdirSync(assetRoot,{recursive:true});
  try{
+  if(m.files.length)progress({stage:'Restoring files',done:0,total:installBytes,unit:'bytes'});
   for(const entry of m.files){
    if(entry.document)install(entry,documentPath(db.root,entry.document),true);
    if(entry.media){
@@ -137,10 +168,12 @@ export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typ
    }
   }
   if(m.scope==='calendar'){
+   progress({stage:'Updating workspace data',done:0,total:0});
    restoreCallCalendar(db,m.callCalendar);
    return settingsSchema.parse(db.settings());
   }
   if(m.scope==='career'){
+   progress({stage:'Updating workspace data',done:0,total:0});
    if(!m.career)throw new Error('Career data is missing from this backup.');
    db.transaction(()=>restoreCareer(db,m.career!));
    return settingsSchema.parse(db.settings());
@@ -157,6 +190,7 @@ export function restoreBackup(db:WorkspaceDatabase,backup:Awaited<ReturnType<typ
   for(const r of m.recordings){const restored=archivedMedia.get(identity(r.path));if(restored){r.path=restored;r.mediaDeleted=false;}r.renamePending=false;r.managedPath=r.path;if(r.status==='recording'){r.status='interrupted';r.pausedAt=undefined;}}
   for(const job of m.jobs){const restored=archivedMedia.get(identity(job.media.path));if(restored){job.media.path=restored;job.mediaDeleted=false;}for(const audio of job.audioFiles??[])audio.path=archivedMedia.get(identity(audio.path))??audio.path;job.settings={...job.settings,pythonPath:'',ffmpegPath:'',canaryPythonPath:'',recordingDirectory:settings.recordingDirectory,outputDirectory:settings.outputDirectory};if(!['Completed','Failed','Cancelled'].includes(job.state)){job.state='Cancelled';job.message='Restored history. Retry to start processing.';}}
   for(const transcript of m.transcripts){transcript.data.file=archivedMedia.get(identity(transcript.data.file))??transcript.data.file;transcript.data.settings={...transcript.data.settings,pythonPath:'',ffmpegPath:'',canaryPythonPath:'',recordingDirectory:settings.recordingDirectory,outputDirectory:settings.outputDirectory};}
+  progress({stage:'Updating workspace data',done:0,total:0});
   db.transaction(()=>{db.setSettings(settings);db.replace('notes',m.notes);db.replace('recordings',m.recordings);db.replace('jobs',m.jobs);db.replace('assets',m.assets);db.clearTranscripts();for(const t of m.transcripts)db.putTranscript(t.key,t.data);if(m.career)restoreCareer(db,m.career);});
   return settings;
  }catch(error){for(const file of createdAssets)if(fs.existsSync(file))fs.unlinkSync(file);for(const {target,previous} of replacedDocuments.reverse())fs.renameSync(previous,target);throw error;}
