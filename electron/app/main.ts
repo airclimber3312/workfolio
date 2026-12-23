@@ -54,7 +54,6 @@ if(singleInstance&&workspacePaths&&workspacePaths.root===workspacePaths.legacy){
   singleInstance=app.requestSingleInstanceLock();
 }
 if (!singleInstance) app.quit();
-app.on('second-instance', () => { if(window?.isMinimized())window.restore();window?.show();window?.focus(); });
 
 app.whenReady().then(async () => {
   if (!singleInstance) return;
@@ -73,7 +72,7 @@ app.whenReady().then(async () => {
   const notesBackend = new Backend(store.root, () => settings, false, true,async(type,data)=>{if(type==='makeNotes'&&modelLibrary.isRemoving())throw new Error('Wait for model deletion to finish.');if(typeof data.model==='string'&&data.model.startsWith('ollama:'))await noteRuntime.ensure(type==='noteModelPrepare');});
   const cloudNotes=new CloudNotes(new CareerRepository(store.database));
   notesBackend.assistant=data=>cloudNotes.generate(data);
-  const update = (value: unknown) => { const notice=(value as {notice?:string})?.notice;if(notice&&!shuttingDown&&window&&!window.isVisible()&&Notification.isSupported())new Notification({title:'Workfolio',body:notice}).show();if (window && !window.isDestroyed()) window.webContents.send('update', value); };
+  const update = (value: unknown) => { const notice=(value as {notice?:string})?.notice;if(notice&&!shuttingDown&&window&&!window.isVisible()&&Notification.isSupported())new Notification({title:'Workfolio',body:notice}).show();if (window && !window.isDestroyed() && !window.webContents.isCrashed()) window.webContents.send('update', value); };
   const jobStates=new Map<string,string>();
   const runningNotes=new Set<string>();
   const queue = new Queue(store, backend, () => settings, (jobs, progressJob) => {
@@ -537,6 +536,14 @@ app.whenReady().then(async () => {
     const icon = app.isPackaged ? path.join(process.resourcesPath,'icon.ico') : path.join(app.getAppPath(),'resources','icon.ico');
     window = new BrowserWindow({width: 1440, height: 960, minWidth: 1080, minHeight: 720, icon, backgroundColor: '#111519', title: 'Workfolio', autoHideMenuBar: true, webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, plugins: true, backgroundThrottling:false}});
     attachRendererDiagnostics(window.webContents, message => log(message));
+    window.webContents.on('render-process-gone',()=>{
+      if(shuttingDown)return;
+      toolbar.update([],false);
+      try{
+        const count=workspace.recoverInterruptedRecordings();
+        if(count)log(`Preserved ${count} interrupted recording session(s).`);
+      }catch(error){log('Could not save interrupted recording status: '+(error as Error).message);}
+    });
     if (process.platform === 'win32') window.setAppDetails({appId:'local.meetingtranscriber.desktop',appIconPath:icon,appIconIndex:0,relaunchDisplayName:'Workfolio',relaunchCommand:app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.once('ready-to-show',()=>{window?.show();window?.focus();});
@@ -550,14 +557,19 @@ app.whenReady().then(async () => {
   };
   const tray=new Tray(app.isPackaged?path.join(process.resourcesPath,'icon.ico'):path.join(app.getAppPath(),'resources','icon.ico'));
   tray.setToolTip('Workfolio ? recording, transcription and notes');
-  const showWindow=()=>{if(!window)createWindow();if(window?.isMinimized())window.restore();window?.show();window?.focus();};
+  const showWindow=()=>{
+    if(!window)createWindow();
+    if(window?.webContents.isCrashed())window.webContents.reload();
+    if(window?.isMinimized())window.restore();window?.show();window?.focus();
+  };
   const quitFromTray=async()=>{if(backupBusy)return;if(workspace.activeCount()){const result=await dialog.showMessageBox({type:'question',buttons:['Keep running','Quit and retain captured media'],defaultId:0,cancelId:0,message:'Recording or saving is still in progress.',detail:'Stop recordings first to finalize media, live transcripts and notes.'});if(result.response!==1)return;}app.quit();};
   tray.setContextMenu(Menu.buildFromTemplate([{label:'Open Workfolio',click:showWindow},{type:'separator'},{label:'Quit Workfolio',click:()=>void quitFromTray()}]));
   tray.on('double-click',showWindow);tray.on('click',showWindow);
   app.once('will-quit',()=>{toolbar.destroy();tray.destroy();});
   createWindow();
   startQueuedNotes(queue.jobs);
-  app.on('activate', () => { if (!window) createWindow(); });
+  app.on('second-instance', showWindow);
+  app.on('activate', () => { if (!window || window.webContents.isCrashed()) showWindow(); });
   app.on('before-quit', event => {
     if(backupBusy){event.preventDefault();return;}
     if (shuttingDown) return;

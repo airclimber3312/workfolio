@@ -23,6 +23,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  const save=()=>database.replace('recordings',recordings);
  const saveNotes=()=>database.replace('notes',notes);
  const active=new Map<string,{fd:number;bytes:number;config:Settings;liveFailed:boolean}>();
+ let captureGeneration=0;
  const finishing=new Set<string>();
  const pendingNotes=new Set<string>();
  let closing=false;
@@ -80,6 +81,7 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
  handle('recording:begin',async(value)=>{
   lifecycle.beforeRecording?.();
   if(active.size>=8)throw new Error('Up to eight recordings can run at once.');
+  const generation=captureGeneration;
   const {notesPrompt,notePreset,...parsed}=captureOptions.parse(value),config={...settings()};
   config.recordingNotesPrompt=notesPrompt??config.recordingNotesPrompt;
   config.recordingNotePreset=notePreset??config.recordingNotePreset;
@@ -90,13 +92,17 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   const directory=config.recordingDirectory;if(!directory)throw new Error('Choose a recording folder in Settings.');
   fs.mkdirSync(directory,{recursive:true});
   const live=options.transcribe?await streamingBackend.request('liveStart',{sessionId:recordingId,settings:config}):undefined;
+  if(generation!==captureGeneration||closing){
+   if(options.transcribe)void streamingBackend.request('liveAbort',{sessionId:recordingId}).catch(()=>{});
+   throw new Error('Recording setup was interrupted.');
+  }
   const base=recordingMediaPath(directory,options.name,recordingId);let file=base,number=2;
   while(fs.existsSync(file)||fs.existsSync(recordingTranscriptPath(file)))file=base.replace(/\.webm$/,` (${number++}).webm`);
   try{
    const fd=fs.openSync(file,'wx');
    const r:Recording={id:recordingId,name:options.name,path:file,managedPath:file,createdAt:Date.now(),status:'recording',options,segments:[],notes:'',liveProvider:live?.provider,warning:live?.warning||undefined};
    active.set(recordingId,{fd,bytes:0,config,liveFailed:false});recordings.unshift(r);save();return r;
-  }catch(error){if(options.transcribe)void streamingBackend.request('liveAbort',{sessionId:recordingId});throw error;}
+  }catch(error){if(options.transcribe)void streamingBackend.request('liveAbort',{sessionId:recordingId}).catch(()=>{});throw error;}
  });
  handle('recording:paused',(value,paused)=>{
   const r=get(value);if(!active.has(r.id)||finishing.has(r.id))throw new Error('Recording is no longer active.');
@@ -116,8 +122,9 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   if(!(samples instanceof Float32Array)||samples.length>32000||!samples.length)throw new Error('Invalid PCM frame.');
   try{
    const result:LiveResult=await streamingBackend.request('liveFeed',{sessionId:r.id,audio:Buffer.from(samples.buffer,samples.byteOffset,samples.byteLength).toString('base64')});
+   if(!active.has(r.id))return result;
    r.segments.push(...result.segments);if(result.segments.length)save();return result;
-  }catch(error){session.liveFailed=true;r.error='Streaming stopped: '+(error as Error).message;save();throw error;}
+  }catch(error){if(active.has(r.id)){session.liveFailed=true;r.error='Streaming stopped: '+(error as Error).message;save();}throw error;}
  });
  handle('recording:halt',async(value,reason)=>{const r=get(value),session=active.get(r.id);if(!session)return;session.liveFailed=true;r.error=z.string().max(2000).parse(reason);save();await streamingBackend.request('liveAbort',{sessionId:r.id});});
  async function generateRecordingNote(r:Recording,config:Settings){
@@ -182,7 +189,29 @@ export function registerWorkspace(handle:Handle,root:string,database:WorkspaceDa
   await enqueue(r,z.boolean().default(false).parse(saveNote),z.string().uuid().or(z.literal('')).optional().parse(notePreset));
  });
  const noteRepository=registerNotes(handle,root,database,notesBackend,window,()=>notes,value=>{notes=value;saveNotes();},()=>recordings);
+ function recoverInterruptedRecordings(){
+  captureGeneration++;
+  if(!active.size)return 0;
+  const now=Date.now(),count=active.size;
+  for(const [id,session] of active){
+   const recording=get(id);
+   active.delete(id);
+   recording.status='interrupted';
+   recording.endedAt=recording.pausedAt??now;
+   recording.pausedAt=undefined;
+   recording.error=session.bytes
+    ?'Recording interrupted when the Workfolio window closed unexpectedly. Captured media is retained.'
+    :'Recording interrupted before any media was saved.';
+   try{fs.fsyncSync(session.fd);}catch(error){recording.error+=' File sync failed: '+(error as Error).message;}
+   try{fs.closeSync(session.fd);}catch(error){recording.error+=' File close failed: '+(error as Error).message;}
+   if(recording.options.transcribe)void streamingBackend.request('liveAbort',{sessionId:id}).catch(()=>{});
+   if(recording.options.sourceId?.startsWith('browser:'))bridge.release(id);
+  }
+  save();
+  return count;
+ }
  return {relocateMedia:(old:string,target:string,name:string)=>{for(const r of recordings)if(mediaIdentity(r.path)===mediaIdentity(old)){r.path=target;if(r.managedPath===old)r.managedPath=target;for(const note of notes)if(note.recordingId===r.id&&note.title===r.name)note.title=name;r.name=name;r.options.name=name;}save();saveNotes();},reload:()=>{recordings=database.list<Recording>('recordings');notes=database.list<Note>('notes');noteRepository.reload();},attach,assertMediaRemovable:(file:string)=>{if(recordings.some(r=>mediaIdentity(r.path)===mediaIdentity(file)&&(active.has(r.id)||finishing.has(r.id))))throw new Error('Stop this recording and wait for saving before deleting media.');},detachTranscript:(jobId:string)=>{notes=notes.map(note=>{if(note.transcriptJobId!==jobId)return note;const {transcriptJobId,...value}=note;return value;});saveNotes();},forgetMedia:(file:string)=>{const removed=new Set(recordings.filter(r=>mediaIdentity(r.path)===mediaIdentity(file)&&!r.segments.length).map(r=>r.id));for(const r of recordings)if(mediaIdentity(r.path)===mediaIdentity(file)){r.mediaDeleted=true;r.renamePending=false;}recordings=recordings.filter(r=>!removed.has(r.id));notes=notes.map(note=>{if(!note.recordingId||!removed.has(note.recordingId))return note;const {recordingId,...value}=note;return value;});save();saveNotes();},hasNote:(noteId:string)=>notes.some(note=>note.id===noteId),
+ recoverInterruptedRecordings,
  findRecording:(recordingId:string|undefined,file:string)=>recordings.find(r=>recordingId?r.id===recordingId:mediaIdentity(r.path)===mediaIdentity(file)),
  addTranscriptNote:(jobId:string,title:string,body:string,tags?:string[],noteId:string=randomUUID(),recordingId?:string)=>{
   const note:Note={id:noteId,title,body,markdown:body,tags:[...(tags??[])],transcriptJobId:jobId,recordingId,updatedAt:Date.now()};

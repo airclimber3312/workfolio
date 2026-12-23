@@ -10,7 +10,7 @@ import {z} from 'zod';
 import type {CaptureSource} from '../../../shared/workspace';
 export function captureBridge(window:()=>BrowserWindow|undefined){
  const token=randomBytes(32).toString('hex'),shared=new Map<string,{source:CaptureSource;socket:WebSocket}>(),sessions=new Map<string,{sourceId:string;socket:WebSocket}>();let server:Server|undefined,wss:WebSocketServer|undefined,port=0;
- const send=(value:unknown)=>window()?.webContents.send('update',value);
+ const send=(value:unknown)=>{const contents=window()?.webContents;if(contents&&!contents.isDestroyed()&&!contents.isCrashed())contents.send('update',value);};
  const changed=()=>send({captureSourcesChanged:true});
  const uuid=z.string().uuid();
  const start=async()=>{
