@@ -346,20 +346,20 @@ export function CallCalendar({ profiles: careerProfiles, job }: { profiles: Care
         {!history && !analytics && <footer className="call-calendar-footer"><span><Clock3 size={12}/>{callTimeLabel(now, zone)} {zoneLabel(zone)} now</span><span>{calendarView === "Month" ? "Click a date for the hourly view." : `Drag across time slots to schedule. Resize interviews from the bottom edge. Time columns are for ${dateLabel(anchor, { month: "short", day: "numeric" })}.`}</span></footer>}
       </div>
     </div>}
-    {flowId && flow.byCall.has(flowId) && <InterviewFlow calls={flow.byCall.get(flowId)!} selectedId={flowId} profileName={profiles.find(p => p.id === flow.byCall.get(flowId)![0].profileId)?.name || "Profile"} zone={zone} onClose={() => setFlowId(undefined)} onOpen={call => { setFlowId(undefined); setDraft(call); }} onAdd={call => { setFlowId(undefined); add(today, 9 * 60, call); }}/> }
+    {!draft && flowId && flow.byCall.has(flowId) && <InterviewFlow calls={flow.byCall.get(flowId)!} selectedId={flowId} profileName={profiles.find(p => p.id === flow.byCall.get(flowId)![0].profileId)?.name || "Profile"} zone={zone} onClose={() => setFlowId(undefined)} onOpen={call => { setFlowId(call.id); setDraft(call); }} onAdd={call => add(today, 9 * 60, call)}/> }
     {draft && <CallEditor key={draft.id} initial={draft}
       relativeCall={data.calls.find(call => call.id === draft.relativeToCallId)} existing={existingDraft}
       rounds={data.calls} onFlow={() => closeCallEditor(draft.id)}
       profiles={profiles} defaultZone={zone} reminders={data.reminders} outcomeRules={data.outcomeRules}
       clipboardContext={{ companies: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.company))], jobTitles: [...new Set(data.calls.filter(call => call.profileId === draft.profileId).map(call => call.title))] }}
-      onClose={() => closeCallEditor(existingDraft ? draft.id : draft.relativeToCallId)}
+      onClose={() => closeCallEditor(flowId)}
       onAdd={call => add(today, 9 * 60, call)}
       onSaveBlock={!job && !existingDraft && !draft.relativeToCallId && profiles.length ? saveBlock : undefined}
       onSave={async call => {
         await window.desktop.careerSaveCall(call, draft.relativeToCallId ? { relativeToCallId: draft.relativeToCallId } : undefined);
         await reload();
         callCalendarChanged();
-        closeCallEditor(call.id);
+        closeCallEditor(flowId ? call.id : undefined);
       }}
       onDelete={async id => {
         await window.desktop.careerDeleteCall(id);

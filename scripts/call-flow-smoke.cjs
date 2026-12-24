@@ -20,8 +20,20 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await newCall.getByLabel("Company", { exact: true }).fill("Flow fixture");
     await newCall.getByRole("button", { name: /Save (interview|past call)/ }).click();
     const flow = page.getByRole("dialog", { name: "Interview flow" });
-    await expect(flow).toContainText("Flow fixture");
     const details = page.getByRole("dialog", { name: "Interview details" });
+    const calendarCall = page.locator(".call-timed-event").filter({ hasText: "Flow fixture" });
+    await expect(newCall).toBeHidden();
+    await expect(flow).toBeHidden();
+    await calendarCall.click();
+    await details.getByRole("button", { name: "Close dialog" }).click();
+    await expect(flow).toBeHidden();
+    await calendarCall.click();
+    await details.getByRole("button", { name: /Save (interview|past call)/ }).click();
+    await expect(details).toBeHidden();
+    await expect(flow).toBeHidden();
+    await calendarCall.click();
+    await details.getByRole("button", { name: "View flow" }).click();
+    await expect(flow).toContainText("Flow fixture");
     const selectedStep = flow.locator(".interview-flow-node.is-selected");
     await selectedStep.click();
     await details.getByLabel("Job title", { exact: true }).fill("Edited role");
@@ -44,7 +56,7 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.keyboard.press("Escape");
     await expect(flow).toBeVisible();
     await flow.getByRole("button", { name: "Close dialog" }).click();
-    console.log("PASS: saving and closing call details opens the selected interview flow.");
+    console.log("PASS: saving or closing call details returns to the view that opened them.");
 
     const slot = page.getByRole("button", { name: /^Schedule interview .* 10:30 / }).first();
     await slot.click();
@@ -142,6 +154,21 @@ const { defaults } = require("../dist-electron/shared/schema.js");
     await page.getByRole("button", { name: "Past", exact: true }).click();
     await expect(group).toHaveCount(0);
     console.log("PASS: Call History can match the latest step and still display all steps of a matching interview.");
+
+    await page.evaluate(async () => {
+      const { calls } = await window.desktop.careerCallCalendar();
+      const technical = calls.find(call => call.company === "Flow fixture" && call.stage === "Technical");
+      const intro = calls.find(call => call.id === technical.previousCallId);
+      await window.desktop.careerSaveCall({ ...technical, startsAt: new Date(Date.parse(intro.startsAt) - 86400000).toISOString() });
+      window.dispatchEvent(new Event("workfolio:calls-changed"));
+    });
+    await latest.uncheck();
+    await page.getByRole("button", { name: "All", exact: true }).click();
+    await group.locator("summary").click();
+    await group.getByRole("button", { name: "View interview flow for Flow fixture Technical" }).click();
+    await expect(flow.locator(".interview-flow-node strong")).toHaveText(["Technical", "Intro"]);
+    await expect(flow.locator(".interview-flow-node").first()).toContainText("Linked from step 2");
+    console.log("PASS: rescheduled interviews appear in date order in the flow, with their links intact.");
   } finally {
     await app.close();
   }

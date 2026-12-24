@@ -1,4 +1,4 @@
-import { isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
+import { interviewRecordTime, isUntimedInterviewStage } from "../../../../shared/careerInterviewTypes";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, BarChart3, CheckCircle2, GitBranch, Plus, Table2 } from "lucide-react";
 import type { CareerProfile } from "../../../../shared/career";
@@ -11,12 +11,17 @@ import { detailedInterviewAnalytics, interviewActivity } from "../../../../share
 
 const statusClass = (value: string) => value.toLowerCase().replaceAll(" ", "-");
 const name = (profile: CareerProfile) => profile.label || profile.preferredName || profile.name;
+const flowTime = (call: CareerCall) => {
+  const time = Date.parse(interviewRecordTime(call));
+  return Number.isFinite(time) ? time : Infinity;
+};
 
 export function InterviewFlow({ calls, selectedId, profileName, zone, onOpen, onAdd, onClose }: {
   calls: CareerCall[]; selectedId: string; profileName: string; zone: string;
   onOpen: (call: CareerCall) => void; onAdd: (call: CareerCall) => void; onClose: () => void;
 }) {
   const current = calls.find(call => call.id === selectedId);
+  const rounds = [...calls].sort((a, b) => flowTime(a) - flowTime(b));
   const first = calls[0], stats = interviewStats(calls);
   const selected = useRef<HTMLButtonElement>(null);
   useEffect(() => { selected.current?.scrollIntoView({ block: "nearest", inline: "center" }); }, [selectedId]);
@@ -25,8 +30,8 @@ export function InterviewFlow({ calls, selectedId, profileName, zone, onOpen, on
       <div className="interview-flow-summary"><GitBranch size={18}/><strong>{calls.length} {calls.length === 1 ? "step" : "steps"}</strong><span>{stats.passed} passed · {stats.feedback} awaiting feedback · {stats.upcoming} upcoming</span></div>
       <p className="call-help">Follow each step from first contact to the latest result. Select a step to see its details.</p>
       <ol className="interview-flow-track" aria-label="Interview rounds">
-        {calls.map((call, index) => {
-          const parent = calls.findIndex(round => round.id === call.previousCallId);
+        {rounds.map((call, index) => {
+          const parent = rounds.findIndex(round => round.id === call.previousCallId);
           return <li key={call.id}>
             {index > 0 && <ArrowRight className="interview-flow-arrow" size={18} aria-hidden="true"/>}
             <button type="button" ref={selectedId === call.id ? selected : undefined} className={`interview-flow-node ${selectedId === call.id ? "is-selected" : ""}`} onClick={() => onOpen(call)}>
